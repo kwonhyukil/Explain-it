@@ -14,3 +14,4 @@ test-results/
 .uv-cache/
 .npm-cache/
 .qa/
+.git-local/

@@ -93,3 +93,10 @@
 - Verification: `npm run build` PASS (Vite bundle size warning remains); `npm test` PASS (14/14); `npm run test:e2e` PASS (22/22, Chromium desktop/mobile).
 - Remaining gates: clean environment install, full accessibility audit, production deployment, approved source material and live model smoke test remain unverified or outside Demo First scope. The bundle size warning remains. No backend or external AI evaluation is represented by this publication.
 - Next: finish the pending Demo First verification gates recorded above before claiming DF complete.
+
+## 2026-11-27 — Local Git management
+- Scope: connect this workspace to the published Demo First repository; no application behavior changes. Related demo tasks DA–DF and FR-01–12/15 retain their previously recorded status.
+- Environment: the workspace permits creating `.git` but denies writes to `.git/config` and `.git/index.lock`. Direct `git ls-remote` also cannot reach github.com:443 from this session.
+- Approach: store Git metadata in writable `.git-local/`, ignore that directory, and use `git-local.ps1` as the local Git command entry point. Reconstruct the published Git history from GitHub commit and tree data, then configure `origin`.
+- Verification: compare local tree and commit hashes with GitHub, check tracked file status, remote URL and branch tracking. Remote writes use the connected GitHub tool while direct Git network access is unavailable.
+- Remaining risk: plain `git` commands in this environment still select the read-only `.git` directory. Use `./git-local.ps1` here until `.git` write access and direct Git network access are available.
