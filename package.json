@@ -1,0 +1,15 @@
+{
+  "name": "explain-it",
+  "private": true,
+  "workspaces": ["apps/web"],
+  "scripts": {
+    "dev": "npm run dev:web",
+    "build": "npm run build:web",
+    "test": "npm run test:web",
+    "test:e2e": "npm run test:e2e --workspace @explain-it/web",
+    "dev:web": "npm run dev --workspace @explain-it/web",
+    "build:web": "npm run build --workspace @explain-it/web",
+    "test:web": "npm run test --workspace @explain-it/web"
+  },
+  "engines": { "node": ">=22.12.0" }
+}

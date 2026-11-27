@@ -1,0 +1,19 @@
+﻿id,phase,priority,task,depends_on,acceptance,status
+A01,A,P0,프로젝트/Git/환경 조사,-,"기존 변경 보존, 버전 및 실행환경 기록",TODO
+A02,A,P0,"Monorepo 및 lockfile, Compose, env, health",A01,"빈 환경 시작, health 확인",TODO
+B01,B,P0,19개 업무 테이블/migration,A02,"실제 DB upgrade, 제약 테스트",TODO
+B02,B,P0,루브릭 정책 및 평가 도메인,B01,"T02/T03, 점수와 분기 단위 테스트",TODO
+B03,B,P0,자료/질문/루브릭 버전 및 승인 seed,B01,"T01, 승인 없는 fixture 격리",TODO
+C01,C,P0,LLM adapter/fake 및 근거 검증,"B02,B03","T04, 잘못된 출력 및 근거 차단",TODO
+C02,C,P0,Graph/interrupt/checkpointer/routing,C01,"T05/T06, 재개 통합 테스트",TODO
+D01,D,P0,"인증, 권한, OpenAPI 동결",B01,"T09, 계약·권한 테스트",TODO
+D02,D,P0,세션/attempt/queue/worker,"C02,D01","T07/T08, 중복·복구",TODO
+D03,D,P0,힌트/평가/정정/close/retry API,D02,T03/T05/T10,TODO
+E01,E,P0,UI shell 및 홈/설명,D01,"UI01/02, 360px 및 API 연동",TODO
+E02,E,P0,진단/교정/응용/오류 상태,"D03,E01","UI03~05, T05/T06/T10/T11",TODO
+F01,F,P0,실제 DB + fake LLM E2E,"D03,E02","T01~T11, 로그 확보",TODO
+F02,F,P0,실제 LLM 및 사람 검토 smoke,F01,"T12, 승인·비용·정책 확인",TODO
+F03,F,P0,README/릴리스 게이트,"F01,F02",실행 절차 및 증거 기록,TODO
+P101,P1,P1,자기평가/리포트,F03,FR11/12 실제 데이터,TODO
+P102,P1,P1,파일럿 및 결과 분석,P101,"동의/실측, 한계 보고",TODO
+P201,P2,P2,지연 인출/복습/발표 안정화,P102,"FR13/14, 실제 경과 시간",TODO
