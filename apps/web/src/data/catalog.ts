@@ -1,4 +1,5 @@
 import type { Concept, Scenario } from "../types";
+import { sampleAnswerFor } from "./fixtures";
 
 export const concepts: Concept[] = [
   {
@@ -8,7 +9,6 @@ export const concepts: Concept[] = [
     course: "데이터베이스",
     description: "원자성·일관성·격리성·지속성의 의미를 독립적으로 설명해요.",
     accent: "violet",
-    initialMastery: 72,
   },
   {
     id: "isolation",
@@ -17,7 +17,6 @@ export const concepts: Concept[] = [
     course: "데이터베이스",
     description: "동시 실행에서 발생하는 읽기 문제와 격리 수준을 살펴봐요.",
     accent: "blue",
-    initialMastery: 48,
   },
   {
     id: "rollback",
@@ -26,7 +25,6 @@ export const concepts: Concept[] = [
     course: "데이터베이스",
     description: "변경 확정과 되돌리기가 데이터에 미치는 영향을 설명해요.",
     accent: "teal",
-    initialMastery: 61,
   },
   {
     id: "index",
@@ -35,18 +33,19 @@ export const concepts: Concept[] = [
     course: "데이터베이스",
     description: "검색 성능과 쓰기 비용의 균형을 새로운 상황에 적용해요.",
     accent: "amber",
-    initialMastery: 35,
   },
 ];
 
 const explain =
-  "은행 계좌 A에서 B로 10만 원을 이체합니다. 데이터베이스 트랜잭션과 ACID의 각 특성이 이 과정에서 어떤 역할을 하는지 자신의 말로 설명해 주세요.";
+  "은행 계좌 A에서 B로 10만 원을 이체합니다. 트랜잭션의 정의와 필요성, 원자성(Atomicity), 일관성(Consistency), 격리성(Isolation), 지속성(Durability)이 이 과정에서 하는 역할을 각각 설명해 주세요.";
 const revise =
   "이전 진단을 바탕으로 설명을 다시 작성해 주세요. 네 가지 특성을 구분하고 이체 과정의 예를 연결해 보세요.";
 const transfer =
-  "이체 도중 서버가 꺼졌습니다. A 계좌 차감은 처리됐지만 B 계좌 입금은 아직 처리되지 않았습니다. 이때 데이터베이스는 어떤 상태를 보장해야 하며, 그 이유는 무엇인가요?";
+  "공연 좌석 예약이 저장됐으나 잔여 좌석 수 감소에 실패했습니다. 예약과 좌석 수를 어떻게 처리해야 하며 원자성과 일관성은 어떤 역할을 하나요?";
 const transferRevise =
-  "앞선 응용 답변을 검토하고, 부분 처리 상태에서 COMMIT과 ROLLBACK이 어떻게 결정되어야 하는지 다시 설명해 주세요.";
+  "쇼핑몰 주문과 재고 변경이 부분 처리됐습니다. 트랜잭션의 필요성과 ACID 네 특성을 구분하고, 실패 시 취소·성공 시 확정 판단을 다시 설명해 주세요.";
+const shoppingTransfer = "쇼핑몰에서 주문 기록은 저장됐지만 재고 차감에 실패했습니다. 두 변경을 어떻게 처리해야 하며 원자성과 일관성은 어떤 역할을 하나요?";
+const seatTransfer = "공연 좌석 예약이 저장됐으나 잔여 좌석 수 감소에 실패했습니다. 예약과 좌석 수를 어떻게 처리해야 하며 그 이유는 무엇인가요?";
 const isolationQuestion =
   "두 사용자가 같은 좌석을 동시에 예약하려고 합니다. 트랜잭션 격리성이 어떤 문제를 막고, 격리 수준에 따라 어떤 차이가 생길 수 있는지 설명해 주세요.";
 const rollbackQuestion =
@@ -56,9 +55,10 @@ const rollbackRevise =
 const rollbackTransfer =
   "주문 도중 결제는 기록됐으나 재고 차감에서 오류가 났습니다. 트랜잭션을 어떻게 처리해야 하며 그 이유는 무엇인가요?";
 
-export const scenarios: Scenario[] = [
+const scenarioDefinitions: Scenario[] = [
   {
     id: "first_success",
+    demoId: "DEMO-01",
     title: "첫 설명 성공",
     label: "기본 흐름",
     description: "자기설명부터 응용 검증까지 매끄럽게 통과하는 흐름",
@@ -76,6 +76,7 @@ export const scenarios: Scenario[] = [
   },
   {
     id: "misconception",
+    demoId: "DEMO-02",
     title: "오개념 탐지와 교정",
     label: "핵심 시연",
     description: "오개념을 근거와 함께 확인하고 힌트 후 재설명",
@@ -99,6 +100,7 @@ export const scenarios: Scenario[] = [
   },
   {
     id: "missing",
+    demoId: "DEMO-03",
     title: "설명 누락과 재설명",
     label: "부분 이해",
     description: "핵심 항목이 빠졌을 때 부족한 부분을 채우는 흐름",
@@ -126,6 +128,7 @@ export const scenarios: Scenario[] = [
   },
   {
     id: "hold",
+    demoId: "DEMO-04",
     title: "근거 부족 · 판정 보류",
     label: "신뢰성",
     description: "자료 근거가 부족한 항목은 점수와 통과 판정을 보류",
@@ -137,6 +140,7 @@ export const scenarios: Scenario[] = [
   },
   {
     id: "transfer_retry",
+    demoId: "DEMO-05",
     title: "응용 실패와 재교정",
     label: "심화 흐름",
     description: "설명 통과 후 새로운 상황에서 실패하면 응용을 다시 학습",
@@ -151,7 +155,7 @@ export const scenarios: Scenario[] = [
       },
       {
         phase: "TRANSFER",
-        question: transfer,
+        question: shoppingTransfer,
         evaluationKey: "transfer_fail",
         nextPhase: "REVISE",
       },
@@ -161,11 +165,12 @@ export const scenarios: Scenario[] = [
         evaluationKey: "transfer_revise",
         nextPhase: "TRANSFER",
       },
-      { phase: "TRANSFER", question: transfer, evaluationKey: "transfer_pass" },
+      { phase: "TRANSFER", question: seatTransfer, evaluationKey: "transfer_pass" },
     ],
   },
   {
     id: "pause_resume",
+    demoId: "DEMO-06",
     title: "중단 후 재개",
     label: "학습 연속성",
     description: "작성 중인 답변을 저장하고 같은 단계에서 이어서 학습",
@@ -183,6 +188,7 @@ export const scenarios: Scenario[] = [
   },
   {
     id: "gap_analysis",
+    demoId: "DEMO-07",
     title: "자기평가 격차 분석",
     label: "인사이트",
     description: "예상 점수와 시뮬레이션 점수의 차이를 분석",
@@ -192,7 +198,7 @@ export const scenarios: Scenario[] = [
       {
         phase: "EXPLAIN",
         question: rollbackQuestion,
-        evaluationKey: "missing",
+        evaluationKey: "gap_sample",
         nextPhase: "REVISE",
       },
       {
@@ -210,6 +216,7 @@ export const scenarios: Scenario[] = [
   },
   {
     id: "weak_concept",
+    demoId: "DEMO-08",
     title: "취약 개념 분석",
     label: "인사이트",
     description: "개념별 기록을 쌓아 집중할 주제를 파악",
@@ -220,7 +227,7 @@ export const scenarios: Scenario[] = [
         phase: "EXPLAIN",
         question:
           "인덱스가 조회 성능과 데이터 변경 비용에 각각 어떤 영향을 주는지 설명해 주세요.",
-        evaluationKey: "missing",
+        evaluationKey: "index_missing",
         nextPhase: "REVISE",
       },
       {
@@ -239,6 +246,16 @@ export const scenarios: Scenario[] = [
   },
 ];
 
+export const scenarios: Scenario[] = scenarioDefinitions.map((scenario) => ({
+  ...scenario,
+  steps: scenario.steps.map((step, index) => ({
+    ...step,
+    questionId: `${scenario.id}-Q${index + 1}`,
+    rubricId: `${scenario.conceptId}-${step.phase === "TRANSFER" ? "transfer" : "explain"}`,
+    sampleAnswer: sampleAnswerFor(scenario.conceptId, step.evaluationKey, step.question),
+  })),
+}));
+
 export const getConcept = (id: string) =>
   concepts.find((item) => item.id === id) ?? concepts[0];
 export const getScenario = (id: string) =>
@@ -246,9 +263,9 @@ export const getScenario = (id: string) =>
 
 const hintsByConcept: Record<string, string[]> = {
   acid: [
-    "이체 전체가 하나의 작업으로 처리되는 이유를 먼저 생각해 보세요.",
-    "A 계좌 차감과 B 계좌 입금이 함께 확정되어야 합니다. 원자성과 COMMIT/ROLLBACK을 연결해 보세요.",
-    "원자성은 전부 성공하거나 전부 취소되는 성질입니다. 격리성은 동시 실행의 간섭을 다룹니다.",
+    "차감과 입금을 하나의 작업으로 묶어야 하는 이유와 네 특성의 역할을 각각 떠올려 보세요.",
+    "원자성은 부분 이체를, 일관성은 잔액 제약을, 격리성은 동시 이체 간섭을 다룹니다. 확정 이후에는 무엇이 보장되어야 할까요?",
+    "원자성은 전부 성공하거나 취소, 일관성은 제약 유지, 격리성은 동시 간섭 제어, 지속성은 확정 결과의 장애 후 유지입니다.",
   ],
   isolation: [
     "동시에 같은 데이터를 읽고 변경할 때 어떤 충돌이 생길지 생각해 보세요.",

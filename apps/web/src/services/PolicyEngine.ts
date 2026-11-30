@@ -1,0 +1,78 @@
+import type { Evaluation, Judgment, MetacognitiveRisk, Phase } from "../types";
+import type { LiveRubric } from "../data/liveRubrics";
+
+export interface CandidateItem {
+  rubricId: string;
+  status: "MATCHED" | "MISCONCEPTION" | "MISSING";
+  evidenceId: string | null;
+  detail: string;
+}
+export interface Candidate {
+  rubricResults: CandidateItem[];
+  hasUnsupportedClaim: boolean;
+  evidenceConflict: boolean;
+  hintForNextStep: string;
+}
+
+export interface PolicyInput {
+  candidate: Candidate;
+  rubric: LiveRubric;
+  answerLength: number;
+  selfScore: number | null;
+  phase: Phase;
+  attemptCount?: number;
+}
+
+export function classifyMetacognitiveGap(gap: number): MetacognitiveRisk {
+  if (gap >= 25) return "OVERCONFIDENT";
+  if (gap <= -20) return "UNDERCONFIDENT";
+  return "CALIBRATED";
+}
+
+export function evaluatePolicy({ candidate, rubric, answerLength, selfScore, phase, attemptCount = 1 }: PolicyInput): Evaluation {
+  if (!rubric || !Array.isArray(rubric.rubricItems) || !Array.isArray(rubric.approvedSources) ||
+    !Number.isInteger(answerLength) || answerLength < 0 ||
+    !Number.isInteger(attemptCount) || attemptCount < 1 ||
+    selfScore !== null && (!Number.isFinite(selfScore) || selfScore < 0 || selfScore > 100))
+    throw new Error("정책 입력이 올바르지 않습니다.");
+  if (!Array.isArray(candidate.rubricResults) || candidate.rubricResults.length !== rubric.rubricItems.length ||
+    new Set(candidate.rubricResults.map(item => item.rubricId)).size !== rubric.rubricItems.length ||
+    typeof candidate.hasUnsupportedClaim !== "boolean" ||
+    typeof candidate.evidenceConflict !== "boolean" || typeof candidate.hintForNextStep !== "string")
+    throw new Error("AI 평가 항목 형식이 올바르지 않습니다.");
+  const sourceById = new Map(rubric.approvedSources.map(source => [source.id, source]));
+  let invalidMatchedEvidence = false;
+  const judgments: Judgment[] = rubric.rubricItems.map(item => {
+    const found = candidate.rubricResults.find(value => value.rubricId === item.id);
+    if (!found || !["MATCHED", "MISCONCEPTION", "MISSING"].includes(found.status) || typeof found.detail !== "string" ||
+      (found.evidenceId !== null && typeof found.evidenceId !== "string"))
+      throw new Error("AI 평가의 루브릭 또는 근거 ID가 올바르지 않습니다.");
+    const source = found.evidenceId && item.evidenceIds.includes(found.evidenceId) ? sourceById.get(found.evidenceId) : undefined;
+    const invalidEvidence = found.status === "MATCHED" && !source;
+    if (invalidEvidence) invalidMatchedEvidence = true;
+    const evidence = source ? [{ id: source.id, source: "시연용 개념 카드 fixture", locator: source.page, quote: source.text, kind: "fixture" as const }] : [];
+    return { code: item.id, criterionId: item.id, title: item.keyword,
+      verdict: invalidEvidence ? "HOLD" : found.status === "MATCHED" ? "MATCH" : found.status,
+      score: invalidEvidence ? null : found.status === "MATCHED" ? 2 : 0,
+      reason: found.detail, evidence };
+  });
+  const insufficient = answerLength < 15;
+  const hasMisconception = candidate.rubricResults.some(item => item.status === "MISCONCEPTION");
+  const primaryHoldReason = candidate.evidenceConflict ? "근거가 서로 충돌합니다." : insufficient ? "답변이 너무 짧아 판단할 수 없습니다." : invalidMatchedEvidence ? "충족 판정의 근거 ID가 승인 자료에 없거나 누락되었습니다." : undefined;
+  const score = rubric.rubricItems.reduce((sum, item) => sum + (judgments.find(j => j.code === item.id)?.verdict === "MATCH" ? item.weight : 0), 0);
+  const requiredMissing = rubric.rubricItems.some(item => item.required && judgments.find(j => j.code === item.id)?.verdict !== "MATCH");
+  const retry = hasMisconception || score < 70 || requiredMissing;
+  const unsupportedHoldReason = candidate.hasUnsupportedClaim && !hasMisconception ? "강의자료로 뒷받침되지 않는 주장이 있습니다." : undefined;
+  const escalationReason = !primaryHoldReason && !unsupportedHoldReason && retry && attemptCount >= 3
+    ? "3회 이상 재설명에도 핵심 오개념이 해소되지 않아 교수자 검토가 필요합니다." : undefined;
+  const holdReason = primaryHoldReason ?? unsupportedHoldReason ?? escalationReason;
+  const decision = holdReason ? "HOLD" : retry ? "RETRY" : "PASS";
+  const metacognitiveGap = decision === "HOLD" || selfScore === null ? undefined : selfScore - score;
+  const citations = judgments.flatMap(j => j.evidence.map(source => ({ sourceId: source.id, page: source.locator, excerpt: source.quote })));
+  return { id: "pending-evaluation", phase, rubricVersion: rubric.version, total: decision === "HOLD" ? null : score / 10,
+    passed: decision === "HOLD" ? null : decision === "PASS", judgments,
+    summary: decision === "HOLD" ? holdReason! : decision === "PASS" ? "루브릭 기준을 충족했습니다." : "필수 항목 또는 점수를 다시 확인해 주세요.",
+    nextAction: decision === "HOLD" ? "REQUEST_REVIEW" : decision === "PASS" ? phase === "TRANSFER" ? "FINISH" : "CONTINUE" : "REVISE",
+    decision, citations, holdReason, metacognitiveGap,
+    metacognitiveRisk: metacognitiveGap === undefined ? undefined : classifyMetacognitiveGap(metacognitiveGap), origin: "live" };
+}

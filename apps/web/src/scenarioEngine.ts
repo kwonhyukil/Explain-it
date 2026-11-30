@@ -1,9 +1,9 @@
 import { getScenario } from "./data/catalog";
 import { evaluationFor } from "./data/evaluations";
-import type { DemoState, LearningSession, ScenarioId } from "./types";
+import type { DemoState, Evaluation, LearningSession, ScenarioId } from "./types";
 
 export const initialState = (): DemoState => ({
-  version: 1,
+  version: 2,
   sessions: [],
   activeSessionId: null,
   selectedScenarioId: "misconception",
@@ -16,6 +16,7 @@ const id = () => crypto.randomUUID();
 export function createSession(
   scenarioId: ScenarioId,
   conceptId?: string,
+  mode: "guided" | "free" = "guided",
 ): LearningSession {
   const scenario = getScenario(scenarioId);
   const timestamp = now();
@@ -27,7 +28,10 @@ export function createSession(
     status: "WAITING_INPUT",
     hintLevel: 0,
     draft: "",
-    selfScore: 70,
+    selfScore: null,
+    mode,
+    origin: "user",
+    learningStatus: "NOT_STARTED",
     attempts: [],
     startedAt: timestamp,
     updatedAt: timestamp,
@@ -37,21 +41,25 @@ export function createSession(
 export function submit(
   session: LearningSession,
   answer: string,
-  selfScore: number,
+  selfScore: number | null,
+  liveEvaluation?: Evaluation,
 ): LearningSession {
   if (session.status !== "WAITING_INPUT")
     throw new Error("현재 답변을 제출할 수 없습니다.");
   if (!answer.trim()) throw new Error("설명을 입력해 주세요.");
-  if (!Number.isFinite(selfScore) || selfScore < 0 || selfScore > 100)
+  if (selfScore !== null && (!Number.isFinite(selfScore) || selfScore < 0 || selfScore > 100))
     throw new Error("자기평가는 0~100 사이여야 합니다.");
   const scenario = getScenario(session.scenarioId);
   const step = scenario.steps[session.stepIndex];
   if (!step) throw new Error("시나리오 단계가 없습니다.");
+  if (session.attempts.some(attempt => attempt.stepIndex === session.stepIndex))
+    throw new Error("같은 질문에 이미 답변을 제출했습니다.");
   const attemptId = id();
-  const evaluation = evaluationFor(
+  const evaluation = liveEvaluation ? { ...liveEvaluation, id: `${attemptId}-evaluation` } : evaluationFor(
     step.evaluationKey,
     attemptId,
     session.conceptId,
+    step.sampleAnswer,
   );
   const attempt = {
     id: attemptId,
@@ -59,8 +67,11 @@ export function submit(
     phase: step.phase,
     question: step.question,
     answer: answer.trim(),
+    evaluatedAnswer: liveEvaluation ? answer.trim() : step.sampleAnswer ?? "",
+    isSampleAnswer: liveEvaluation ? true : answer.trim() === step.sampleAnswer?.trim(),
     selfScore,
     assisted: session.hintLevel > 0,
+    hintCount: session.hintLevel,
     submittedAt: now(),
     evaluation,
   };
@@ -70,6 +81,7 @@ export function submit(
     selfScore,
     attempts: [...session.attempts, attempt],
     status: evaluation.passed === null ? "REVIEW_REQUIRED" : "SHOWING_RESULT",
+    learningStatus: evaluation.passed === null ? "REVIEW_REQUIRED" : evaluation.passed === false ? "NEEDS_CORRECTION" : step.phase === "TRANSFER" ? "TRANSFER_PASSED" : step.phase === "REVISE" ? "REVISION_PASSED" : "EXPLANATION_PASSED",
     updatedAt: now(),
   };
 }
@@ -85,7 +97,7 @@ export function advance(session: LearningSession): LearningSession {
     status: nextIndex < scenario.steps.length ? "WAITING_INPUT" : "COMPLETED",
     hintLevel: 0,
     draft: "",
-    selfScore: 70,
+    selfScore: null,
     updatedAt: now(),
   };
 }

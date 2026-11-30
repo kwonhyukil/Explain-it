@@ -6,7 +6,7 @@ test("오개념 → 근거 확인 → 힌트 → 교정 → 도움 없는 응용
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("request", (request) => {
-    if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== "http://127.0.0.1:5173") {
+    if (/^https?:/.test(request.url()) && new URL(request.url()).hostname !== "127.0.0.1") {
       externalRequests.push(request.url());
     }
   });
@@ -15,14 +15,17 @@ test("오개념 → 근거 확인 → 힌트 → 교정 → 도움 없는 응용
   await page.getByRole("textbox", { name: "나의 설명" }).fill("원자성은 전부 성공하거나 취소됩니다. 격리성도 설명합니다.");
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByText("다시 설명해 볼까요?")).toBeVisible();
-  await page.getByRole("button", { name: /격리성의 핵심/ }).click();
+  await expect(page.getByRole("button", { name: /트랜잭션 정의와 필요성 근거 보기/ })).toHaveClass(/match/);
+  await page.getByRole("button", { name: /Isolation · 격리성 근거 보기/ }).click();
   await expect(page.getByText(/데모용 근거 예시/).first()).toBeVisible();
   await page.getByRole("button", { name: /다음 단계로/ }).click();
   await page.getByRole("button", { name: /다음 힌트 보기/ }).click();
-  await expect(page.getByText(/이체 전체가 하나의 작업/)).toBeVisible();
+  await expect(page.getByText(/차감과 입금을 하나의 작업/)).toBeVisible();
   await page.getByRole("textbox", { name: "나의 설명" }).fill("원자성과 격리성의 역할을 구분해 다시 설명합니다.");
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByText("설명이 명확해졌어요")).toBeVisible();
+  await expect(page.getByText(/교정된 오개념 1개/)).toBeVisible();
+  await expect(page.getByText(/사용한 힌트 1회/)).toBeVisible();
   await page.getByRole("button", { name: /다음 단계로/ }).click();
   await expect(page.getByText(/응용 단계에는 힌트가 없습니다/)).toBeVisible();
   await page.getByRole("textbox", { name: "나의 설명" }).fill("부분 처리된 이체는 취소하고 원자성을 보장해야 합니다.");
@@ -38,7 +41,7 @@ test("HOLD는 총점과 통과를 보류한다", async ({ page }) => {
   await page.locator(".demo-card").filter({ hasText: "근거 부족 · 판정 보류" }).getByRole("button", { name: /시작/ }).click();
   await page.getByRole("textbox", { name: "나의 설명" }).fill("두 사용자가 같은 좌석을 예약할 수 있습니다.");
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
-  await expect(page.getByText("판정을 보류합니다")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "판정을 보류합니다" })).toBeVisible();
   await expect(page.getByText("점수 보류")).toBeVisible();
   await expect(page.getByText("사람의 검토가 필요한 상태")).toBeVisible();
 });
@@ -82,7 +85,7 @@ for (const [title, steps] of [
     for (let index = 0; index < steps; index++) {
       await page.getByRole("textbox", { name: "나의 설명" }).fill(`${title}의 ${index + 1}번째 시연 답변입니다.`);
       await page.getByRole("button", { name: /설명 제출하기/ }).click();
-      await expect(page.getByText("시나리오 기반 진단 결과")).toBeVisible();
+      await expect(page.getByText(/사전 등록된 예시 답변의 시연 진단/)).toBeVisible();
       await page.getByRole("button", { name: index === steps - 1 ? /여정 마치기/ : /다음 단계로/ }).click();
     }
     await expect(page.getByText("학습 여정을 완료했어요")).toBeVisible();
@@ -107,4 +110,79 @@ test("초기화 대화상자는 키보드로 닫고 포커스를 복원한다", 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test("샘플 강의자료 선택과 개념 추출로 학습을 시작한다", async ({ page }) => {
+  await page.goto("/learn");
+  await page.getByRole("button", { name: /데이터베이스_07주차.pdf/ }).click();
+  await expect(page.getByAltText(/데이터베이스_07주차.pdf 시연용 미리보기/)).toBeVisible();
+  await page.getByRole("textbox", { name: "학습 주제 입력" }).fill("ACID");
+  await page.getByRole("button", { name: "샘플 개념 추출 시뮬레이션" }).click();
+  await expect(page.getByText(/Transaction · Atomicity · Consistency/)).toBeVisible();
+  await page.getByRole("button", { name: "이 개념으로 학습 미션 시작" }).click();
+  await expect(page.locator(".question")).toContainText("지속성");
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
+  await expect(page.getByRole("textbox", { name: "나의 설명" })).toHaveValue(/격리성은 실패한 이체/);
+});
+
+test("임의 PDF에는 가상 분석 결과를 생성하지 않는다", async ({ page }) => {
+  await page.goto("/learn");
+  await page.getByRole("button", { name: "샘플 개념 추출 시뮬레이션" }).click();
+  await expect(page.getByText("사전 등록된 핵심 개념")).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({ name: "unknown.pdf", mimeType: "application/pdf", buffer: Buffer.from("demo") });
+  await expect(page.getByText(/등록된 샘플 강의자료만 분석 결과/)).toBeVisible();
+  await expect(page.getByText("사전 등록된 핵심 개념")).toHaveCount(0);
+});
+
+test("자유 입력은 보존하고 샘플 진단 대상과 구분한다", async ({ page }) => {
+  await page.goto("/learn");
+  await page.getByRole("button", { name: /Free Experience/ }).click();
+  await page.getByRole("button", { name: /이 여정 시작하기/ }).click();
+  await page.getByRole("textbox", { name: "나의 설명" }).fill("내가 직접 쓴 자유 답변입니다.");
+  await expect(page.getByRole("slider", { name: "자기평가 점수" })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "나의 설명" })).toHaveValue("내가 직접 쓴 자유 답변입니다.");
+  await page.getByRole("button", { name: /설명 제출하기/ }).click();
+  await expect(page.getByText(/내 입력의 평가가 아닙니다/)).toBeVisible();
+  await expect(page.getByText("미입력", { exact: true })).toBeVisible();
+  await page.locator("details").filter({ hasText: "내가 작성한 답변 보기" }).locator("summary").click();
+  await expect(page.getByText("내가 직접 쓴 자유 답변입니다.")).toBeVisible();
+});
+
+test("샘플 학습 이력은 실제 체험과 구분하고 삭제할 수 있다", async ({ page }) => {
+  await page.goto("/demo");
+  await page.getByRole("button", { name: "샘플 학습 이력 불러오기" }).click();
+  await page.goto("/history");
+  await expect(page.getByText("샘플 학습 이력", { exact: false }).first()).toBeVisible();
+  await page.goto("/demo");
+  await page.getByRole("button", { name: "샘플 기록 삭제" }).click();
+  await page.goto("/history");
+  await expect(page.getByText("저장된 학습 기록이 없습니다")).toBeVisible();
+});
+
+test("응용 실패 후 새 상황 문제가 나온다", async ({ page }) => {
+  await page.goto("/demo");
+  await page.locator(".demo-card").filter({ hasText: "응용 실패와 재교정" }).getByRole("button", { name: /시작/ }).click();
+  for (const expected of ["쇼핑몰", "쇼핑몰", "공연 좌석"]) {
+    await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
+    await page.getByRole("button", { name: /설명 제출하기/ }).click();
+    await page.getByRole("button", { name: /다음 단계로/ }).click();
+    await expect(page.locator(".question")).toContainText(expected);
+  }
+});
+
+test("외부 네트워크를 차단해도 샘플 학습 흐름이 동작한다", async ({ page }) => {
+  let blocked = 0;
+  await page.route("**/*", route => {
+    if (new URL(route.request().url()).hostname === "127.0.0.1") return route.continue();
+    blocked += 1;
+    return route.abort();
+  });
+  await page.goto("/learn");
+  await page.getByRole("button", { name: "샘플 개념 추출 시뮬레이션" }).click();
+  await page.getByRole("button", { name: "이 개념으로 학습 미션 시작" }).click();
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
+  await page.getByRole("button", { name: /설명 제출하기/ }).click();
+  await expect(page.getByText(/사전 등록된 예시 답변의 시연 진단/)).toBeVisible();
+  expect(blocked).toBe(0);
 });

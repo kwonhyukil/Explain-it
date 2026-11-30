@@ -3,39 +3,39 @@ import type { ConceptProgress, LearningSession } from "../types";
 
 export function progressFor(sessions: LearningSession[]): ConceptProgress[] {
   return concepts.map((concept) => {
-    const matching = sessions.filter(
-      (session) => session.conceptId === concept.id,
-    );
+    const actual = sessions.filter(session => session.conceptId === concept.id && session.origin !== "sample");
+    const samples = sessions.filter(session => session.conceptId === concept.id && session.origin === "sample");
+    const matching = actual.length ? actual : samples;
+    const source = actual.length ? "experience" as const : samples.length ? "sample" as const : "none" as const;
     const attempts = matching.flatMap((session) => session.attempts);
     const latest = [...matching].sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
     )[0];
     let status: ConceptProgress["status"] = "미시작";
-    if (latest) {
-      if (latest.status === "REVIEW_REQUIRED") status = "판정 보류";
-      else if (latest.status === "COMPLETED") status = "응용 통과";
-      else if (latest.attempts.at(-1)?.evaluation.passed === false)
-        status = "교정 필요";
-      else if (
-        latest.attempts.some(
-          (attempt) => attempt.phase === "EXPLAIN" && attempt.evaluation.passed,
-        )
-      )
-        status = "설명 통과";
-      else status = "학습 중";
-    }
-    const scored = attempts
-      .filter((attempt) => attempt.evaluation.total !== null)
-      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
-    const lastScore = scored[0]?.evaluation.total;
-    const mastery =
-      lastScore == null
-        ? concept.initialMastery
-        : Math.round((lastScore / 10) * 100);
+    if (latest) status = latest.learningStatus === "REVIEW_REQUIRED" ? "판정 보류" : latest.learningStatus === "TRANSFER_PASSED" ? "응용 통과" : latest.learningStatus === "REVISION_PASSED" ? "재설명 통과" : latest.learningStatus === "EXPLANATION_PASSED" ? "설명 통과" : latest.learningStatus === "NEEDS_CORRECTION" ? "교정 필요" : latest.status === "REVIEW_REQUIRED" ? "판정 보류" : latest.status === "COMPLETED" ? "응용 통과" : "학습 중";
+    const latestFor = (phase: "EXPLAIN" | "REVISE" | "TRANSFER") => attempts.filter(a => a.phase === phase).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+    const explanation = latestFor("EXPLAIN");
+    const revision = latestFor("REVISE");
+    const transfer = latestFor("TRANSFER");
+    const explanationScore = explanation?.evaluation.total ?? null;
+    const revisionScore = revision?.evaluation.total ?? null;
+    const transferScore = transfer?.evaluation.total ?? null;
+    const selfScore = explanation?.selfScore ?? null;
+    const unresolved = revision?.evaluation.passed ? [] : attempts;
+    const misconceptionCount = unresolved.flatMap(a => a.evaluation.judgments).filter(j => j.verdict === "MISCONCEPTION").length;
+    const missingCoreCount = unresolved.flatMap(a => a.evaluation.judgments).filter(j => j.verdict === "MISSING" && ["R2", "R3", "R4", "R5"].some(code => j.code.endsWith(code))).length;
     return {
       conceptId: concept.id,
       status,
-      mastery,
+      source,
+      mastery: explanationScore === null ? null : explanationScore * 10,
+      explanationScore,
+      revisionScore,
+      transferScore,
+      selfScore,
+      gap: explanationScore === null || selfScore === null ? null : selfScore - explanationScore * 10,
+      misconceptionCount,
+      missingCoreCount,
       attempts: attempts.length,
       lastAt: latest?.updatedAt ?? null,
     };
@@ -45,7 +45,7 @@ export function progressFor(sessions: LearningSession[]): ConceptProgress[] {
 export function gapData(sessions: LearningSession[]) {
   return sessions
     .flatMap((session) =>
-      session.attempts.map((attempt) => ({
+      session.attempts.filter(attempt => attempt.phase === "EXPLAIN").map((attempt) => ({
         id: attempt.id,
         conceptId: session.conceptId,
         scenarioId: session.scenarioId,
@@ -55,7 +55,7 @@ export function gapData(sessions: LearningSession[]) {
             ? null
             : attempt.evaluation.total * 10,
         gap:
-          attempt.evaluation.total === null
+          attempt.evaluation.total === null || attempt.selfScore === null
             ? null
             : attempt.selfScore - attempt.evaluation.total * 10,
         date: attempt.submittedAt,
@@ -74,7 +74,7 @@ export function summaryMetrics(sessions: LearningSession[]) {
   );
   const scored = sessions
     .flatMap((session) => session.attempts)
-    .filter((attempt) => attempt.evaluation.total !== null);
+    .filter((attempt) => attempt.phase === "EXPLAIN" && attempt.evaluation.total !== null);
   const avg = scored.length
     ? Math.round(
         scored.reduce(

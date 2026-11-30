@@ -60,11 +60,11 @@ export const mockService: LearningService = {
       selectedScenarioId: recommended.id,
     }));
   },
-  async startSession(scenarioId: ScenarioId, conceptId?: string) {
+  async startSession(scenarioId: ScenarioId, conceptId?: string, mode: "guided" | "free" = "guided") {
     const scenario = getScenario(scenarioId);
     if (conceptId && conceptId !== scenario.conceptId)
       throw new Error("선택한 개념과 시나리오가 일치하지 않습니다.");
-    const session = createSession(scenarioId, scenario.conceptId);
+    const session = createSession(scenarioId, scenario.conceptId, mode);
     updateState((state) => ({
       ...state,
       sessions: [session, ...state.sessions],
@@ -75,12 +75,10 @@ export const mockService: LearningService = {
     return session;
   },
   async saveDraft(sessionId, draft, selfScore) {
-    return updateSession(sessionId, (session) => ({
-      ...session,
-      draft,
-      selfScore,
-      updatedAt: new Date().toISOString(),
-    }));
+    return updateSession(sessionId, (session) => {
+      if (session.status !== "WAITING_INPUT" || !currentStep(session)) throw new Error("현재 질문의 답변 초안만 저장할 수 있습니다.");
+      return { ...session, draft, selfScore, updatedAt: new Date().toISOString() };
+    });
   },
   async submitAnswer(sessionId, answer, selfScore) {
     return updateSession(sessionId, (session) =>
@@ -91,7 +89,7 @@ export const mockService: LearningService = {
     return updateSession(sessionId, (session) => {
       if (
         session.status !== "WAITING_INPUT" ||
-        currentStep(session)?.phase === "TRANSFER"
+        currentStep(session)?.phase !== "REVISE"
       )
         throw new Error("이 단계에서는 힌트를 볼 수 없습니다.");
       return {
@@ -115,5 +113,23 @@ export const mockService: LearningService = {
     const state = readState();
     writeState(state);
     return state;
+  },
+  async loadSampleHistory() {
+    return updateState(state => {
+      if (state.sessions.some(session => session.origin === "sample")) return state;
+      const generated = (["misconception", "weak_concept", "hold"] as ScenarioId[]).map(scenarioId => {
+        let session = createSession(scenarioId);
+        for (const step of getScenario(scenarioId).steps) {
+          session = submit(session, step.sampleAnswer ?? "시연 예시 답변", 90);
+          if (session.status === "REVIEW_REQUIRED") break;
+          session = advance(session);
+        }
+        return { ...session, origin: "sample" as const };
+      });
+      return { ...state, sessions: [...state.sessions, ...generated] };
+    });
+  },
+  async clearSampleHistory() {
+    return updateState(state => ({ ...state, sessions: state.sessions.filter(session => session.origin !== "sample") }));
   },
 };

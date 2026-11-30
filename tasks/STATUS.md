@@ -100,3 +100,60 @@
 - Approach: store Git metadata in writable `.git-local/`, ignore that directory, and use `git-local.ps1` as the local Git command entry point. Reconstruct the published Git history from GitHub commit and tree data, then configure `origin`.
 - Verification/PASS: local final tree `7d0b8c95` and reconstructed commits `07a3cb9`, `fcf42ac`, `0e97281` matched GitHub; `git fsck --full` passed; `./git-local.ps1 status --short --branch` showed clean `main...origin/main`; `origin` URL was confirmed. The connected GitHub tool confirmed the remote `main` head. Direct `git ls-remote` FAIL: github.com:443 was unreachable from this session.
 - Remaining risk: plain `git` commands in this environment still select the read-only `.git` directory. Use `./git-local.ps1` here until `.git` write access and direct Git network access are available.
+
+## 2026-11-30 — v1.1 Zero-Cost Demo First 개선 (V11-01~10)
+
+### 목표·구현·설계
+
+| Phase/작업 | 완료 기능과 설계 변경 | 주요 파일 | 미완료·다음 작업 | 외부 API |
+|---|---|---|---|---|
+| 1 / V11-01 (FR-02/03/05/06/07/09, T01~03) | ACID 5항목 10점 루브릭, 항목별 근거 ID, HOLD·핵심 항목 통과 정책, EXPLAIN/TRANSFER 힌트 차단, 쇼핑몰 실패 뒤 공연 좌석 새 문제 | `data/rubrics.ts`, `data/evaluations.ts`, `data/catalog.ts`, `scenarioEngine.ts`, `mockService.ts` | 실제 승인 자료·의미 평가 범위 밖. 근거 문구는 로컬 fixture로 유지 | 0 |
+| 2 / V11-02 (FR-04/05/10, T05) | DEMO-01~08 유지, Guided 예시 자동 입력, Free 자유 입력 보존, 평가 대상 예시 답변 분리 | `data/fixtures.ts`, `types.ts`, `App.tsx` | 자유 입력 의미 판정은 의도적으로 미구현 | 0 |
+| 3 / V11-03 (FR-01/03, T01) | 샘플 자료 목록·SVG 미리보기·주제 입력·개념 추출 시뮬레이션·미션 시작, 임의 PDF 분석 안내 | `data/documents.ts`, `features/documents/DocumentStart.tsx`, `public/samples/` | 실제 PDF 원문/파싱 없음. 샘플 미리보기만 제공 | 0 |
+| 4 / V11-04 (FR-05~09, T03/05) | 오개념 문장 범위 클릭, 누락 카드, 근거 패널, Before/After, 상황별 로컬 SVG | `App.tsx`, `features/transfer/SituationDiagram.tsx`, `theme.css` | 모든 시나리오 문장 범위 연결과 전체 시각 QA는 미완료 | 0 |
+| 5 / V11-05 (FR-11/12/14, T11) | 최초/수정/응용 점수 분리, 미검증 표시, 선택 자기평가·격차, ACID 매트릭스, 샘플 이력 불러오기·삭제, 추천 클릭 연결 | `features/analytics.ts`, `App.tsx`, `mockService.ts` | 추천 우선순위와 복습 주기 추가 검증 필요. 실제 학습 성과 아님 | 0 |
+| 6 / V11-06 (UI01~06, T11) | Knowledge Lab 유지, 새 자료·문장·매트릭스 UI와 모바일 가로 넘침 대응 | `theme.css`, `App.tsx` | 전체 색 대비·키보드·스크린리더 감사 미완료 | 0 |
+| 7 / V11-07 (UI01~06, T11) | 대표 시나리오 시작, 전체 화면 버튼, 샘플 이력, 확인 후 초기화 | `App.tsx`, `README.md`, `docs/09_DEMO_ENHANCEMENT.md` | 2~3분 실제 발표 리허설과 전환 시간 계측 미수행 | 0 |
+| 8 / V11-08 (FR-10/15, T07/08) | LocalStorage v2·v1 호환·백업, 즉시/명시적 초안 저장, 중복 제출 차단, 차트 지연 로딩 | `storage.ts`, `scenarioEngine.ts`, `components/Charts.tsx`, `playwright.config.ts` | 저장 공간 부족·브라우저 강제 종료 등 추가 실패 상황 검증 필요 | 0 |
+| 9 / V11-09 (T01~T11) | 루브릭·근거·HOLD·상태·복원 단위 테스트와 정적 preview E2E | `scenarioEngine.test.ts`, `e2e/demo.spec.ts` | 실제 AI 정확성·교육 효과 검증이 아님 | 0 |
+| 10 / V11-10 (FR-15) | 현재 데모 우선 계약, 실행·시연·미검증 항목 문서화 | `AGENTS.md`, `README.md`, `docs/08_DEMO_FIRST.md`, `docs/09_DEMO_ENHANCEMENT.md`, `tasks/BACKLOG.md`, `tasks/STATUS.md` | 향후 실제 서비스 문서·PDF는 보존 | 0 |
+
+### 실제 명령·결과
+
+- `npm ci --offline --cache "$env:LOCALAPPDATA\npm-cache" --logs-max=0` PASS: lockfile 기준 158개 패키지 설치, npm 감사 취약점 0 보고. 이는 로컬 캐시가 있는 환경의 빈 설치 검증이며, 캐시 없는 완전 무인터넷 최초 설치를 보증하지 않는다.
+- `npm run build` PASS: TypeScript/Vite 정적 빌드. 초기 단일 JS 청크 약 876 kB 경고를 차트 지연 로딩으로 해소. 최종 `index` 434.22 kB, `Charts` 443.72 kB, Vite 500 kB 경고 없음.
+- `npx tsc -b --pretty false` PASS (`apps/web`에서 실행). 루트에는 `tsconfig.json`이 없어 루트에서 실행한 첫 시도는 TS5083 FAIL; 올바른 workspace에서 재실행 PASS.
+- `npm test` PASS: Vitest 26/26. 최초 수정 중 이전 루브릭·힌트 정책을 가정한 테스트가 실패했고, 새 계약에 맞는 검증으로 고친 뒤 통과했다.
+- `PLAYWRIGHT_BROWSERS_PATH=...`, `EXPLAIN_IT_E2E_PREVIEW=1`, `npm run test:e2e -- --reporter=list` PASS: 정적 빌드 preview에 대해 Chromium desktop/mobile 34/34. 샘플 자료 시작, 자유 답변 분리, 문장 근거, 교정, 새 응용 문제, HOLD, 재개, 즉시 새로고침, 샘플 이력, 초기화, 360px 가로 넘침, 외부 요청 차단 경로를 포함한다.
+- 정적 preview HTTP 확인 PASS: `/`, `/learn`, `/analytics`, `/history`, `/demo`, `/samples/database-week-07.svg` 모두 200. 주요 E2E에서 브라우저 `pageerror`·console error·외부 HTTP 요청 0건. 외부 요청을 차단한 별도 E2E 2건도 PASS.
+- 브라우저 실행 경로가 새 샌드박스로 바뀌면서 첫 E2E는 Playwright 실행 파일을 찾지 못했고, 기존 로컬 브라우저 경로를 지정한 뒤에는 샌드박스 간 localhost 접속이 차단됐다. 브라우저와 preview를 같은 허용 실행 환경에서 시작해 재실행한 최종 결과는 34/34 PASS. 앱 기능 실패로 분류하지 않는다.
+
+### 현재 위험과 다음 작업
+
+- 전체 접근성 감사, 공식 기술 자료의 출처·승인 검토, 실제 PDF 분석, 발표 2~3분 시간 측정, 프로덕션 배포는 미검증 또는 이번 데모 범위 밖이다. 실제 LLM·DB·Graph smoke test는 Zero-Cost Demo First 정책상 실행하지 않았다.
+- 전체 fixture의 문장 하이라이트 범위 연결, 근거의 의미적 타당성 검토, 복습 추천 정책과 저장 실패 복원 테스트를 추가한다. `RETENTION_PASSED`는 표시하지 않는다.
+- 정적 preview의 로컬 자산과 외부 요청 차단 경로는 검증했지만, 실제 행사장 네트워크·기기에서의 리허설은 남아 있다. 외부 AI API 사용 0건, API Key 사용 0건.
+
+## 2026-11-30 · 선택형 Live AI 및 교수자 시연 리포트 (LIVE-01~04)
+
+- 범위 충돌: 기존 v1.1 지침은 외부 AI 호출 금지였으나 이번 사용자 지시가 선택형 Gemini Live 모드를 명시적으로 요청했다. 기본 Mock 경로와 기존 시연 fixture를 보존하고, Live 모드에서만 외부 호출이 일어나도록 구현했다. 실제 학생 개인정보 전송과 유료 호출은 수행하지 않았다.
+- LIVE-01 (FR-02/05/06/11, T02~04): `apps/web/src/data/liveRubrics.ts`, `services/PolicyEngine.ts`, `services/PolicyEngine.test.ts`, `types.ts`에 ACID/인덱스 시연 루브릭, 후보 검증, HOLD/RETRY/PASS, 메타인지 격차를 추가했다. 사용자 요청의 70점 정책은 Live 경로에만 적용하고 기존 Mock 8/10 정책은 유지했다.
+- LIVE-02 (FR-04/05/06/09/15, T03/05): `services/LiveAIService.ts`, `services/learningService.ts`, `scenarioEngine.ts`, `services/LiveAIService.test.ts`에 Gemini REST 구조화 후보 수신과 로컬 정책 분기, 키 없음/429/네트워크 실패 안내를 추가했다. 실제 API 호출은 미실행(BLOCKED: 실키·비용 승인 및 실제 자료 없음). mocked fetch 계약 테스트만 PASS. ID/인용 존재 확인은 의미적 근거 타당성을 보장하지 않는다.
+- LIVE-03 (UI-01~06, FR-06/12, T11): `App.tsx`, `theme.css`에 기본 Mock 토글, Live 위험 안내, 근거 배지와 HOLD 이유, 교수자 화면 진입을 추가했다. 실제 승인 강의자료 원문이 없으므로 현재 근거는 기존 로컬 시연 개념 카드 fixture이며 실제 강의자료 페이지로 주장하지 않는다.
+- LIVE-04 (FR-11/12/14, T11): `data/mockClassRecords.ts`, `pages/InstructorDashboard.tsx`, `pages/InstructorDashboard.test.ts`, `e2e/instructor.spec.ts`에 가상 29명과 LocalStorage 실제 체험 기록 병합, KPI, 오개념 Top 3, 격차, HOLD 큐, 5분 보강 추천을 추가했다. 사용자가 제출한 오개념의 즉시 반영을 단위/E2E에서 확인했다.
+- 설정·문서: `.env.example`에 빈 `VITE_GEMINI_API_KEY` 항목, `README.md`에 로컬 시험 방법과 제약을 추가했다. Vite의 `VITE_` 키는 브라우저 번들에 노출되므로 공개 배포용 비밀 키 보안은 이 서버리스 설계에서 충족할 수 없다. 공개 배포·실제 개인정보 입력은 미검증/보류.
+- 검증: `npm test` PASS 37/37 (기존 28개 포함), `npm run build` PASS, 기존 E2E 34/34 및 신규 4/4를 포함한 최종 외부 preview 서버 실행 `npm run test:e2e` PASS 38/38. 초기 새 E2E 테스트는 제출 완료 전 이동과 중복 텍스트 선택자로 실패했으며 테스트를 수정해 최종 전체 PASS. 모바일 헤더 너비 오류도 수정해 360px 넘침 검사 PASS. 실제 Gemini 응답 smoke test, 공식 강의자료 승인/페이지 검증, 전체 접근성 감사는 BLOCKED/미검증.
+- 다음 작업: 승인된 실제 강의자료와 안전한 서버측 키 보관이 준비되면 Live 모델 smoke test와 근거 의미 검토를 수행한다.
+
+### 2026-11-30 · Live 정책 입력 계약 보완
+
+- 사용자 지정 입력 `rubricResults`, `hasUnsupportedClaim`, `evidenceConflict`, `hintForNextStep`로 Gemini 응답 스키마와 `PolicyEngine` 후보 타입을 맞췄다. 정책 함수는 루브릭 정의, 학생 원문 길이, 자기평가 점수, 단계도 명시적 인자로 받는다. 지원되지 않는 주장은 HOLD로 처리하고 점수·통과를 null로 둔다.
+- 변경 파일: `apps/web/src/data/liveRubrics.ts`, `apps/web/src/services/PolicyEngine.ts`, `apps/web/src/services/LiveAIService.ts`, 두 서비스 단위 테스트.
+- 검증: `npm test` 38/38 PASS, `npm run build` PASS. 실제 Gemini 호출은 미실행. 이전 전체 E2E 38/38 PASS 이후 이번 변경은 Live 후보 계약에만 적용됐으며, 새 계약에 대한 E2E는 실제 키가 없어 수행하지 않았다.
+
+### 2026-11-30 · Live 정책 우선순위·재시도·과신 등급 보완
+
+- 변경 파일: `apps/web/src/services/PolicyEngine.ts`, `LiveAIService.ts`, `learningService.ts`, `types.ts`, `data/mockClassRecords.ts`, `pages/InstructorDashboard.tsx`, 해당 3개 단위 테스트 파일.
+- 정책: MATCHED 근거 ID를 루브릭 항목과 승인 소스 ID 화이트리스트에 대조하고 누락·가짜 ID는 HOLD, 인용 제외. 근거 충돌·15자 미만은 최우선 HOLD. 명확한 MISCONCEPTION과 범위 밖 주장 동시 발생은 RETRY. 같은 개념의 기존 Live RETRY를 세어 현재 `attemptCount`를 전달하며, 3회 이상 RETRY는 지정한 교수자 검토 사유로 HOLD. 25점/-20점 경계의 메타인지 플래그를 평가와 교수자 KPI에 공통 적용.
+- 검증: `npm test` 최종 44/44 PASS, `npm run build` PASS, 최신 정적 preview 기반 전체 `npm run test:e2e` 38/38 PASS(Chromium desktop/mobile). 첫 단위 실행에서는 비필수 MISSING 1건의 예상 결과를 RETRY로 잘못 둔 테스트가 실패했으며, 기존 70점 정책에 따른 PASS가 옳아 테스트 기대값을 고쳐 최종 전체 통과했다.
+- 미검증: 실제 Gemini 호출·승인된 실제 강의자료 원문 확인은 계속 BLOCKED. 브라우저에 노출되는 `VITE_` 키 보안 위험은 이전 기록과 동일하다.

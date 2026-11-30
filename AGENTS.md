@@ -1,5 +1,8 @@
 # Explain-It — repository instructions
 
+## v1.1 Zero-Cost Demo First override (2026-11-27)
+이번 경진대회 작업은 기존 Demo First보다 구체적인 사용자 v1.1 지시를 우선한다. 프론트엔드·로컬 fixture·LocalStorage만 사용한다. 강의자료 분석은 등록된 샘플 연결을 보여주는 시뮬레이션이며 자유 입력에 실제 의미 평가를 적용하지 않는다. 최초 설명과 응용에서 힌트를 차단하고 교정에서만 허용한다. 이전 실제 서비스 문서와 PDF는 향후 자료로 보존한다. 세부 구현·미검증 항목은 `docs/09_DEMO_ENHANCEMENT.md`와 `tasks/STATUS.md`를 따른다.
+
 ## Current Demo First override (2026-11-26)
 사용자 지시에 따라 현재 작업의 목표는 대회 시연용 프론트엔드 단독 프로토타입이다. 아래의 실제 서비스 Phase A→F와 FastAPI·PostgreSQL·LLM·LangGraph 계획은 향후 구현 자료로 보존한다. 이번 데모의 실행 순서는 Demo Phase A→F(환경/디자인 → 모델/Mock → 설명 → 진단/교정/응용 → 기록/분석 → 반응형/E2E)이며, 실제 백엔드와 외부 AI 호출은 연결하지 않는다. 시나리오 결과·근거·이해도는 가상 fixture로 명확히 표시하고 자유 입력을 실제 AI가 평가한다고 주장하지 않는다. 데모 상태와 미검증 게이트는 `tasks/STATUS.md`에 기록한다.
 

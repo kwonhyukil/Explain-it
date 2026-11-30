@@ -1,5 +1,6 @@
 export type Phase = "EXPLAIN" | "REVISE" | "TRANSFER";
 export type Verdict = "MATCH" | "MISSING" | "MISCONCEPTION" | "HOLD";
+export type MetacognitiveRisk = "OVERCONFIDENT" | "CALIBRATED" | "UNDERCONFIDENT";
 export type SessionStatus =
   | "WAITING_INPUT"
   | "SHOWING_RESULT"
@@ -23,7 +24,6 @@ export interface Concept {
   course: string;
   description: string;
   accent: string;
-  initialMastery: number;
 }
 
 export interface Evidence {
@@ -31,16 +31,30 @@ export interface Evidence {
   source: string;
   locator: string;
   quote: string;
+  sourceUrl?: string;
+  kind?: "fixture" | "verified";
+}
+
+export interface Criterion {
+  criterionId: string;
+  title: string;
+  description: string;
+  maxScore: number;
+  isCore: boolean;
+  evidenceIds: string[];
+  partialScoreRule: string;
 }
 
 export interface Judgment {
   code: string;
   title: string;
+  criterionId: string;
   verdict: Verdict;
   score: number | null;
   reason: string;
   evidence: Evidence[];
   highlight?: string;
+  highlightRange?: { start: number; end: number };
 }
 
 export interface Evaluation {
@@ -52,17 +66,27 @@ export interface Evaluation {
   judgments: Judgment[];
   summary: string;
   nextAction: "CONTINUE" | "REVISE" | "REQUEST_REVIEW" | "FINISH";
+  decision?: "PASS" | "RETRY" | "HOLD";
+  citations?: { sourceId: string; page: string; excerpt: string }[];
+  holdReason?: string;
+  metacognitiveGap?: number;
+  metacognitiveRisk?: MetacognitiveRisk;
+  origin?: "mock" | "live";
 }
 
 export interface ScenarioStep {
+  questionId?: string;
+  rubricId?: string;
   phase: Phase;
   question: string;
+  sampleAnswer?: string;
   evaluationKey: string;
   nextPhase?: Phase;
 }
 
 export interface Scenario {
   id: ScenarioId;
+  demoId: string;
   title: string;
   label: string;
   description: string;
@@ -77,8 +101,11 @@ export interface Attempt {
   phase: Phase;
   question: string;
   answer: string;
-  selfScore: number;
+  selfScore: number | null;
+  evaluatedAnswer: string;
+  isSampleAnswer: boolean;
   assisted: boolean;
+  hintCount?: number;
   submittedAt: string;
   evaluation: Evaluation;
 }
@@ -91,14 +118,17 @@ export interface LearningSession {
   status: SessionStatus;
   hintLevel: number;
   draft: string;
-  selfScore: number;
+  selfScore: number | null;
+  mode?: "guided" | "free";
+  origin?: "sample" | "user";
+  learningStatus?: "NOT_STARTED" | "NEEDS_CORRECTION" | "EXPLANATION_PASSED" | "REVISION_PASSED" | "TRANSFER_PASSED" | "REVIEW_REQUIRED";
   attempts: Attempt[];
   startedAt: string;
   updatedAt: string;
 }
 
 export interface DemoState {
-  version: 1;
+  version: 2;
   sessions: LearningSession[];
   activeSessionId: string | null;
   selectedScenarioId: ScenarioId;
@@ -113,8 +143,17 @@ export interface ConceptProgress {
     | "교정 필요"
     | "판정 보류"
     | "설명 통과"
+    | "재설명 통과"
     | "응용 통과";
-  mastery: number;
+  source: "experience" | "sample" | "none";
+  mastery: number | null;
+  explanationScore: number | null;
+  revisionScore: number | null;
+  transferScore: number | null;
+  selfScore: number | null;
+  gap: number | null;
+  misconceptionCount: number;
+  missingCoreCount: number;
   attempts: number;
   lastAt: string | null;
 }
@@ -126,20 +165,23 @@ export interface LearningService {
   startSession(
     scenarioId: ScenarioId,
     conceptId?: string,
+    mode?: "guided" | "free",
   ): Promise<LearningSession>;
   saveDraft(
     sessionId: string,
     draft: string,
-    selfScore: number,
+    selfScore: number | null,
   ): Promise<LearningSession>;
   submitAnswer(
     sessionId: string,
     answer: string,
-    selfScore: number,
+    selfScore: number | null,
   ): Promise<LearningSession>;
   requestHint(sessionId: string): Promise<LearningSession>;
   continueSession(sessionId: string): Promise<LearningSession>;
   pauseSession(sessionId: string): Promise<LearningSession>;
   resumeSession(sessionId: string): Promise<LearningSession>;
   reset(): Promise<DemoState>;
+  loadSampleHistory(): Promise<DemoState>;
+  clearSampleHistory(): Promise<DemoState>;
 }

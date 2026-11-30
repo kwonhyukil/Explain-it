@@ -1,17 +1,11 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+const Charts = lazy(() => import("./components/Charts"));
 import { Icon } from "./components/Icon";
+import { DocumentStart } from "./features/documents/DocumentStart";
+import { SituationDiagram } from "./features/transfer/SituationDiagram";
+import { BeforeAfter } from "./features/correction/BeforeAfter";
+import { rubrics } from "./data/rubrics";
 import {
   concepts,
   getConcept,
@@ -23,6 +17,8 @@ import { gapData, progressFor, summaryMetrics } from "./features/analytics";
 import { navigate, usePath } from "./navigation";
 import { currentStep } from "./scenarioEngine";
 import { mockService } from "./services/mockService";
+import { createLearningService, type AiMode } from "./services/learningService";
+import InstructorDashboard from "./pages/InstructorDashboard";
 import type {
   Attempt,
   DemoState,
@@ -49,6 +45,14 @@ const statusName: Record<LearningSession["status"], string> = {
   REVIEW_REQUIRED: "판정 보류",
   COMPLETED: "학습 완료",
   PAUSED: "중단됨",
+};
+const learningStatusName: Record<NonNullable<LearningSession["learningStatus"]>, string> = {
+  NOT_STARTED: "미검증",
+  NEEDS_CORRECTION: "교정 필요",
+  EXPLANATION_PASSED: "독립 설명 통과",
+  REVISION_PASSED: "재설명 통과",
+  TRANSFER_PASSED: "응용 검증 통과",
+  REVIEW_REQUIRED: "판정 보류",
 };
 const formatDate = (s: string) =>
   new Intl.DateTimeFormat("ko-KR", {
@@ -133,40 +137,27 @@ function Empty({
     </div>
   );
 }
-function KeywordText({ text }: { text: string }) {
-  return (
-    <>
-      {text
-        .split(/(트랜잭션|원자성|격리성|COMMIT|ROLLBACK|인덱스|조회|쓰기)/gi)
-        .map((part, index) =>
-          /^(트랜잭션|원자성|격리성|COMMIT|ROLLBACK|인덱스|조회|쓰기)$/i.test(
-            part,
-          ) ? (
-            <mark key={index}>{part}</mark>
-          ) : (
-            part
-          ),
-        )}
-    </>
-  );
-}
-
 const links = [
   { href: "/", name: "대시보드", icon: "grid" as const },
   { href: "/learn", name: "학습 시작", icon: "book" as const },
   { href: "/history", name: "학습 기록", icon: "history" as const },
   { href: "/analytics", name: "학습 분석", icon: "chart" as const },
   { href: "/demo", name: "데모 시나리오", icon: "spark" as const },
+  { href: "/instructor", name: "교수자 리포트", icon: "chart" as const },
 ];
 
 function Shell({
   path,
   state,
   children,
+  aiMode,
+  setAiMode,
 }: {
   path: string;
   state: DemoState;
   children: React.ReactNode;
+  aiMode: AiMode;
+  setAiMode: (mode: AiMode) => void;
 }) {
   const [open, setOpen] = useState(false);
   const active = state.sessions.find((s) => s.id === state.activeSessionId);
@@ -252,6 +243,11 @@ function Shell({
             </strong>
           </div>
           <div>
+            <div className="mode-switch" role="group" aria-label="AI 평가 모드">
+              <button type="button" className={aiMode === "mock" ? "selected" : ""} aria-pressed={aiMode === "mock"} onClick={() => setAiMode("mock")}>Mock</button>
+              <button type="button" className={aiMode === "live" ? "selected" : ""} aria-pressed={aiMode === "live"} onClick={() => setAiMode("live")}>Live AI</button>
+            </div>
+            <button className="view-switch" onClick={() => navigate(path === "/instructor" ? "/" : "/instructor")}>{path === "/instructor" ? "학생 모드" : "교수자 리포트"}</button>
             <Label />
             {active && (
               <button
@@ -359,8 +355,8 @@ function Dashboard({
           [
             "target",
             metrics.avg === null ? "—" : `${metrics.avg}%`,
-            "평균 시뮬레이션 점수",
-            "보류 항목 제외",
+            "최초 설명 평균",
+            "시연 fixture · 보류 제외",
             "blue",
           ],
           [
@@ -410,11 +406,9 @@ function Dashboard({
                 <span className={`concept-icon ${c.accent}`}>{c.code}</span>
                 <span>
                   <strong>{c.title}</strong>
-                  <small>
-                    {c.course} · {p.status}
-                  </small>
+                  <small>{c.course} · {p.status} · {p.source === "sample" ? "샘플 이력" : p.source === "experience" ? "체험 기록" : "기록 없음"}</small>
                 </span>
-                <b>{p.mastery}%</b>
+                <b>{p.mastery === null ? "미검증" : `최초 ${p.mastery}%`}</b>
                 <Icon name="chevron" size={16} />
               </button>
             );
@@ -427,61 +421,15 @@ function Dashboard({
           <div className="surface-head">
             <div>
               <span className="eyebrow">INSIGHT PREVIEW</span>
-              <h2>개념별 이해도</h2>
+              <h2>최초 독립 설명 점수</h2>
             </div>
-            <Badge tone="slate">가상 기준값 포함</Badge>
+            <Badge tone="slate">시연 fixture · 미학습 제외</Badge>
           </div>
           <div className="chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={progress.map((p) => ({
-                  name: getConcept(p.conceptId).title.split(" ")[0],
-                  value: p.mastery,
-                }))}
-                margin={{ top: 15, right: 12, left: -25, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#7568f5" stopOpacity=".28" />
-                    <stop offset="100%" stopColor="#7568f5" stopOpacity=".01" />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  vertical={false}
-                  stroke="#edf0f6"
-                  strokeDasharray="3 5"
-                />
-                <XAxis
-                  dataKey="name"
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "#8c94a8", fontSize: 11 }}
-                />
-                <YAxis
-                  domain={[0, 100]}
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "#a2aabc", fontSize: 11 }}
-                />
-                <Tooltip formatter={(v) => [`${v}%`, "이해도"]} />
-                <Area
-                  type="monotone"
-                  dataKey="value"
-                  stroke="#7568f5"
-                  strokeWidth={3}
-                  fill="url(#area)"
-                  dot={{
-                    fill: "#7568f5",
-                    stroke: "white",
-                    strokeWidth: 3,
-                    r: 5,
-                  }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}><Charts kind="overview" data={progress.map(p => ({ name: getConcept(p.conceptId).title.split(" ")[0], value: p.mastery }))} /></Suspense>
           </div>
           <p className="chart-note">
-            시작값은 가상 데이터이며, 학습 후 시나리오 점수로 갱신됩니다.
+            최초 독립 설명의 시연 fixture 점수만 표시합니다. 미학습 개념은 미검증입니다.
           </p>
         </section>
       </div>
@@ -546,8 +494,9 @@ function Learn({
   state: DemoState;
   chooseScenario: (id: ScenarioId) => void;
   chooseConcept: (id: string) => void;
-  start: (id: ScenarioId, conceptId?: string) => void;
+  start: (id: ScenarioId, conceptId?: string, mode?: "guided" | "free") => void;
 }) {
+  const [mode, setMode] = useState<"guided" | "free">("guided");
   return (
     <>
       <Heading
@@ -556,6 +505,8 @@ function Learn({
         detail="전공 개념과 시연 흐름을 선택하세요. 실제 AI 평가는 수행되지 않습니다."
         action={<Label />}
       />
+      <DocumentStart onConcept={chooseConcept} onStart={(conceptId) => start(conceptId === "acid" ? "misconception" : "weak_concept", conceptId, mode)} />
+      <div className="mode-picker" role="group" aria-label="체험 모드"><button type="button" aria-pressed={mode === "guided"} onClick={() => setMode("guided")}>Guided Demo · 예시 답변과 고정 진단</button><button type="button" aria-pressed={mode === "free"} onClick={() => setMode("free")}>Free Experience · 자유 입력과 샘플 진단</button></div>
       <div className="learn-layout">
         <div>
           <div className="section-heading tight">
@@ -653,7 +604,7 @@ function Learn({
           </div>
           <Button
             onClick={() =>
-              start(state.selectedScenarioId, state.selectedConceptId)
+              start(state.selectedScenarioId, state.selectedConceptId, mode)
             }
           >
             이 여정 시작하기 <Icon name="arrow" size={17} />
@@ -667,13 +618,14 @@ function Learn({
   );
 }
 
-function EvaluationView({ attempt }: { attempt: Attempt }) {
+function EvaluationView({ attempt, before, revisionCount = 1 }: { attempt: Attempt; before?: Attempt; revisionCount?: number }) {
   const [open, setOpen] = useState<string | null>(null);
   const e = attempt.evaluation;
+  const live = e.origin === "live";
   const counts = { MATCH: 0, MISSING: 0, MISCONCEPTION: 0, HOLD: 0 };
   e.judgments.forEach((j) => counts[j.verdict]++);
   const mood = e.passed === null ? "hold" : e.passed ? "pass" : "revise";
-  const gap = e.total === null ? null : attempt.selfScore - e.total * 10;
+  const gap = e.total === null || attempt.selfScore === null ? null : attempt.selfScore - e.total * 10;
   return (
     <div className="evaluation">
       <div className={`result-banner ${mood}`}>
@@ -686,7 +638,7 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
           />
         </span>
         <div>
-          <small>시나리오 기반 진단 결과</small>
+          <small>{live ? "Live AI가 내 답변에서 추출한 후보 · 시연용 근거 카드 기준" : "사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"}</small>
           <h2>
             {mood === "pass"
               ? "설명이 명확해졌어요"
@@ -695,6 +647,7 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
                 : "다시 설명해 볼까요?"}
           </h2>
           <p>{e.summary}</p>
+          {e.decision === "HOLD" && <p role="alert">근거 부족/충돌로 판정이 보류되었습니다. {e.holdReason}</p>}
         </div>
         <div className="result-number">
           <strong>
@@ -737,6 +690,7 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
                   <small>
                     {j.code} · {j.reason}
                   </small>
+                  {j.evidence.length > 0 && <small className="citation-badge">[근거: {j.evidence[0].source} {j.evidence[0].locator}]</small>}
                 </span>
                 <span className={`verdict ${j.verdict.toLowerCase()}`}>
                   <Icon
@@ -769,9 +723,9 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
                           {source.locator}
                         </small>
                         <span>“{source.quote}”</span>
+                        {source.sourceUrl ? <a href={source.sourceUrl} target="_blank" rel="noreferrer">출처 URL</a> : <small>출처 URL: 없음 · 로컬 가상 근거</small>}
                         <em>
-                          데모용 근거 예시 · 의미적 타당성은 실제 검증되지
-                          않았습니다.
+                          {source.kind === "verified" ? "확인된 자료" : "데모용 근거 예시"} · 의미적 타당성은 실제 검증되지 않았습니다.
                         </em>
                       </blockquote>
                     ))
@@ -797,18 +751,29 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
           <div className="surface-head">
             <div>
               <span className="eyebrow">YOUR EXPLANATION</span>
-              <h2>내가 작성한 답변</h2>
+              <h2>{live ? "진단 대상 내 답변" : "진단 대상 예시 답변"}</h2>
             </div>
             <Badge tone={attempt.assisted ? "amber" : "slate"}>
               {attempt.assisted ? "힌트 사용" : "도움 없이 작성"}
             </Badge>
           </div>
-          <p className="answer-copy">
-            <KeywordText text={attempt.answer} />
-          </p>
-          <small className="keyword-note">
-            키워드 강조는 읽기 보조이며 평가 판정과 무관합니다.
-          </small>
+          <p className="answer-copy">{(() => {
+            const source = attempt.evaluatedAnswer || attempt.answer;
+            const marked = e.judgments.filter(j => j.highlightRange).sort((a, b) => a.highlightRange!.start - b.highlightRange!.start);
+            if (!marked.length) return source;
+            let cursor = 0;
+            return <>{marked.map(j => {
+              const range = j.highlightRange!;
+              if (range.start < cursor) return null;
+              const before = source.slice(cursor, range.start);
+              cursor = range.end;
+              return <span key={j.code}>{before}<button type="button" className={`sentence-highlight ${j.verdict.toLowerCase()}`} onClick={() => setOpen(j.code)} aria-label={`${j.title} 근거 보기`}>{source.slice(range.start, range.end)}</button></span>;
+            })}{source.slice(cursor)}</>;
+          })()}</p>
+          {e.judgments.filter(j => j.verdict === "MISSING").map(j => <div className="missing-note" key={j.code}>누락 · {j.title}: {j.reason}</div>)}
+          {!attempt.isSampleAnswer && <div className="caution">내가 작성한 답변은 이 진단의 대상이 아닙니다. 아래에 별도로 보존됩니다.</div>}
+          {!attempt.isSampleAnswer && <details><summary>내가 작성한 답변 보기</summary><p className="answer-copy">{attempt.answer}</p></details>}
+          <small className="keyword-note">{live ? "Live AI 후보의 근거 ID와 형식만 검증했습니다. 근거의 의미적 타당성은 검증되지 않았습니다." : "문장 강조는 시연 예시 답변의 고정 판정과 연결됩니다. 자유 입력은 분석하지 않습니다."}</small>
         </section>
         <section className="surface">
           <div className="surface-head">
@@ -820,7 +785,7 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
           <div className="gap-values">
             <span>
               <small>예상한 이해도</small>
-              <strong>{attempt.selfScore}%</strong>
+              <strong>{attempt.selfScore === null ? "미입력" : `${attempt.selfScore}%`}</strong>
             </span>
             <span>
               <small>시뮬레이션 점수</small>
@@ -829,7 +794,7 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
           </div>
           <div className="gap-note">
             {gap === null
-              ? "판정 보류로 격차를 계산하지 않습니다."
+              ? "판정 보류 또는 자기평가 미입력으로 격차를 계산하지 않습니다."
               : gap === 0
                 ? "예상과 시뮬레이션 점수가 같습니다."
                 : gap > 0
@@ -838,6 +803,7 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
           </div>
         </section>
       </div>
+      {before && attempt.phase === "REVISE" && <BeforeAfter before={before} after={attempt} revisionCount={revisionCount} />}
     </div>
   );
 }
@@ -845,10 +811,12 @@ function EvaluationView({ attempt }: { attempt: Attempt }) {
 function Session({
   session,
   action,
+  aiMode,
   busy,
 }: {
   session: LearningSession;
-  action: (kind: string, answer?: string, score?: number) => Promise<void>;
+  aiMode: AiMode;
+  action: (kind: string, answer?: string, score?: number | null) => Promise<void>;
   busy: boolean;
 }) {
   const scenario = getScenario(session.scenarioId);
@@ -858,17 +826,16 @@ function Session({
   );
   const [draft, setDraft] = useState(session.draft);
   const [score, setScore] = useState(session.selfScore);
+  const [storageError, setStorageError] = useState("");
+  const [savedNotice, setSavedNotice] = useState("");
   useEffect(() => {
     setDraft(session.draft);
     setScore(session.selfScore);
   }, [session.id, session.stepIndex]);
-  useEffect(() => {
-    if (session.status !== "WAITING_INPUT") return;
-    const timer = setTimeout(() => {
-      void mockService.saveDraft(session.id, draft, score);
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [draft, score, session.id, session.status]);
+  const saveInput = (answer: string, self: number | null) => {
+    setSavedNotice("");
+    void mockService.saveDraft(session.id, answer, self).then(() => { setStorageError(""); setSavedNotice("답변 초안이 이 브라우저에 저장되었습니다."); }, () => setStorageError("브라우저 저장에 실패했습니다. 저장 공간과 브라우저 설정을 확인해 주세요."));
+  };
   const stepNo =
     step?.phase === "EXPLAIN" ? 0 : step?.phase === "REVISE" ? 1 : 2;
   return (
@@ -914,22 +881,21 @@ function Session({
                   : "violet"
             }
           >
-            {statusName[session.status]}
+            {statusName[session.status]} · {learningStatusName[session.learningStatus ?? "NOT_STARTED"]}
           </Badge>
         }
       />
+      {storageError && <div className="global-error" role="alert">{storageError}</div>}
       <div className="stepper">
         {(["EXPLAIN", "REVISE", "TRANSFER"] as Phase[]).map((phase, index) => (
           <div
             key={phase}
-            className={
-              index < stepNo ? "done" : index === stepNo ? "current" : ""
-            }
+            className={index === stepNo ? "current" : session.attempts.some(a => a.phase === phase) ? "done" : "skipped"}
           >
             <span>
-              {index < stepNo ? <Icon name="check" size={15} /> : index + 1}
+              {session.attempts.some(a => a.phase === phase) ? <Icon name="check" size={15} /> : index + 1}
             </span>
-            <strong>{phaseName[phase]}</strong>
+            <strong>{phaseName[phase]}{index < stepNo && !session.attempts.some(a => a.phase === phase) ? " · 건너뜀" : ""}</strong>
           </div>
         ))}
       </div>
@@ -963,7 +929,7 @@ function Session({
                     ? "판정 보류"
                     : `${a.evaluation.total}/10`}
                 </summary>
-                <EvaluationView attempt={a} />
+                <EvaluationView attempt={a} before={session.attempts.find(item => item.phase === "EXPLAIN")} revisionCount={session.attempts.filter(item => item.phase === "REVISE").length} />
               </details>
             ))}
           </div>
@@ -983,6 +949,7 @@ function Session({
                     </Badge>
                   </div>
                   <h2>{step.question}</h2>
+                  <SituationDiagram question={step.question} />
                   <p>
                     <Icon name="shield" size={16} /> 정답 예시는 먼저 공개되지
                     않습니다. 자신의 말로 설명해 보세요.
@@ -1002,34 +969,36 @@ function Session({
                   <textarea
                     id="answer"
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
+                    onChange={(e) => { setDraft(e.target.value); saveInput(e.target.value, score); }}
                     rows={9}
                     placeholder="이 개념을 친구에게 설명하듯 자유롭게 작성해 보세요. 핵심 원리와 이유를 함께 적으면 좋아요."
                   />
                   <p>
                     <Icon name="info" size={15} /> 답변은 브라우저에만
-                    저장됩니다. 결과는 선택한 시나리오의 사전 설정값입니다.
+                    저장됩니다. 진단은 별도 예시 답변에만 연결됩니다.
                   </p>
+                  <Button kind="ghost" onClick={() => saveInput(draft, score)}>답변 초안 저장</Button>
+                  {savedNotice && <small role="status">{savedNotice}</small>}
+                  {session.mode !== "free" && <Button kind="secondary" onClick={() => { setDraft(step.sampleAnswer ?? ""); saveInput(step.sampleAnswer ?? "", score); }}>이 단계의 예시 답변 자동 입력</Button>}
                 </section>
                 <section className="surface confidence">
                   <div>
                     <span className="eyebrow">SELF ASSESSMENT</span>
                     <h2>지금 얼마나 이해했다고 생각하나요?</h2>
-                    <p>진단 결과와 비교해 내 이해도를 점검할 수 있어요.</p>
+                    <p>예시 답변의 시연 점수와 내 예상의 차이를 확인할 수 있어요.</p>
                   </div>
                   <div>
-                    <strong>
-                      {score}
-                      <small>%</small>
-                    </strong>
+                    <label><input type="checkbox" checked={score !== null} onChange={e => { const value = e.target.checked ? 70 : null; setScore(value); saveInput(draft, value); }} /> 자기평가 점수 입력</label>
+                    <strong>{score === null ? "미입력" : <>{score}<small>%</small></>}</strong>
                     <input
                       type="range"
                       min="0"
                       max="100"
                       step="5"
-                      value={score}
+                      value={score ?? 70}
+                      disabled={score === null}
                       aria-label="자기평가 점수"
-                      onChange={(e) => setScore(Number(e.target.value))}
+                      onChange={(e) => { const value = Number(e.target.value); setScore(value); saveInput(draft, value); }}
                     />
                     <span>
                       잘 모르겠어요 <b>완전히 이해했어요</b>
@@ -1037,10 +1006,7 @@ function Session({
                   </div>
                 </section>
                 <div className="submit-bar">
-                  <span>
-                    <Icon name="shield" size={16} /> 시나리오 기반 평가
-                    시뮬레이션
-                  </span>
+                  <span><Icon name="shield" size={16} /> {aiMode === "live" ? "내 답변 Live AI 평가 · ACID/인덱스 지원" : "예시 답변 진단 시뮬레이션"}</span>
                   <Button
                     disabled={busy || !draft.trim()}
                     onClick={() => action("submit", draft, score)}
@@ -1055,7 +1021,7 @@ function Session({
               <div className="loading-card" aria-live="polite">
                 <i />
                 <h3>시나리오 결과를 준비하고 있어요</h3>
-                <p>실제 AI 호출은 수행하지 않습니다.</p>
+                <p>{aiMode === "live" ? "Gemini 응답을 기다리고 있습니다." : "실제 AI 호출은 수행하지 않습니다."}</p>
                 <span />
                 <span />
               </div>
@@ -1064,7 +1030,7 @@ function Session({
               session.status === "REVIEW_REQUIRED") &&
               attempt && (
                 <>
-                  <EvaluationView attempt={attempt} />
+                  <EvaluationView attempt={attempt} before={session.attempts.find(a => a.phase === "EXPLAIN")} revisionCount={session.attempts.filter(a => a.phase === "REVISE").length} />
                   {session.status === "REVIEW_REQUIRED" ? (
                     <div className="review-box">
                       <Icon name="shield" size={22} />
@@ -1115,7 +1081,7 @@ function Session({
               </p>
             </div>
             {session.status === "WAITING_INPUT" &&
-              step?.phase !== "TRANSFER" && (
+              step?.phase === "REVISE" && (
                 <div className="guide-card">
                   <span className="eyebrow">NEED A NUDGE?</span>
                   <h3>단계별 힌트</h3>
@@ -1202,7 +1168,7 @@ function History({ state }: { state: DemoState }) {
                 <span>
                   <strong>{getConcept(s.conceptId).title}</strong>
                   <small>
-                    {getScenario(s.scenarioId).title} ·{" "}
+                    {s.origin === "sample" ? "샘플 학습 이력" : "실제 체험 기록"} · {getScenario(s.scenarioId).title} ·{" "}
                     {formatDate(s.updatedAt)}
                   </small>
                 </span>
@@ -1250,6 +1216,8 @@ function History({ state }: { state: DemoState }) {
                   attempt={
                     all.find((item) => item.attempt.id === selected)!.attempt
                   }
+                  before={s.attempts.find(item => item.phase === "EXPLAIN")}
+                  revisionCount={s.attempts.filter(item => item.phase === "REVISE").length}
                 />
               )}
             </div>
@@ -1270,29 +1238,36 @@ function History({ state }: { state: DemoState }) {
   );
 }
 
-function Analytics({ state }: { state: DemoState }) {
+function Analytics({ state, chooseConcept }: { state: DemoState; chooseConcept: (id: string) => Promise<void> }) {
   const progress = progressFor(state.sessions),
     metrics = summaryMetrics(state.sessions);
-  const weak = [...progress].sort((a, b) => a.mastery - b.mastery)[0];
+  const priority = (p: typeof progress[number]) => p.status === "판정 보류" ? -1 : p.misconceptionCount * 10 + p.missingCoreCount * 3 + (p.transferScore !== null && p.transferScore < 8 ? 4 : 0) + (p.revisionScore !== null && p.explanationScore !== null && p.explanationScore < 8 ? 2 : 0) + (p.status === "교정 필요" ? 5 : 0) + (p.status === "미시작" ? 1 : 0);
+  const weak = [...progress].sort((a, b) => priority(b) - priority(a))[0];
   const gaps = gapData(state.sessions)
-    .filter((v) => v.evaluated !== null)
+    .filter((v) => v.evaluated !== null && v.self !== null)
     .slice(-6)
     .map((v, i) => ({
       name: `답변 ${i + 1}`,
       self: v.self,
       evaluated: v.evaluated,
     }));
+  const acidAttempts = state.sessions.filter(s => s.conceptId === "acid").flatMap(s => s.attempts);
+  const lastAcid = (phase: Phase) => [...acidAttempts].reverse().find(a => a.phase === phase);
+  const matrixStatus = (attempt: Attempt | undefined, code: string) => {
+    if (!attempt) return "미검증";
+    const verdict = attempt.evaluation.judgments.find(j => j.code === code)?.verdict;
+    return verdict === "MATCH" ? "검증 성공" : verdict === "HOLD" ? "판정 보류" : verdict ? "교정 필요" : "해당 없음";
+  };
   return (
     <>
       <Heading
         eyebrow="LEARNING ANALYTICS"
         title="나의 학습 분석"
-        detail="예상과 진단의 차이를 살펴보고 다음에 집중할 개념을 찾아보세요."
+        detail="예상과 시연 진단의 차이를 살펴보고 다음에 집중할 개념을 찾아보세요."
         action={<Label />}
       />
       <div className="caution">
-        <Icon name="info" size={18} /> 모든 수치는 데모용 가상 기준값 또는
-        시나리오 결과입니다. 실제 학습 효과나 AI 정확도를 나타내지 않습니다.
+        <Icon name="info" size={18} /> 모든 점수는 예시 답변의 시연 fixture입니다. 샘플 이력과 체험 기록은 아래에서 구분합니다. 실제 학습 효과나 AI 정확도를 나타내지 않습니다.
       </div>
       <div className="analytics-feature-grid">
         <div className="surface analytics-feature">
@@ -1302,8 +1277,8 @@ function Analytics({ state }: { state: DemoState }) {
           </span>
           <h2>지금 집중할 개념</h2>
           <strong>{getConcept(weak.conceptId).title}</strong>
-          <p>표시된 이해도 {weak.mastery}%. 해당 개념을 다시 설명해 보세요.</p>
-          <Button onClick={() => navigate("/learn")}>
+          <p>{weak.status === "판정 보류" ? "근거 검토가 필요합니다." : `오개념 ${weak.misconceptionCount}건 · 핵심 누락 ${weak.missingCoreCount}건을 기준으로 추천합니다.`}</p>
+          <Button onClick={() => { void chooseConcept(weak.conceptId).then(() => navigate("/learn")); }}>
             학습하러 가기 <Icon name="arrow" size={16} />
           </Button>
         </div>
@@ -1328,49 +1303,12 @@ function Analytics({ state }: { state: DemoState }) {
           <div className="surface-head">
             <div>
               <span className="eyebrow">CONCEPT MAP</span>
-              <h2>개념별 이해도</h2>
+              <h2>최초 독립 설명 점수</h2>
             </div>
-            <Badge tone="slate">가상 기준값 포함</Badge>
+            <Badge tone="slate">시연 fixture · 미학습 제외</Badge>
           </div>
           <div className="chart bar">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={progress.map((p) => ({
-                  name: getConcept(p.conceptId).title,
-                  value: p.mastery,
-                }))}
-                layout="vertical"
-                margin={{ top: 10, right: 20, left: 25, bottom: 10 }}
-              >
-                <CartesianGrid
-                  horizontal={false}
-                  stroke="#edf0f6"
-                  strokeDasharray="3 5"
-                />
-                <XAxis
-                  type="number"
-                  domain={[0, 100]}
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "#a2aabc", fontSize: 11 }}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  width={105}
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "#626b80", fontSize: 11 }}
-                />
-                <Tooltip formatter={(v) => [`${v}%`, "이해도"]} />
-                <Bar
-                  dataKey="value"
-                  fill="#7568f5"
-                  radius={[0, 6, 6, 0]}
-                  barSize={20}
-                />
-              </BarChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}><Charts kind="concept" data={progress.map(p => ({ name: getConcept(p.conceptId).title, value: p.mastery }))} /></Suspense>
           </div>
         </section>
         <section className="surface">
@@ -1382,48 +1320,7 @@ function Analytics({ state }: { state: DemoState }) {
           </div>
           {gaps.length ? (
             <div className="chart bar">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={gaps}
-                  margin={{ top: 10, right: 12, left: -20, bottom: 10 }}
-                >
-                  <CartesianGrid
-                    vertical={false}
-                    stroke="#edf0f6"
-                    strokeDasharray="3 5"
-                  />
-                  <XAxis
-                    dataKey="name"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#8c94a8", fontSize: 11 }}
-                  />
-                  <YAxis
-                    domain={[0, 100]}
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#a2aabc", fontSize: 11 }}
-                  />
-                  <Tooltip
-                    formatter={(v, name) => [
-                      `${v}%`,
-                      name === "self" ? "자기평가" : "시뮬레이션",
-                    ]}
-                  />
-                  <Bar
-                    dataKey="self"
-                    fill="#c7c1ff"
-                    radius={[5, 5, 0, 0]}
-                    barSize={17}
-                  />
-                  <Bar
-                    dataKey="evaluated"
-                    fill="#695cf2"
-                    radius={[5, 5, 0, 0]}
-                    barSize={17}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+              <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}><Charts kind="gap" data={gaps} /></Suspense>
             </div>
           ) : (
             <div className="chart-empty">
@@ -1470,15 +1367,17 @@ function Analytics({ state }: { state: DemoState }) {
               {p.status}
             </Badge>
             <strong>{getConcept(p.conceptId).title}</strong>
+            <small>{p.source === "sample" ? "샘플 이력" : p.source === "experience" ? "체험 기록" : "기록 없음"}</small>
             <div className="progress-track">
-              <i style={{ width: `${p.mastery}%` }} />
+              <i style={{ width: `${p.mastery ?? 0}%` }} />
             </div>
             <small>
-              {p.mastery}% · 답변 {p.attempts}회
+              {p.mastery === null ? "미검증" : `최초 설명 ${p.mastery}%`} · 답변 {p.attempts}회
             </small>
           </div>
         ))}
       </div>
+      <section className="surface matrix-section"><div className="surface-head"><div><span className="eyebrow">ACID VERIFICATION MATRIX</span><h2>개념별 검증 상태</h2></div></div><p>각 칸은 시연 fixture의 해당 단계 판정입니다. 응용 루브릭에 포함되지 않은 특성은 해당 없음으로 표시합니다.</p><div className="matrix-scroll"><table><thead><tr><th>개념</th><th>독립 설명</th><th>자기 교정</th><th>응용 검증</th><th>복습</th></tr></thead><tbody>{rubrics.acid.criteria.map((criterion, index) => <tr key={criterion.criterionId}><th>{index === 0 ? "Transaction" : criterion.title}</th><td>{matrixStatus(lastAcid("EXPLAIN"), criterion.criterionId)}</td><td>{matrixStatus(lastAcid("REVISE"), criterion.criterionId)}</td><td>{index < 3 ? matrixStatus(lastAcid("TRANSFER"), `ACID-T${index + 1}`) : "해당 없음"}</td><td>{acidAttempts.some(a => a.evaluation.passed === false) ? "교정 필요" : "미검증"}</td></tr>)}</tbody></table></div></section>
     </>
   );
 }
@@ -1486,9 +1385,13 @@ function Analytics({ state }: { state: DemoState }) {
 function Demo({
   start,
   reset,
+  loadSamples,
+  clearSamples,
 }: {
   start: (id: ScenarioId) => void;
   reset: () => void;
+  loadSamples: () => void;
+  clearSamples: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
@@ -1539,10 +1442,11 @@ function Demo({
           </p>
         </span>
       </div>
+      <div className="presentation-actions"><Button onClick={() => start("misconception")}>대표 시나리오 바로 시작</Button><Button kind="secondary" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen(); else void document.exitFullscreen(); }}>전체 화면 전환</Button><Button kind="secondary" onClick={loadSamples}>샘플 학습 이력 불러오기</Button><Button kind="secondary" onClick={clearSamples}>샘플 기록 삭제</Button></div>
       <div className="demo-grid">
-        {scenarios.map((s, i) => (
+        {scenarios.map((s) => (
           <div className="demo-card" key={s.id}>
-            <span className="demo-index">{String(i + 1).padStart(2, "0")}</span>
+            <span className="demo-index">{s.demoId}</span>
             <Badge
               tone={
                 s.tag === "보류"
@@ -1621,10 +1525,12 @@ export default function App() {
   });
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [aiMode, setAiMode] = useState<AiMode>("mock");
+  const learningService = createLearningService(() => aiMode);
   const refresh = () => client.invalidateQueries({ queryKey: ["demo"] });
-  const start = async (id: ScenarioId, conceptId?: string) => {
+  const start = async (id: ScenarioId, conceptId?: string, mode: "guided" | "free" = "guided") => {
     try {
-      const s = await mockService.startSession(id, conceptId);
+      const s = await mockService.startSession(id, conceptId, mode);
       await refresh();
       navigate(`/session/${s.id}`);
     } catch (e) {
@@ -1644,23 +1550,25 @@ export default function App() {
     await refresh();
     navigate("/");
   };
+  const loadSamples = async () => { await mockService.loadSampleHistory(); await refresh(); };
+  const clearSamples = async () => { await mockService.clearSampleHistory(); await refresh(); };
   const action = async (
     sessionId: string,
     kind: string,
     answer?: string,
-    score?: number,
+    score?: number | null,
   ) => {
     setBusy(true);
     setError("");
     try {
       if (kind === "submit") {
         await new Promise((r) => setTimeout(r, 550));
-        await mockService.submitAnswer(sessionId, answer ?? "", score ?? 70);
+        await learningService.submitAnswer(sessionId, answer ?? "", score === undefined ? null : score);
       } else if (kind === "hint") await mockService.requestHint(sessionId);
       else if (kind === "continue")
         await mockService.continueSession(sessionId);
       else if (kind === "pause") {
-        await mockService.saveDraft(sessionId, answer ?? "", score ?? 70);
+        await mockService.saveDraft(sessionId, answer ?? "", score === undefined ? null : score);
         await mockService.pauseSession(sessionId);
       } else if (kind === "resume") await mockService.resumeSession(sessionId);
       await refresh();
@@ -1682,10 +1590,12 @@ export default function App() {
     );
   const session = state.sessions.find((s) => path === `/session/${s.id}`);
   return (
-    <Shell path={path} state={state}>
+    <Shell path={path} state={state} aiMode={aiMode} setAiMode={setAiMode}>
+      {aiMode === "live" && <div className="live-notice" role="status">Live AI: 입력한 답변이 Gemini로 전송됩니다. 브라우저용 API 키는 공개되므로 로컬 시연에서만 사용하고 개인정보를 입력하지 마세요. 근거는 시연용 개념 카드입니다.</div>}
       {error && (
         <div className="global-error" role="alert">
           <Icon name="alert" size={17} /> {error}
+          {aiMode === "live" && <button type="button" className="fallback-button" onClick={() => { setAiMode("mock"); setError(""); }}>Mock 모드로 전환</button>}
           <button onClick={() => setError("")} aria-label="오류 닫기">
             <Icon name="close" size={15} />
           </button>
@@ -1703,13 +1613,16 @@ export default function App() {
       ) : path === "/history" ? (
         <History state={state} />
       ) : path === "/analytics" ? (
-        <Analytics state={state} />
+        <Analytics state={state} chooseConcept={chooseConcept} />
+      ) : path === "/instructor" ? (
+        <InstructorDashboard state={state} />
       ) : path === "/demo" ? (
-        <Demo start={start} reset={reset} />
+        <Demo start={start} reset={reset} loadSamples={loadSamples} clearSamples={clearSamples} />
       ) : session ? (
         <Session
           key={session.id}
           session={session}
+          aiMode={aiMode}
           action={(kind, answer, score) =>
             action(session.id, kind, answer, score)
           }

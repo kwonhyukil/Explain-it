@@ -1,15 +1,21 @@
 # Explain-It · Knowledge Lab
 
+## 선택형 Live AI 시연
+
+기본 모드는 Mock이며 외부 호출이 없습니다. 로컬에서 Live AI를 시험하려면 루트 `.env`에 `VITE_GEMINI_API_KEY=...`를 설정하고 개발 서버를 다시 시작한 뒤, 상단 `Live AI`를 선택합니다. ACID와 인덱스의 설명·교정·응용에서만 실제 입력을 Gemini로 전송하고, LLM의 항목별 후보를 로컬 TypeScript 정책 엔진이 점수와 분기로 변환합니다. 키가 없거나 호출이 실패하면 화면의 `Mock 모드로 전환`으로 돌아갈 수 있습니다. 실제 모델 호출은 이 저장소의 자동 테스트에 포함되지 않았습니다.
+
+`VITE_` 환경 변수는 브라우저 번들에 포함되어 **키가 비밀로 보호되지 않습니다**. 이 방식은 제한된 로컬 시연에만 사용하고 공개 배포나 실제 학생 개인정보 입력에는 사용하지 마세요. 화면의 강의자료 근거는 실제 승인 PDF 인용이 아니라 시연용 로컬 개념 카드 fixture입니다. 교수자 리포트는 가상 29명과 현재 브라우저의 로컬 기록만 합산합니다.
+
 2026 X+AI 융합 아이디어 창의경진대회 시연용 **Demo First 프론트엔드 프로토타입**입니다. 학생이 전공 개념을 스스로 설명하고, 근거 기반 진단을 확인하고, 교정한 뒤 새로운 상황에 적용하는 학습 흐름을 보여줍니다.
 
-이 데모는 **실제 AI 평가가 아닙니다.** 답변은 자유롭게 입력하지만 판정·점수·근거·분기는 선택한 시나리오에 사전 정의된 가상 데이터입니다. 답변과 학습 기록은 브라우저 LocalStorage에만 저장되며 외부 AI API나 백엔드로 전송하지 않습니다.
+기본 **Mock 모드**는 실제 AI 평가가 아닙니다. 자유 입력은 저장만 하며, 진단은 별도의 사전 등록 예시 답변에 연결됩니다. 판정·점수·근거·분기는 시나리오 fixture입니다. 답변과 학습 기록은 브라우저 LocalStorage에 저장됩니다. 선택형 Live AI 모드에서는 제출한 답변이 Gemini API로 전송됩니다.
 
 ## 실행
 
 Node.js 22.12 이상과 npm이 필요합니다.
 
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
@@ -23,17 +29,17 @@ npm test
 npm run test:e2e
 ```
 
-현재 작업 환경에서 `npm run build`, `npm test`(14개), `npm run test:e2e`(데스크톱·모바일 22개)가 통과했습니다. 로컬 브라우저에서 외부 요청과 콘솔 오류가 없는지도 주요 학습 흐름에서 확인했습니다. 빈 환경 `npm ci`와 실제 호스팅 배포는 아직 검증하지 않았습니다. 실행 명령과 결과는 [tasks/STATUS.md](tasks/STATUS.md)에 기록했습니다.
+실행 명령과 최신 pass/fail/skip 결과는 [tasks/STATUS.md](tasks/STATUS.md)에 기록합니다. 설치 후 로컬 서버와 정적 자산만으로 주요 시연 경로를 실행할 수 있습니다.
 
 ## 시연 흐름
 
-1. **대시보드**에서 학습 개념과 가상 현황을 확인합니다.
-2. **학습 시작**에서 개념과 시나리오를 선택합니다. 시나리오를 바꾸면 해당 개념이 함께 선택됩니다.
-3. 질문에 자신의 설명을 작성하고 이해도를 0~100으로 예상합니다.
-4. 사전 정의된 진단에서 일치·누락·오개념·판정 보류와 데모용 근거 예시를 확인합니다.
-5. 교정 시나리오에서는 단계별 힌트 후 재설명합니다. 응용 단계는 힌트 없이 별도 데모 루브릭으로 진행합니다.
-6. **학습 기록**에서 답변과 진단을 다시 보고, **학습 분석**에서 자기평가 격차와 개념별 상태를 확인합니다.
-7. **데모 시나리오**에서 다른 흐름을 시작하거나 로컬 데이터를 초기화합니다.
+1. **학습 시작**에서 `데이터베이스_07주차.pdf`를 선택하고 로컬 미리보기를 확인합니다.
+2. **샘플 개념 추출 시뮬레이션**을 누른 뒤 ACID 학습 미션을 시작합니다. 임의 PDF는 분석되지 않습니다.
+3. Guided Demo에서 예시 답변을 자동 입력하거나 Free Experience에서 자유 입력합니다. 자기평가 점수를 선택합니다.
+4. 예시 답변의 고정 진단에서 오개념 문장을 누르고 근거 fixture를 확인합니다. 자유 입력은 이 진단의 대상이 아닙니다.
+5. 교정 단계에서만 최대 3단계 힌트를 보고 재설명합니다. Before/After 비교 후 새로운 좌석 예약 상황을 도움 없이 적용합니다.
+6. **학습 분석**에서 최초 설명·수정 설명·응용 점수를 분리해 보고 검증 매트릭스를 확인합니다.
+7. **데모 시나리오**에서 대표 흐름·전체 화면·샘플 이력·초기화를 조작합니다.
 
 8개 시나리오: 첫 설명 성공, 오개념 탐지·교정, 설명 누락·재설명, 근거 부족·판정 보류, 응용 실패·재교정, 중단·재개, 자기평가 격차, 취약 개념 분석.
 
@@ -42,8 +48,8 @@ npm run test:e2e
 ```text
 apps/web/src/
   components/       UI 아이콘
-  data/             개념·질문·루브릭·근거 시연 fixture
-  features/         분석 계산
+  data/             문서·개념·질문·루브릭·근거·답변 fixture
+  features/         문서 시작 UI·분석 계산
   services/         LearningService 인터페이스의 LocalStorage Mock 구현
   App.tsx           화면과 상호작용
   scenarioEngine.ts 상태 전이와 시나리오 분기
@@ -51,7 +57,7 @@ apps/web/src/
   types.ts          추후 REST 서비스 교체를 위한 데이터 모델
 ```
 
-React, TypeScript, Vite, Tailwind CSS, TanStack Query, React Router, Recharts, Lucide React, LocalStorage, Vitest, Playwright를 사용합니다. [Playwright 시나리오](apps/web/e2e/demo.spec.ts)는 8개 학습 흐름, 보류, 저장·재개·초기화, 360px 가로 넘침, 초기화 대화상자 키보드 조작, 주요 흐름의 콘솔 오류·외부 요청을 확인합니다. 자세한 한계는 [Demo First 계약](docs/08_DEMO_FIRST.md)에 기록했습니다.
+React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, LocalStorage, Vitest, Playwright를 사용합니다. [Playwright 시나리오](apps/web/e2e/demo.spec.ts)는 주요 학습 경로와 시연 모드를 검증합니다. 자세한 한계는 [Demo First 계약](docs/08_DEMO_FIRST.md)과 [v1.1 개선 기록](docs/09_DEMO_ENHANCEMENT.md)에 기록했습니다.
 
 ## 설계 자료
 
@@ -64,5 +70,6 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, React Router, Recharts, L
 - [테스트 계획](docs/06_TEST_PLAN.md)
 - [결정 기록](docs/07_DECISIONS.md)
 - [Demo First 범위와 검증](docs/08_DEMO_FIRST.md)
+- [v1.1 Zero-Cost Demo First 개선](docs/09_DEMO_ENHANCEMENT.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.
