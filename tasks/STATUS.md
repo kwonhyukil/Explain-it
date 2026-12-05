@@ -157,3 +157,65 @@
 - 정책: MATCHED 근거 ID를 루브릭 항목과 승인 소스 ID 화이트리스트에 대조하고 누락·가짜 ID는 HOLD, 인용 제외. 근거 충돌·15자 미만은 최우선 HOLD. 명확한 MISCONCEPTION과 범위 밖 주장 동시 발생은 RETRY. 같은 개념의 기존 Live RETRY를 세어 현재 `attemptCount`를 전달하며, 3회 이상 RETRY는 지정한 교수자 검토 사유로 HOLD. 25점/-20점 경계의 메타인지 플래그를 평가와 교수자 KPI에 공통 적용.
 - 검증: `npm test` 최종 44/44 PASS, `npm run build` PASS, 최신 정적 preview 기반 전체 `npm run test:e2e` 38/38 PASS(Chromium desktop/mobile). 첫 단위 실행에서는 비필수 MISSING 1건의 예상 결과를 RETRY로 잘못 둔 테스트가 실패했으며, 기존 70점 정책에 따른 PASS가 옳아 테스트 기대값을 고쳐 최종 전체 통과했다.
 - 미검증: 실제 Gemini 호출·승인된 실제 강의자료 원문 확인은 계속 BLOCKED. 브라우저에 노출되는 `VITE_` 키 보안 위험은 이전 기록과 동일하다.
+
+### 2026-11-30 · 비판적 감사 기반 Track A 구조 개선 (워크트리 `project_critique_improvements`)
+
+- 변경 파일:
+  - 도메인·상태 머신·스토리지: `apps/web/src/types.ts`, `apps/web/src/scenarioEngine.ts`, `apps/web/src/storage.ts`, `apps/web/src/services/mockService.ts`, `apps/web/src/services/learningService.ts`, `apps/web/src/scenarioEngine.test.ts`, `apps/web/src/storage.test.ts`, `apps/web/src/services/learningService.test.ts`
+  - 정책 통일·서버 프록시 보안 경계: `apps/web/src/services/PolicyEngine.ts`, `apps/web/src/services/PolicyEngine.test.ts`, `apps/web/src/services/LiveAIService.ts`, `apps/web/src/services/LiveAIService.test.ts`, `apps/web/vite.config.ts`, `apps/api/app/main.py`, `apps/api/pyproject.toml`, `apps/api/uv.lock`, `apps/api/tests/test_evaluate.py`, `.env.example`, `compose.yaml`, `README.md`
+  - 라우트/페이지 코드 분할·CI: `apps/web/src/main.tsx`, `apps/web/src/App.tsx`, `apps/web/src/navigation.ts`, `apps/web/src/appContext.ts`, `apps/web/src/components/UiPrimitives.tsx`, `apps/web/src/components/EvaluationView.tsx`, `apps/web/src/components/Shell.tsx`, `apps/web/src/components/RouteErrorBoundary.tsx`, `apps/web/src/pages/{DashboardPage,LearnPage,SessionPage,HistoryPage,AnalyticsPage,DemoPage,InstructorPage,NotFoundPage}.tsx`, `package.json`, `apps/web/package.json`, `.github/workflows/ci.yml`
+- 구현 요약:
+  - `scenarioEngine.ts`의 맹목적 `stepIndex + 1` 전진을 `resolveNextTransition()`(`evaluation.nextAction` 기반 분기)으로 교체해 `EXPLAIN` PASS 시 `REVISE` 건너뛰기와 `REVISE` RETRY 시 동일 단계 재시도(`stepRound`)를 지원하고, Live 평가의 `isSampleAnswer: true` 시맨틱 버그를 `evaluationSource`로 교정했다.
+  - `storage.ts`의 `writeState()`에 `QuotaExceededError` 복구(백업 해제 후 1회 재시도) 및 명확한 오류 메시지를 추가하고, `lastValidRaw` 캐시와 `saveDraft`의 `skipBackup` 옵션으로 매 키스트로크 전체 JSON 재파싱 병목을 제거했다.
+  - `PolicyEngine.ts`의 Live 합격 기준을 Mock 및 `AGENTS.md` 불변량과 동일한 `80점(8/10) + 핵심 항목 충족 + 오개념 0건`으로 통일했다.
+  - 브라우저의 `VITE_GEMINI_API_KEY` 직접 호출을 제거하고 `apps/api`에 `POST /api/v1/evaluate` 서버 프록시(Pydantic 스키마 검증, IP별 rate limit, 서버 환경변수 `GEMINI_API_KEY` 전용)를 구현했으며 `npm run check:secrets` 번들 정적 검사를 추가했다.
+  - `App.tsx`(1,642줄 → 156줄)를 선언적 React Router 중첩 라우트·`React.lazy` 페이지 청크·`RouteErrorBoundary`로 분리하고 `.github/workflows/ci.yml`을 추가했다.
+- 실제 실행 명령 및 결과:
+  - `npm run typecheck`: PASS (`tsc -b --noEmit`)
+  - `npm test`: PASS 52/52 (6개 테스트 파일: `PolicyEngine`, `LiveAIService`, `storage`, `learningService`, `scenarioEngine`, `InstructorDashboard`)
+  - `npm run build`: PASS (`index` 434.22 kB → 395.95 kB, 페이지별 lazy chunk 분리, Vite 500 kB 경고 없음)
+  - `npm run check:secrets`: PASS (`dist/` 내 `VITE_GEMINI_API_KEY`, `generativelanguage.googleapis.com`, `x-goog-api-key` 0건)
+  - `uv sync && uv run pytest -v` (`apps/api`): PASS 8/8 (`test_health.py` 3건 + `test_evaluate.py` 5건), `apps/api/uv.lock` 생성 완료
+  - `EXPLAIN_IT_E2E_PREVIEW=1 npx --workspace @explain-it/web playwright test --reporter=list`: PASS 38/38 (Chromium desktop/mobile)
+- 미검증 / 남은 위험:
+  - 실제 `GEMINI_API_KEY`를 사용한 실모델 Smoke Test는 키 및 비용 승인 부재로 BLOCKED.
+  - 승인된 실제 강의자료 원문 파싱·의미적 근거 타당성 검증·전체 접근성 감사·Docker Compose 런타임 기동은 이번 범위 밖으로 미검증.
+  - 원본 저장소(`C:\Users\YJU\Desktop\Explain-It`)의 `.git` vs `.git-local` 이중 구조 복구 및 워크트리 변경 사항 반영은 사용자 확인 후 진행 필요.
+
+### 2026-11-30 · UX/UI 전면 개선 (메뉴 단순화·초보자 온보딩·학습 성취감·WCAG 대비)
+
+- 변경 파일:
+  - `apps/web/src/components/Icon.tsx`, `apps/web/src/components/Shell.tsx`, `apps/web/src/components/EvaluationView.tsx`
+  - `apps/web/src/features/achievements.ts`, `apps/web/src/features/achievements.test.ts`, `apps/web/src/features/documents/DocumentStart.tsx`, `apps/web/src/features/correction/BeforeAfter.tsx`
+  - `apps/web/src/pages/DashboardPage.tsx`, `apps/web/src/pages/LearnPage.tsx`, `apps/web/src/pages/SessionPage.tsx`, `apps/web/src/pages/HistoryPage.tsx`, `apps/web/src/pages/AnalyticsPage.tsx`, `apps/web/src/pages/DemoPage.tsx`
+  - `apps/web/src/theme.css`, `apps/web/e2e/demo.spec.ts`
+- 구현 요약:
+  - 사이드바를 **[나의 학습]**(4개)과 **[시연 · 교수자 도구]**(2개) 2그룹으로 분리하고 `교수자 리포트` 아이콘 중복(`chart` → `users`) 해소, 태블릿 축소 모드 `title`/`aria-label` 툴팁 추가, 페이지 헤더 중복 `DEMO DATA` 배지 제거.
+  - 첫 방문자 3단계 온보딩 가이드 카드, 실제 체험 기반 **5개 학습 마일스톤 배지**(`achievements.ts`, 샘플 이력 제외), `정복한 개념 N/4` 진행률 바, 대시보드 개념 클릭 시 선택 연동 추가.
+  - `DocumentStart.tsx`의 학습 주제 입력을 실제 샘플 자료 추천/매칭에 연동하고, `LearnPage.tsx`의 체험 모드 한글 안내·개념 정복 배지·연결 시나리오 시각 강조 추가.
+  - `SessionPage.tsx`에 `Ctrl+Enter` 제출 단축키, Live AI 15자 미만 실시간 안내, 잔잔한 자동 저장 인디케이터, 원클릭 자기평가 빠른 선택 칩(`30/50/70/90%`), `Before → After` 성장 요약 및 다음 추천 개념 CTA를 갖춘 완료 축하 화면 구현.
+  - `EvaluationView.tsx`의 첫 오개념/보류 근거 아코디언 기본 펼침, `BeforeAfter.tsx` 성장 배지 강조 및 위치 상향, `theme.css`의 WCAG AA 대비 색(`#52607a`)·최소 11.5~12px 폰트·`prefers-reduced-motion` 적용.
+- 실제 실행 명령 및 결과:
+  - `npm run typecheck`: PASS
+  - `npm test`: PASS 54/54 (7개 테스트 파일, `achievements.test.ts` 2건 포함)
+  - `npm run build`: PASS (`index` 398.15 kB, 500 kB 경고 없음)
+  - `npm run check:secrets`: PASS
+  - `EXPLAIN_IT_E2E_PREVIEW=1 npx --workspace @explain-it/web playwright test --reporter=list`: PASS 40/40 (Chromium desktop/mobile, 신규 온보딩·빠른 자기평가·`Ctrl+Enter`·완료 성과·마일스톤 해금 흐름 포함)
+- 원본 저장소 동기화 및 Git 구조 통합 완료(`C:\Users\YJU\Desktop\Explain-It` 표준 `.git` 이관, `.git-local`·`git-local.ps1` 제거).
+
+### 2026-11-30 · Subtraction-First UX/UI 전면 단순화 및 `apps/web/AGENTS.md` 가드레일 정립
+
+- 변경 파일:
+  - 규칙: `apps/web/AGENTS.md` (Subtraction-First UI 원칙, 태그 직계 선택자 금지, 데스크톱/360px 시각 스크린샷 QA 필수화)
+  - UI/UX: `apps/web/src/components/Shell.tsx`, `apps/web/src/components/EvaluationView.tsx`, `apps/web/src/pages/DashboardPage.tsx`, `apps/web/src/pages/LearnPage.tsx`, `apps/web/src/pages/SessionPage.tsx`, `apps/web/src/features/documents/DocumentStart.tsx`, `apps/web/src/theme.css`, `apps/web/e2e/demo.spec.ts`
+- 구현 요약:
+  - 상단바에서 중복 `교수자 리포트`·장식 `DE` 아바타 제거, 사이드바 하단 거대 명언/프로필 제거 및 `학습`/`시연·교수자` 상하 분리.
+  - 홈(`/`)을 1개 뷰포트 수준으로 압축(히어로 + 1줄 3단계 흐름 + 1줄 성장 스트립·인라인 성취 칩 + 4개 개념 원클릭 바로 시작 카드; 초기 상태 텅 빈 차트/빈 기록 박스 제거).
+  - `/learn`을 `개념으로 시작` / `강의자료에서 시작` 2개 탭으로 분리하고 8개 시나리오·체험 방식은 접이식 `세부 설정`으로 정리.
+  - `/session`의 우측 30% `.session-aside`를 제거해 중앙 집중 1단 레이아웃(`860px`)으로 전환, 힌트는 교정 단계 인라인 카드로 배치, 깨져 있던 자기평가 체크박스·라벨 레이아웃과 `.brand-icon` 점 누수·`.keyword-note` 간격·360px `word-break`까지 시각 QA로 보정.
+- 실제 실행 명령 및 결과:
+  - `npm run typecheck`: PASS
+  - `npm test`: PASS 54/54
+  - `npm run build` & `npm run check:secrets`: PASS (`DashboardPage` 9.97 kB → 5.33 kB, 홈 차트 초기 로딩 제거)
+  - Playwright E2E (`EXPLAIN_IT_E2E_PREVIEW=1`): PASS 40/40 (Desktop + Mobile 360px)
+  - 시각 QA 스크린샷 점검 완료 및 원본 저장소(`C:\Users\YJU\Desktop\Explain-It`) 동기화 완료.

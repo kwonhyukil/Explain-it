@@ -365,4 +365,63 @@ describe("로컬 Mock Service", () => {
     );
     expect(indexResult.attempts[0].evaluation.summary).toContain("쓰기 갱신 비용");
   });
+
+  it("Live AI 평가는 isSampleAnswer를 false로 유지하고 evaluationSource를 live_user로 기록한다", () => {
+    const base = createSession("misconception");
+    const livePass = {
+      ...submit(createSession("first_success"), "임시", 80).attempts[0].evaluation,
+      origin: "live" as const,
+      decision: "PASS" as const,
+      citations: [],
+    };
+    const evaluated = submit(base, "내가 직접 작성한 정확한 ACID 설명입니다.", 85, livePass);
+    expect(evaluated.attempts[0].isSampleAnswer).toBe(false);
+    expect(evaluated.attempts[0].evaluationSource).toBe("live_user");
+    expect(evaluated.attempts[0].evaluatedAnswer).toBe("내가 직접 작성한 정확한 ACID 설명입니다.");
+  });
+
+  it("EXPLAIN 단계에서 PASS(CONTINUE) 판정을 받으면 REVISE를 건너뛰고 TRANSFER로 직행한다", () => {
+    const base = createSession("misconception");
+    const livePass = {
+      ...submit(createSession("first_success"), "임시", 80).attempts[0].evaluation,
+      origin: "live" as const,
+      decision: "PASS" as const,
+      citations: [],
+    };
+    const evaluated = submit(base, "ACID 네 특성을 정확히 설명합니다.", 90, livePass);
+    const next = advance(evaluated);
+    expect(currentStep(next)?.phase).toBe("TRANSFER");
+  });
+
+  it("REVISE 단계에서 RETRY(REVISE) 판정을 받으면 같은 단계에서 stepRound를 올려 재시도한다", () => {
+    let session = submit(createSession("misconception"), "초기 답변", 90);
+    session = advance(session);
+    expect(currentStep(session)?.phase).toBe("REVISE");
+
+    const liveRetry = {
+      ...submit(createSession("misconception"), "임시", 80).attempts[0].evaluation,
+      phase: "REVISE" as const,
+      nextAction: "REVISE" as const,
+      passed: false,
+      origin: "live" as const,
+      decision: "RETRY" as const,
+      citations: [],
+    };
+    session = submit(session, "여전히 격리성을 원자성과 혼동한 답변입니다.", 80, liveRetry);
+    const retried = advance(session);
+    expect(retried.stepIndex).toBe(1);
+    expect(retried.stepRound).toBe(1);
+    expect(retried.status).toBe("WAITING_INPUT");
+    expect(currentStep(retried)?.phase).toBe("REVISE");
+
+    const secondTry = submit(retried, "이번에는 격리성과 원자성을 정확히 구분했습니다.", 85, {
+      ...liveRetry,
+      passed: true,
+      nextAction: "CONTINUE",
+      decision: "PASS",
+    });
+    expect(secondTry.attempts).toHaveLength(3);
+    expect(secondTry.attempts[2].round).toBe(1);
+    expect(currentStep(advance(secondTry))?.phase).toBe("TRANSFER");
+  });
 });

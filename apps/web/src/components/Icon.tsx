@@ -22,6 +22,11 @@ import {
   Layers3,
   ExternalLink,
   Search,
+  Award,
+  Trophy,
+  Users,
+  TrendingUp,
+  Keyboard,
 } from "lucide-react";
 
 const icons = {
@@ -47,14 +52,21 @@ const icons = {
   layers: Layers3,
   external: ExternalLink,
   search: Search,
+  award: Award,
+  trophy: Trophy,
+  users: Users,
+  trend: TrendingUp,
+  keyboard: Keyboard,
 };
+
+export type IconName = keyof typeof icons;
 
 export function Icon({
   name,
   size = 20,
   ...props
 }: Omit<ComponentProps<typeof Sparkles>, "size"> & {
-  name: keyof typeof icons;
+  name: IconName;
   size?: number;
 }) {
   const Component = icons[name];

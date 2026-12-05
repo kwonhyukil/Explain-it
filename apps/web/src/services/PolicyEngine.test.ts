@@ -74,4 +74,35 @@ describe("Live AI 결정론적 정책", () => {
     expect(evaluate(matched(), answer.length, 80).metacognitiveRisk).toBe("UNDERCONFIDENT");
     expect(evaluate(matched(), answer.length, 81).metacognitiveRisk).toBe("CALIBRATED");
   });
+
+  it("합격 기준은 Mock과 동일하게 80점(8/10) 이상이며 70점은 RETRY다", () => {
+    const weightedRubric = {
+      ...liveRubrics.acid,
+      rubricItems: liveRubrics.acid.rubricItems.map((item, idx) => ({
+        ...item,
+        weight: idx === 0 ? 30 : idx === 4 ? 10 : 20,
+        required: idx > 0 && idx < 4,
+      })),
+    };
+    const score70 = matched();
+    score70.rubricResults[0].status = "MISSING";
+    const result70 = evaluatePolicy({
+      candidate: score70,
+      rubric: weightedRubric,
+      answerLength: answer.length,
+      selfScore: 80,
+      phase: "EXPLAIN",
+    });
+    expect(result70.total).toBe(7);
+    expect(result70.decision).toBe("RETRY");
+    expect(result70.passed).toBe(false);
+
+    const score80 = matched();
+    score80.rubricResults[0].status = "MISSING";
+    const result80 = evaluate(score80, answer.length, 80);
+    expect(result80.total).toBe(8);
+    expect(result80.decision).toBe("PASS");
+    expect(result80.passed).toBe(true);
+    expect(result80.hintForNextStep).toBe("다시 생각해 보세요.");
+  });
 });

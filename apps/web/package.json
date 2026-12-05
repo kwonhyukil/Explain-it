@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "typecheck": "tsc -b --noEmit",
     "build": "tsc -b && vite build",
+    "check:secrets": "node -e \"const fs=require('fs'),path=require('path');const dir='dist';const bad=['VITE_GEMINI_API_KEY','generativelanguage.googleapis.com','x-goog-api-key'];function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(/\\.(js|html|css)$/.test(e.name)){const t=fs.readFileSync(p,'utf8');for(const b of bad){if(t.includes(b)){console.error('Forbidden client secret/endpoint found:',b,'in',p);process.exit(1);}}}}}walk(dir);console.log('Bundle secret check passed.');\"",
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run src",
     "test:e2e": "playwright test"

@@ -1,18 +1,41 @@
-import React from "react";
+import React, { lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import App from "./App";
-import { bindNavigate } from "./navigation";
+import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import "./styles.css";
+
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const LearnPage = lazy(() => import("./pages/LearnPage"));
+const HistoryPage = lazy(() => import("./pages/HistoryPage"));
+const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
+const DemoPage = lazy(() => import("./pages/DemoPage"));
+const InstructorPage = lazy(() => import("./pages/InstructorPage"));
+const SessionPage = lazy(() => import("./pages/SessionPage"));
+const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
-const router = createBrowserRouter([{ path: "*", element: <App /> }]);
-bindNavigate((path) => {
-  void router.navigate(path);
-});
+
+const router = createBrowserRouter([
+  {
+    path: "/",
+    element: <App />,
+    errorElement: <RouteErrorBoundary />,
+    children: [
+      { index: true, element: <DashboardPage /> },
+      { path: "learn", element: <LearnPage /> },
+      { path: "history", element: <HistoryPage /> },
+      { path: "analytics", element: <AnalyticsPage /> },
+      { path: "demo", element: <DemoPage /> },
+      { path: "instructor", element: <InstructorPage /> },
+      { path: "session/:sessionId", element: <SessionPage /> },
+      { path: "*", element: <NotFoundPage /> },
+    ],
+  },
+]);
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

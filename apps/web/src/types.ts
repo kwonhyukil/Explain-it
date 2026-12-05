@@ -1,6 +1,7 @@
 export type Phase = "EXPLAIN" | "REVISE" | "TRANSFER";
 export type Verdict = "MATCH" | "MISSING" | "MISCONCEPTION" | "HOLD";
 export type MetacognitiveRisk = "OVERCONFIDENT" | "CALIBRATED" | "UNDERCONFIDENT";
+export type EvaluationSource = "live_user" | "mock_sample" | "mock_free_ungraded";
 export type SessionStatus =
   | "WAITING_INPUT"
   | "SHOWING_RESULT"
@@ -57,7 +58,7 @@ export interface Judgment {
   highlightRange?: { start: number; end: number };
 }
 
-export interface Evaluation {
+export interface BaseEvaluation {
   id: string;
   phase: Phase;
   rubricVersion: string;
@@ -66,13 +67,29 @@ export interface Evaluation {
   judgments: Judgment[];
   summary: string;
   nextAction: "CONTINUE" | "REVISE" | "REQUEST_REVIEW" | "FINISH";
+}
+
+export interface MockEvaluation extends BaseEvaluation {
+  origin?: "mock";
   decision?: "PASS" | "RETRY" | "HOLD";
   citations?: { sourceId: string; page: string; excerpt: string }[];
   holdReason?: string;
   metacognitiveGap?: number;
   metacognitiveRisk?: MetacognitiveRisk;
-  origin?: "mock" | "live";
+  hintForNextStep?: string;
 }
+
+export interface LiveEvaluation extends BaseEvaluation {
+  origin: "live";
+  decision: "PASS" | "RETRY" | "HOLD";
+  citations: { sourceId: string; page: string; excerpt: string }[];
+  holdReason?: string;
+  metacognitiveGap?: number;
+  metacognitiveRisk?: MetacognitiveRisk;
+  hintForNextStep?: string;
+}
+
+export type Evaluation = MockEvaluation | LiveEvaluation;
 
 export interface ScenarioStep {
   questionId?: string;
@@ -98,12 +115,14 @@ export interface Scenario {
 export interface Attempt {
   id: string;
   stepIndex: number;
+  round?: number;
   phase: Phase;
   question: string;
   answer: string;
   selfScore: number | null;
   evaluatedAnswer: string;
   isSampleAnswer: boolean;
+  evaluationSource?: EvaluationSource;
   assisted: boolean;
   hintCount?: number;
   submittedAt: string;
@@ -115,6 +134,7 @@ export interface LearningSession {
   scenarioId: ScenarioId;
   conceptId: string;
   stepIndex: number;
+  stepRound?: number;
   status: SessionStatus;
   hintLevel: number;
   draft: string;

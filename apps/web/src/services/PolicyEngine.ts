@@ -1,5 +1,7 @@
-import type { Evaluation, Judgment, MetacognitiveRisk, Phase } from "../types";
+import type { Judgment, LiveEvaluation, MetacognitiveRisk, Phase } from "../types";
 import type { LiveRubric } from "../data/liveRubrics";
+
+export const PASS_SCORE_THRESHOLD = 80;
 
 export interface CandidateItem {
   rubricId: string;
@@ -29,7 +31,7 @@ export function classifyMetacognitiveGap(gap: number): MetacognitiveRisk {
   return "CALIBRATED";
 }
 
-export function evaluatePolicy({ candidate, rubric, answerLength, selfScore, phase, attemptCount = 1 }: PolicyInput): Evaluation {
+export function evaluatePolicy({ candidate, rubric, answerLength, selfScore, phase, attemptCount = 1 }: PolicyInput): LiveEvaluation {
   if (!rubric || !Array.isArray(rubric.rubricItems) || !Array.isArray(rubric.approvedSources) ||
     !Number.isInteger(answerLength) || answerLength < 0 ||
     !Number.isInteger(attemptCount) || attemptCount < 1 ||
@@ -61,7 +63,7 @@ export function evaluatePolicy({ candidate, rubric, answerLength, selfScore, pha
   const primaryHoldReason = candidate.evidenceConflict ? "근거가 서로 충돌합니다." : insufficient ? "답변이 너무 짧아 판단할 수 없습니다." : invalidMatchedEvidence ? "충족 판정의 근거 ID가 승인 자료에 없거나 누락되었습니다." : undefined;
   const score = rubric.rubricItems.reduce((sum, item) => sum + (judgments.find(j => j.code === item.id)?.verdict === "MATCH" ? item.weight : 0), 0);
   const requiredMissing = rubric.rubricItems.some(item => item.required && judgments.find(j => j.code === item.id)?.verdict !== "MATCH");
-  const retry = hasMisconception || score < 70 || requiredMissing;
+  const retry = hasMisconception || score < PASS_SCORE_THRESHOLD || requiredMissing;
   const unsupportedHoldReason = candidate.hasUnsupportedClaim && !hasMisconception ? "강의자료로 뒷받침되지 않는 주장이 있습니다." : undefined;
   const escalationReason = !primaryHoldReason && !unsupportedHoldReason && retry && attemptCount >= 3
     ? "3회 이상 재설명에도 핵심 오개념이 해소되지 않아 교수자 검토가 필요합니다." : undefined;
@@ -74,5 +76,7 @@ export function evaluatePolicy({ candidate, rubric, answerLength, selfScore, pha
     summary: decision === "HOLD" ? holdReason! : decision === "PASS" ? "루브릭 기준을 충족했습니다." : "필수 항목 또는 점수를 다시 확인해 주세요.",
     nextAction: decision === "HOLD" ? "REQUEST_REVIEW" : decision === "PASS" ? phase === "TRANSFER" ? "FINISH" : "CONTINUE" : "REVISE",
     decision, citations, holdReason, metacognitiveGap,
-    metacognitiveRisk: metacognitiveGap === undefined ? undefined : classifyMetacognitiveGap(metacognitiveGap), origin: "live" };
+    metacognitiveRisk: metacognitiveGap === undefined ? undefined : classifyMetacognitiveGap(metacognitiveGap),
+    hintForNextStep: candidate.hintForNextStep.trim() || undefined,
+    origin: "live" };
 }

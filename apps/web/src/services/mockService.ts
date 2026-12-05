@@ -18,6 +18,7 @@ import type {
 function updateSession(
   sessionId: string,
   change: (session: LearningSession) => LearningSession,
+  options?: { skipBackup?: boolean },
 ): LearningSession {
   const state = readState();
   const index = state.sessions.findIndex((session) => session.id === sessionId);
@@ -28,7 +29,7 @@ function updateSession(
     next.status === "COMPLETED" || next.status === "REVIEW_REQUIRED"
       ? null
       : next.id;
-  writeState(state);
+  writeState(state, options);
   return next;
 }
 
@@ -75,10 +76,20 @@ export const mockService: LearningService = {
     return session;
   },
   async saveDraft(sessionId, draft, selfScore) {
-    return updateSession(sessionId, (session) => {
-      if (session.status !== "WAITING_INPUT" || !currentStep(session)) throw new Error("현재 질문의 답변 초안만 저장할 수 있습니다.");
-      return { ...session, draft, selfScore, updatedAt: new Date().toISOString() };
-    });
+    return updateSession(
+      sessionId,
+      (session) => {
+        if (session.status !== "WAITING_INPUT" || !currentStep(session))
+          throw new Error("현재 질문의 답변 초안만 저장할 수 있습니다.");
+        return {
+          ...session,
+          draft,
+          selfScore,
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      { skipBackup: true },
+    );
   },
   async submitAnswer(sessionId, answer, selfScore) {
     return updateSession(sessionId, (session) =>
