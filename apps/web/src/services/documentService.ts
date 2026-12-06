@@ -1,6 +1,8 @@
+import { generateStableId } from "../infrastructure/id";
 import type {
   LearningMaterial,
   MaterialChunk,
+  MaterialPersistenceStatus,
   MaterialProcessingStatus,
 } from "../types";
 
@@ -274,8 +276,7 @@ export async function extractPdfFromBytes(input: {
   }
 
   const contentHash = computeContentHash(input.bytes);
-  const documentId =
-    input.documentId ?? `doc-${crypto.randomUUID().slice(0, 10)}`;
+  const documentId = input.documentId ?? generateStableId("doc");
   const cleanTitle =
     input.title?.trim() || input.fileName.replace(/\.pdf$/i, "");
 
@@ -476,8 +477,7 @@ export function extractPastedText(input: {
     );
   }
 
-  const documentId =
-    input.documentId ?? `txt-${crypto.randomUUID().slice(0, 10)}`;
+  const documentId = input.documentId ?? generateStableId("txt");
   const cleanTitle = input.title.trim() || "직접 입력 강의자료";
   const contentHash = computeContentHash(normalized);
   const byteSize = new TextEncoder().encode(normalized).byteLength;
@@ -514,6 +514,7 @@ export function toLearningMaterialMeta(
   extraction: DocumentExtractionResult,
   subjectId: string,
   linkedConceptIds: string[] = [],
+  persistenceStatus: MaterialPersistenceStatus = "pending",
 ): LearningMaterial {
   const now = new Date().toISOString();
   return {
@@ -528,6 +529,7 @@ export function toLearningMaterialMeta(
     chunkCount: extraction.chunks.length,
     charCount: extraction.charCount,
     processingStatus: extraction.processingStatus,
+    persistenceStatus,
     processingNote: extraction.warning,
     version: 1,
     linkedConceptIds,

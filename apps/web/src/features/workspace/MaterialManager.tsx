@@ -3,16 +3,24 @@ import { Icon } from "../../components/Icon";
 import { Badge, Button, formatDate } from "../../components/UiPrimitives";
 import {
   getAllMaterialChunks,
-  getMaterialChunks,
-  saveMaterialChunks,
+  getMaterialChunksDetailed,
+  getTemporaryMaterials,
+  removeTemporaryMaterial,
 } from "../../infrastructure/materialStore";
 import {
   DocumentProcessingError,
   extractPastedText,
   extractPdfFile,
-  toLearningMaterialMeta,
   type DocumentExtractionResult,
 } from "../../services/documentService";
+import {
+  auditPersistedMaterials,
+  deleteMaterialTransaction,
+  importMaterialTransaction,
+  MaterialOperationError,
+  registerTemporaryMaterial,
+  type MaterialAuditEntry,
+} from "../../services/materialOperationService";
 import {
   buildTemplateQuestionDraft,
   getAllConcepts,
@@ -96,9 +104,20 @@ export function MaterialManager({
   );
   const [saving, setSaving] = useState(false);
   const [saveWarning, setSaveWarning] = useState("");
+  const [idbRecoveryOffer, setIdbRecoveryOffer] = useState<{
+    message: string;
+    allowDuplicate: boolean;
+  } | null>(null);
+  const [tempMaterials, setTempMaterials] = useState<LearningMaterial[]>(() =>
+    getTemporaryMaterials(),
+  );
+  const [auditMap, setAuditMap] = useState<Record<string, MaterialAuditEntry>>(
+    {},
+  );
   const [savedResult, setSavedResult] = useState<{
     material: LearningMaterial;
     concepts: LearningConcept[];
+    isTemporary?: boolean;
   } | null>(null);
 
   // Material viewer & local evidence search state
@@ -106,7 +125,9 @@ export function MaterialManager({
     null,
   );
   const [viewedChunks, setViewedChunks] = useState<MaterialChunk[]>([]);
+  const [viewedError, setViewedError] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<EvidenceRecord[] | null>(
@@ -119,10 +140,36 @@ export function MaterialManager({
     }
   }, [defaultSubjectId]);
 
+  const materialIdsSignature = workspace.materials
+    .map((m) => `${m.id}:${m.version}:${m.persistenceStatus ?? "persisted"}`)
+    .join("|");
+
+  useEffect(() => {
+    let active = true;
+    const runAudit = async () => {
+      if (workspace.materials.length === 0) {
+        if (active) setAuditMap({});
+        return;
+      }
+      const entries = await auditPersistedMaterials(workspace.materials);
+      if (!active) return;
+      const nextMap: Record<string, MaterialAuditEntry> = {};
+      for (const e of entries) {
+        nextMap[e.materialId] = e;
+      }
+      setAuditMap(nextMap);
+    };
+    void runAudit();
+    return () => {
+      active = false;
+    };
+  }, [materialIdsSignature]);
+
   const resetWizard = () => {
     setStep(1);
     setExtraction(null);
     setExtractionError(null);
+    setIdbRecoveryOffer(null);
     setDuplicateFound(null);
     setCandidates([]);
     setQuestionDrafts({});
@@ -265,68 +312,82 @@ export function MaterialManager({
   const selectedCandidates = candidates.filter((c) => c.selected);
 
   const handleSaveMaterial = async (allowDuplicateVersion = false) => {
-    if (!extraction) return;
+    if (!extraction || saving) return;
     setSaving(true);
     setSaveWarning("");
     setExtractionError(null);
+    setIdbRecoveryOffer(null);
     try {
-      const storeResult = await saveMaterialChunks(
-        extraction.documentId,
-        extraction.chunks,
-      );
-      if (storeResult.warning) {
-        setSaveWarning(storeResult.warning);
-      }
-
-      const createdConcepts: LearningConcept[] = [];
-      const linkedConceptIds: string[] = [];
-
-      for (const cand of selectedCandidates) {
-        const existingMatch = cand.matchedConceptId
-          ? allConcepts.find((c) => c.id === cand.matchedConceptId)
-          : undefined;
-        if (existingMatch && existingMatch.title === cand.name) {
-          linkedConceptIds.push(existingMatch.id);
-          createdConcepts.push(existingMatch);
-        } else {
-          const { concept } = workspaceService.createConcept({
-            subjectId,
-            unit: extraction.title,
-            title: cand.name,
-            description: `'${extraction.title}' (${cand.pageNumbers.map((p) => `${p}쪽`).join(", ")})에서 선택한 학습 개념`,
-            explainQuestion:
-              questionDrafts[cand.candidateId] ||
-              buildTemplateQuestionDraft(cand.name, questionType),
-            questionType,
-            linkedMaterialIds: [extraction.documentId],
-            linkedChunkIds: cand.chunkIds,
-          });
-          linkedConceptIds.push(concept.id);
-          createdConcepts.push(concept);
-        }
-      }
-
-      const meta = toLearningMaterialMeta(
+      const result = await importMaterialTransaction({
         extraction,
         subjectId,
-        linkedConceptIds,
-      );
-      const { material } = workspaceService.registerMaterial(meta, {
-        allowDuplicateAsNewVersion: allowDuplicateVersion || Boolean(duplicateFound),
+        selectedCandidates,
+        questionType,
+        questionDrafts,
+        allowDuplicateAsNewVersion:
+          allowDuplicateVersion || Boolean(duplicateFound),
       });
 
-      setSavedResult({ material, concepts: createdConcepts });
+      setSavedResult({
+        material: result.material,
+        concepts: result.concepts,
+        isTemporary: false,
+      });
       setStep(5);
       onRefresh();
     } catch (err) {
+      if (
+        err instanceof MaterialOperationError &&
+        (err.code === "IDB_UNAVAILABLE" || err.code === "IDB_WRITE_FAILED")
+      ) {
+        setIdbRecoveryOffer({
+          message: err.message,
+          allowDuplicate: allowDuplicateVersion || Boolean(duplicateFound),
+        });
+      }
       setExtractionError({
-        code: "STORAGE_FAILED",
+        code:
+          err instanceof MaterialOperationError ? err.code : "STORAGE_FAILED",
         message:
           err instanceof Error
             ? err.message
             : "자료를 저장하는 중 오류가 발생했습니다.",
         suggestion:
-          "브라우저 저장 공간을 확인하거나 불필요한 자료를 정리한 뒤 다시 시도해 주세요.",
+          err instanceof MaterialOperationError && err.compensated
+            ? "중단된 임시 데이터를 안전하게 되돌렸습니다. 저장 공간을 확인한 뒤 재시도하거나 임시 이용을 선택할 수 있습니다."
+            : "브라우저 저장 공간을 확인하거나 불필요한 자료를 정리한 뒤 다시 시도해 주세요.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUseTemporaryMaterial = async () => {
+    if (!extraction || saving) return;
+    setSaving(true);
+    setExtractionError(null);
+    try {
+      const { material, warning } = await registerTemporaryMaterial({
+        extraction,
+        subjectId,
+      });
+      setTempMaterials(getTemporaryMaterials());
+      setIdbRecoveryOffer(null);
+      setSaveWarning(warning);
+      setSavedResult({
+        material,
+        concepts: [],
+        isTemporary: true,
+      });
+      setStep(5);
+    } catch (err) {
+      setExtractionError({
+        code: "TEMP_FAILED",
+        message:
+          err instanceof Error
+            ? err.message
+            : "임시 자료 보관에 실패했습니다.",
+        suggestion: "등록을 취소하고 다시 시도해 주세요.",
       });
     } finally {
       setSaving(false);
@@ -337,21 +398,45 @@ export function MaterialManager({
     if (expandedMaterialId === materialId) {
       setExpandedMaterialId(null);
       setViewedChunks([]);
+      setViewedError(null);
       return;
     }
-    const chunks = await getMaterialChunks(materialId);
-    setViewedChunks(chunks);
+    setViewedError(null);
+    const lookup = await getMaterialChunksDetailed(materialId);
+    if (lookup.status === "found") {
+      setViewedChunks(lookup.chunks);
+    } else if (lookup.status === "read_error") {
+      setViewedChunks([]);
+      setViewedError(
+        `브라우저 저장소 조회 오류가 발생했습니다 (${lookup.error}). 원문 삭제가 아니라 일시적 접근 오류일 수 있으니 다시 시도해 주세요.`,
+      );
+    } else {
+      setViewedChunks([]);
+      setViewedError(
+        "이 자료의 원문 청크가 IndexedDB에 존재하지 않습니다(원문 사용 불가). 과거 학습 기록은 보존되며, 필요 시 자료를 재등록하거나 목록에서 정리할 수 있습니다.",
+      );
+    }
     setExpandedMaterialId(materialId);
   };
 
   const handleDeleteMaterial = async (materialId: string) => {
-    await workspaceService.deleteMaterial(materialId);
-    setDeleteConfirmId(null);
-    if (expandedMaterialId === materialId) {
-      setExpandedMaterialId(null);
-      setViewedChunks([]);
+    setDeleteError(null);
+    try {
+      await deleteMaterialTransaction(materialId);
+      setDeleteConfirmId(null);
+      if (expandedMaterialId === materialId) {
+        setExpandedMaterialId(null);
+        setViewedChunks([]);
+        setViewedError(null);
+      }
+      onRefresh();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error
+          ? `${err.message} IndexedDB 원문이 삭제되지 않아 자료 목록을 유지했습니다.`
+          : "자료를 삭제하지 못했습니다. 다시 시도해 주세요.",
+      );
     }
-    onRefresh();
   };
 
   const handleLocalSearch = async () => {
@@ -360,7 +445,7 @@ export function MaterialManager({
     const res = searchLocalEvidence({
       query: searchQuery,
       chunks,
-      materials: workspace.materials,
+      materials: [...workspace.materials, ...tempMaterials],
       options: { limit: 8 },
     });
     setSearchResults(res.items);
@@ -401,9 +486,9 @@ export function MaterialManager({
         </ol>
 
         {extractionError && (
-          <div className="pre-submit-warning" role="alert">
+          <div className="pre-submit-warning stacked" role="alert">
             <Icon name="alert" size={18} />
-            <div>
+            <div className="warning-copy">
               <strong>{extractionError.message}</strong>
               <p>{extractionError.suggestion}</p>
             </div>
@@ -417,6 +502,29 @@ export function MaterialManager({
               >
                 텍스트 붙여넣기로 전환
               </Button>
+            )}
+            {idbRecoveryOffer && (
+              <div className="recovery-actions">
+                <Button
+                  kind="secondary"
+                  disabled={saving}
+                  onClick={() =>
+                    void handleSaveMaterial(idbRecoveryOffer.allowDuplicate)
+                  }
+                >
+                  저장 재시도
+                </Button>
+                <Button
+                  kind="secondary"
+                  disabled={saving}
+                  onClick={() => void handleUseTemporaryMaterial()}
+                >
+                  임시 이용 (새로고침 시 사라짐)
+                </Button>
+                <Button kind="ghost" onClick={resetWizard}>
+                  등록 취소
+                </Button>
+              </div>
             )}
           </div>
         )}
@@ -825,11 +933,15 @@ export function MaterialManager({
         {step === 5 && savedResult && (
           <div className="wizard-body wizard-done">
             <div className="extraction-summary-bar">
-              <Badge tone="green">저장 완료</Badge>
+              <Badge tone={savedResult.isTemporary ? "amber" : "green"}>
+                {savedResult.isTemporary
+                  ? "임시 이용 중 (영구 저장 아님)"
+                  : "영구 저장 완료"}
+              </Badge>
               <strong>
                 {savedResult.material.title} (v{savedResult.material.version}) ·{" "}
                 {savedResult.material.pageCount}쪽 · 청크{" "}
-                {savedResult.material.chunkCount}개 저장됨
+                {savedResult.material.chunkCount}개
               </strong>
             </div>
             {saveWarning && (
@@ -838,8 +950,9 @@ export function MaterialManager({
               </p>
             )}
             <p>
-              원문 청크는 브라우저 IndexedDB에 저장되었으며, 학습 중 언제든
-              실제 페이지 원문을 근거 후보로 검색할 수 있습니다.
+              {savedResult.isTemporary
+                ? "이 자료는 현재 탭 메모리에만 임시 보관되며 영구 자료 목록에는 등록되지 않았습니다. 새로고침하면 사라집니다."
+                : "원문 청크의 IndexedDB 영구 저장과 개수 검증을 마쳤으며, 학습 중 언제든 실제 페이지 원문을 근거 후보로 검색할 수 있습니다."}
             </p>
             <div className="wizard-actions">
               {savedResult.concepts[0] && (
@@ -863,19 +976,103 @@ export function MaterialManager({
         )}
       </section>
 
+      {tempMaterials.length > 0 && (
+        <section
+          className="surface ws-card"
+          aria-label="임시 이용 중인 자료 (세션 전용)"
+        >
+          <div className="surface-head">
+            <div>
+              <span className="eyebrow">임시 메모리 보관 · 영구 저장 아님</span>
+              <h2>임시 이용 자료 ({tempMaterials.length})</h2>
+            </div>
+            <Badge tone="amber">새로고침 시 사라짐</Badge>
+          </div>
+          <p className="wizard-note">
+            IndexedDB 영구 저장 대신 임시 이용으로 등록된 자료입니다. 영구 자료
+            목록에는 포함되지 않으며 페이지를 새로고침하면 사라집니다.
+          </p>
+          <div className="material-list">
+            {tempMaterials.map((tm) => (
+              <div className="material-item" key={tm.id}>
+                <div className="material-item-head">
+                  <div>
+                    <div className="review-rec-head">
+                      <strong>{tm.title}</strong>
+                      <Badge tone="amber">임시 이용</Badge>
+                    </div>
+                    <small>
+                      {tm.pageCount}쪽 · 청크 {tm.chunkCount}개 ·{" "}
+                      {tm.charCount.toLocaleString()}자
+                    </small>
+                  </div>
+                  <div className="material-item-actions">
+                    <Button
+                      kind="secondary"
+                      onClick={() => void toggleViewMaterial(tm.id)}
+                    >
+                      {expandedMaterialId === tm.id ? "원문 닫기" : "원문 보기"}
+                    </Button>
+                    <Button
+                      kind="ghost"
+                      onClick={() => {
+                        removeTemporaryMaterial(tm.id);
+                        setTempMaterials(getTemporaryMaterials());
+                        if (expandedMaterialId === tm.id) {
+                          setExpandedMaterialId(null);
+                          setViewedChunks([]);
+                        }
+                      }}
+                    >
+                      닫기
+                    </Button>
+                  </div>
+                </div>
+                {expandedMaterialId === tm.id && (
+                  <div className="material-chunks-preview">
+                    {viewedChunks.map((ch) => (
+                      <div className="chunk-card" key={ch.chunkId}>
+                        <small>
+                          {ch.pageNumber}쪽 · 문단 {ch.paragraphIndex + 1}
+                        </small>
+                        <p>{ch.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="surface ws-card" aria-label="등록된 강의자료 목록">
         <div className="surface-head">
           <div>
-            <span className="eyebrow">내 자료 보관함</span>
+            <span className="eyebrow">내 자료 보관함 · 영구 저장</span>
             <h2>등록된 강의자료 ({workspace.materials.length})</h2>
           </div>
         </div>
+        {deleteError && (
+          <div className="pre-submit-warning" role="alert">
+            <Icon name="alert" size={16} />
+            <div>
+              <strong>자료 삭제 실패</strong>
+              <p>{deleteError}</p>
+            </div>
+          </div>
+        )}
         {workspace.materials.length > 0 ? (
           <div className="material-list">
             {workspace.materials.map((m) => {
               const subjName =
                 subjects.find((s) => s.id === m.subjectId)?.name ?? m.subjectId;
               const isOpen = expandedMaterialId === m.id;
+              const audit = auditMap[m.id];
+              const isMissingContent =
+                audit?.status === "missing_content" ||
+                m.persistenceStatus === "missing_content";
+              const isReadError = audit?.status === "read_error";
               return (
                 <div className="material-item" key={m.id}>
                   <div className="material-item-head">
@@ -887,12 +1084,31 @@ export function MaterialManager({
                           {m.sourceType === "pdf_upload" ? "PDF 추출" : "텍스트 입력"}{" "}
                           · v{m.version}
                         </Badge>
+                        {isMissingContent ? (
+                          <Badge tone="amber">원문 사용 불가 · 재업로드 필요</Badge>
+                        ) : isReadError ? (
+                          <Badge tone="slate">저장소 조회 오류</Badge>
+                        ) : (
+                          <Badge tone="green">영구 저장</Badge>
+                        )}
                       </div>
                       <small>
                         {m.pageCount}쪽 · 청크 {m.chunkCount}개 ·{" "}
                         {m.charCount.toLocaleString()}자 · 연결 개념{" "}
                         {m.linkedConceptIds.length}개 · {formatDate(m.createdAt)}
                       </small>
+                      {isMissingContent && (
+                        <p className="topic-feedback warning" role="status">
+                          원문 청크를 찾을 수 없습니다. 기존 학습 기록은 보존되며,
+                          자료를 다시 올리거나 확인 후 목록에서 정리할 수 있습니다.
+                        </p>
+                      )}
+                      {isReadError && (
+                        <p className="topic-feedback" role="status">
+                          IndexedDB 조회 오류({audit?.error})가 발생했습니다. 원문
+                          부재로 단정하지 않으며 다시 열기를 시도할 수 있습니다.
+                        </p>
+                      )}
                     </div>
                     <div className="material-item-actions">
                       <Button
@@ -907,7 +1123,7 @@ export function MaterialManager({
                             kind="danger"
                             onClick={() => void handleDeleteMaterial(m.id)}
                           >
-                            삭제 확인
+                            {isMissingContent ? "메타데이터 정리 확인" : "삭제 확인"}
                           </Button>
                           <Button
                             kind="ghost"
@@ -921,7 +1137,8 @@ export function MaterialManager({
                           kind="ghost"
                           onClick={() => setDeleteConfirmId(m.id)}
                         >
-                          <Icon name="trash" size={14} /> 삭제
+                          <Icon name="trash" size={14} />{" "}
+                          {isMissingContent ? "정리" : "삭제"}
                         </Button>
                       )}
                     </div>
@@ -941,8 +1158,8 @@ export function MaterialManager({
                         ))
                       ) : (
                         <small>
-                          저장된 원문 청크를 찾을 수 없습니다. (브라우저 저장소
-                          초기화 시 재등록 필요)
+                          {viewedError ??
+                            "저장된 원문 청크를 찾을 수 없습니다. (브라우저 저장소 초기화 시 재등록 필요)"}
                         </small>
                       )}
                     </div>

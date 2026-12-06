@@ -1,21 +1,120 @@
-import type { MaterialChunk } from "../types";
+import type {
+  LearningMaterial,
+  MaterialChunk,
+  MaterialPersistenceStatus,
+} from "../types";
 
 const DB_NAME = "explain-it-materials-v1";
 const DB_VERSION = 1;
 const STORE_CHUNKS = "chunks";
 
+export type MaterialStorageErrorCode =
+  | "IDB_UNAVAILABLE"
+  | "IDB_WRITE_FAILED"
+  | "IDB_VERIFY_FAILED"
+  | "IDB_READ_FAILED"
+  | "IDB_DELETE_FAILED";
+
+export class MaterialStorageError extends Error {
+  readonly code: MaterialStorageErrorCode;
+
+  constructor(code: MaterialStorageErrorCode, message: string) {
+    super(message);
+    this.name = "MaterialStorageError";
+    this.code = code;
+  }
+}
+
+export interface PersistentChunkBackend {
+  putChunks(documentId: string, chunks: MaterialChunk[]): Promise<void>;
+  getChunks(documentId: string): Promise<MaterialChunk[]>;
+  getAllChunks(): Promise<MaterialChunk[]>;
+  deleteChunks(documentId: string): Promise<void>;
+  clearAll(): Promise<void>;
+}
+
 /**
- * Fallback in-memory chunk store used when IndexedDB is unavailable (e.g. restricted private mode or Vitest Node env).
+ * In-memory cache for verified persisted IndexedDB chunks (cleared on reload).
  */
-const memoryChunks = new Map<string, MaterialChunk[]>();
+const persistedCache = new Map<string, MaterialChunk[]>();
+
+/**
+ * Session-only temporary storage strictly separated from persistent IndexedDB.
+ * Temporary materials and their chunks disappear cleanly on reload without leaving orphan LocalStorage metadata.
+ */
+const temporaryChunks = new Map<string, MaterialChunk[]>();
+const temporaryMaterials = new Map<string, LearningMaterial>();
 
 let forceStorageFailureForTest = false;
+let mockPersistentBackend: PersistentChunkBackend | null = null;
 
 export function __setMaterialStoreFailureForTest(fail: boolean): void {
   forceStorageFailureForTest = fail;
 }
 
+export function __setMockPersistentBackendForTest(
+  backend: PersistentChunkBackend | null,
+): void {
+  mockPersistentBackend = backend;
+}
+
+/**
+ * Simulates a page reload in tests: clears all in-memory caches and temporary session-only materials
+ * while preserving the underlying persistent backend (IndexedDB / mock persistent backend).
+ */
+export function __simulateReloadMaterialStoreForTest(): void {
+  persistedCache.clear();
+  temporaryChunks.clear();
+  temporaryMaterials.clear();
+}
+
+export function createInMemoryPersistentBackendForTest(options?: {
+  failWrite?: () => boolean;
+  failRead?: () => boolean;
+  failDelete?: () => boolean;
+  corruptCountOnVerify?: () => boolean;
+}): PersistentChunkBackend {
+  const disk = new Map<string, MaterialChunk[]>();
+  return {
+    async putChunks(documentId, chunks) {
+      if (options?.failWrite?.()) {
+        throw new Error("Simulated IndexedDB write failure");
+      }
+      disk.set(
+        documentId,
+        chunks.map((c) => ({ ...c })),
+      );
+    },
+    async getChunks(documentId) {
+      if (options?.failRead?.()) {
+        throw new Error("Simulated IndexedDB read failure");
+      }
+      const list = disk.get(documentId) ?? [];
+      if (options?.corruptCountOnVerify?.() && list.length > 0) {
+        return list.slice(0, list.length - 1);
+      }
+      return list.map((c) => ({ ...c }));
+    },
+    async getAllChunks() {
+      if (options?.failRead?.()) {
+        throw new Error("Simulated IndexedDB read failure");
+      }
+      return [...disk.values()].flat().map((c) => ({ ...c }));
+    },
+    async deleteChunks(documentId) {
+      if (options?.failDelete?.()) {
+        throw new Error("Simulated IndexedDB delete failure");
+      }
+      disk.delete(documentId);
+    },
+    async clearAll() {
+      disk.clear();
+    },
+  };
+}
+
 export function isIndexedDbAvailable(): boolean {
+  if (mockPersistentBackend) return true;
   try {
     return typeof indexedDB !== "undefined" && indexedDB !== null;
   } catch {
@@ -25,8 +124,13 @@ export function isIndexedDbAvailable(): boolean {
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (!isIndexedDbAvailable()) {
-      reject(new Error("IndexedDB unavailable"));
+    if (typeof indexedDB === "undefined" || indexedDB === null) {
+      reject(
+        new MaterialStorageError(
+          "IDB_UNAVAILABLE",
+          "브라우저 영구 저장소(IndexedDB)를 사용할 수 없습니다.",
+        ),
+      );
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -40,39 +144,26 @@ function openDb(): Promise<IDBDatabase> {
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () =>
-      reject(request.error ?? new Error("IndexedDB open failed"));
+      reject(
+        request.error ??
+          new MaterialStorageError(
+            "IDB_UNAVAILABLE",
+            "IndexedDB를 열지 못했습니다.",
+          ),
+      );
   });
 }
 
-export interface SaveChunksResult {
-  backend: "indexeddb" | "memory_fallback";
-  savedCount: number;
-  warning?: string;
-}
-
-export async function saveMaterialChunks(
+async function idbPutChunks(
   documentId: string,
   chunks: MaterialChunk[],
-): Promise<SaveChunksResult> {
-  if (forceStorageFailureForTest) {
-    throw new Error(
-      "로컬 자료 저장소(IndexedDB)에 기록하지 못했습니다. 브라우저 저장 공간과 권한을 확인해 주세요.",
-    );
+): Promise<void> {
+  if (mockPersistentBackend) {
+    await mockPersistentBackend.putChunks(documentId, chunks);
+    return;
   }
-
-  memoryChunks.set(documentId, chunks);
-
-  if (!isIndexedDbAvailable()) {
-    return {
-      backend: "memory_fallback",
-      savedCount: chunks.length,
-      warning:
-        "IndexedDB를 사용할 수 없어 현재 세션 메모리로만 원문을 보관합니다.",
-    };
-  }
-
+  const db = await openDb();
   try {
-    const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_CHUNKS, "readwrite");
       const store = tx.objectStore(STORE_CHUNKS);
@@ -101,30 +192,18 @@ export async function saveMaterialChunks(
             ),
         );
     });
+  } finally {
     db.close();
-    return { backend: "indexeddb", savedCount: chunks.length };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "IndexedDB 저장 오류";
-    return {
-      backend: "memory_fallback",
-      savedCount: chunks.length,
-      warning: `IndexedDB 저장에 실패해 임시 메모리 보관으로 전환했습니다 (${msg}). 새로고침 시 원문이 유지되지 않을 수 있습니다.`,
-    };
   }
 }
 
-export async function getMaterialChunks(
-  documentId: string,
-): Promise<MaterialChunk[]> {
-  if (memoryChunks.has(documentId)) {
-    return memoryChunks.get(documentId)!;
+async function idbGetChunks(documentId: string): Promise<MaterialChunk[]> {
+  if (mockPersistentBackend) {
+    return mockPersistentBackend.getChunks(documentId);
   }
-  if (!isIndexedDbAvailable()) {
-    return [];
-  }
+  const db = await openDb();
   try {
-    const db = await openDb();
-    const list = await new Promise<MaterialChunk[]>((resolve, reject) => {
+    return await new Promise<MaterialChunk[]>((resolve, reject) => {
       const tx = db.transaction(STORE_CHUNKS, "readonly");
       const store = tx.objectStore(STORE_CHUNKS);
       const idx = store.index("by_document");
@@ -132,15 +211,223 @@ export async function getMaterialChunks(
       req.onsuccess = () => resolve((req.result as MaterialChunk[]) ?? []);
       req.onerror = () => reject(req.error);
     });
+  } finally {
     db.close();
+  }
+}
+
+async function idbGetAllChunks(): Promise<MaterialChunk[]> {
+  if (mockPersistentBackend) {
+    return mockPersistentBackend.getAllChunks();
+  }
+  const db = await openDb();
+  try {
+    return await new Promise<MaterialChunk[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_CHUNKS, "readonly");
+      const store = tx.objectStore(STORE_CHUNKS);
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as MaterialChunk[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function idbDeleteChunks(documentId: string): Promise<void> {
+  if (mockPersistentBackend) {
+    await mockPersistentBackend.deleteChunks(documentId);
+    return;
+  }
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_CHUNKS, "readwrite");
+      const store = tx.objectStore(STORE_CHUNKS);
+      const idx = store.index("by_document");
+      const cursorReq = idx.openCursor(IDBKeyRange.only(documentId));
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          cursor.delete();
+          cursor.continue();
+        }
+      };
+      cursorReq.onerror = () => reject(cursorReq.error);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("IndexedDB delete failed"));
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB delete aborted"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export interface SaveChunksResult {
+  backend: "indexeddb" | "memory_temporary";
+  persistenceStatus: MaterialPersistenceStatus;
+  savedCount: number;
+  warning?: string;
+}
+
+export interface SaveChunksOptions {
+  mode?: "persistent" | "temporary";
+  /** When true, throws IDB_UNAVAILABLE instead of falling back to temporary memory. */
+  requirePersistent?: boolean;
+}
+
+export async function saveMaterialChunks(
+  documentId: string,
+  chunks: MaterialChunk[],
+  options?: SaveChunksOptions,
+): Promise<SaveChunksResult> {
+  const mode = options?.mode ?? "persistent";
+
+  // Verify every chunk belongs to this documentId before storing
+  if (chunks.some((c) => c.documentId !== documentId)) {
+    throw new MaterialStorageError(
+      "IDB_VERIFY_FAILED",
+      "자료 청크의 문서 식별자(documentId)가 메타데이터와 일치하지 않습니다.",
+    );
+  }
+
+  if (mode === "temporary") {
+    temporaryChunks.set(
+      documentId,
+      chunks.map((c) => ({ ...c })),
+    );
+    return {
+      backend: "memory_temporary",
+      persistenceStatus: "temporary",
+      savedCount: chunks.length,
+      warning:
+        "임시 이용 모드로 현재 세션 메모리에만 원문을 보관합니다. 새로고침하면 자료가 사라집니다.",
+    };
+  }
+
+  if (forceStorageFailureForTest) {
+    throw new MaterialStorageError(
+      "IDB_WRITE_FAILED",
+      "로컬 자료 저장소(IndexedDB)에 기록하지 못했습니다. 브라우저 저장 공간과 권한을 확인해 주세요.",
+    );
+  }
+
+  if (!isIndexedDbAvailable()) {
+    if (options?.requirePersistent) {
+      throw new MaterialStorageError(
+        "IDB_UNAVAILABLE",
+        "브라우저 영구 저장소(IndexedDB)를 사용할 수 없습니다. 저장 재시도, 임시 이용 또는 등록 취소를 선택해 주세요.",
+      );
+    }
+    temporaryChunks.set(
+      documentId,
+      chunks.map((c) => ({ ...c })),
+    );
+    return {
+      backend: "memory_temporary",
+      persistenceStatus: "temporary",
+      savedCount: chunks.length,
+      warning:
+        "IndexedDB를 사용할 수 없어 현재 세션 임시 메모리로만 원문을 보관합니다.",
+    };
+  }
+
+  try {
+    await idbPutChunks(documentId, chunks);
+    // Post-write verification: confirm persisted chunk count & documentId consistency
+    const verified = await idbGetChunks(documentId);
+    if (
+      verified.length !== chunks.length ||
+      verified.some((c) => c.documentId !== documentId)
+    ) {
+      throw new MaterialStorageError(
+        "IDB_VERIFY_FAILED",
+        `영구 저장 검증에 실패했습니다 (기대 ${chunks.length}개, 실제 ${verified.length}개).`,
+      );
+    }
+    const sorted = [...verified].sort(
+      (a, b) => a.pageNumber - b.pageNumber || a.paragraphIndex - b.paragraphIndex,
+    );
+    persistedCache.set(documentId, sorted);
+    temporaryChunks.delete(documentId);
+    return {
+      backend: "indexeddb",
+      persistenceStatus: "persisted",
+      savedCount: verified.length,
+    };
+  } catch (err) {
+    persistedCache.delete(documentId);
+    if (err instanceof MaterialStorageError) throw err;
+    const msg = err instanceof Error ? err.message : "IndexedDB 저장 오류";
+    throw new MaterialStorageError(
+      "IDB_WRITE_FAILED",
+      `로컬 자료 저장소(IndexedDB) 영구 저장에 실패했습니다 (${msg}).`,
+    );
+  }
+}
+
+export type ChunkLookupResult =
+  | { status: "found"; chunks: MaterialChunk[]; source: "indexeddb" | "temporary" }
+  | { status: "missing"; chunks: [] }
+  | { status: "read_error"; chunks: []; error: string };
+
+/**
+ * Distinguishes actual missing chunks from IndexedDB read errors (Task 05).
+ */
+export async function getMaterialChunksDetailed(
+  documentId: string,
+  options?: { bypassCache?: boolean },
+): Promise<ChunkLookupResult> {
+  if (temporaryChunks.has(documentId)) {
+    const temp = temporaryChunks.get(documentId)!;
+    return temp.length > 0
+      ? { status: "found", chunks: temp, source: "temporary" }
+      : { status: "missing", chunks: [] };
+  }
+
+  if (!options?.bypassCache && persistedCache.has(documentId)) {
+    const cached = persistedCache.get(documentId)!;
+    return cached.length > 0
+      ? { status: "found", chunks: cached, source: "indexeddb" }
+      : { status: "missing", chunks: [] };
+  }
+
+  if (!isIndexedDbAvailable()) {
+    return {
+      status: "read_error",
+      chunks: [],
+      error: "IndexedDB를 사용할 수 없어 영구 저장된 원문을 조회할 수 없습니다.",
+    };
+  }
+
+  try {
+    const list = await idbGetChunks(documentId);
     const sorted = [...list].sort(
       (a, b) => a.pageNumber - b.pageNumber || a.paragraphIndex - b.paragraphIndex,
     );
-    memoryChunks.set(documentId, sorted);
-    return sorted;
-  } catch {
-    return memoryChunks.get(documentId) ?? [];
+    if (sorted.length === 0) {
+      persistedCache.delete(documentId);
+      return { status: "missing", chunks: [] };
+    }
+    persistedCache.set(documentId, sorted);
+    return { status: "found", chunks: sorted, source: "indexeddb" };
+  } catch (err) {
+    return {
+      status: "read_error",
+      chunks: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : "IndexedDB에서 자료 원문을 읽는 중 오류가 발생했습니다.",
+    };
   }
+}
+
+export async function getMaterialChunks(
+  documentId: string,
+): Promise<MaterialChunk[]> {
+  const result = await getMaterialChunksDetailed(documentId);
+  return result.chunks;
 }
 
 export async function getAllMaterialChunks(
@@ -149,25 +436,17 @@ export async function getAllMaterialChunks(
   let all: MaterialChunk[] = [];
   if (isIndexedDbAvailable()) {
     try {
-      const db = await openDb();
-      all = await new Promise<MaterialChunk[]>((resolve, reject) => {
-        const tx = db.transaction(STORE_CHUNKS, "readonly");
-        const store = tx.objectStore(STORE_CHUNKS);
-        const req = store.getAll();
-        req.onsuccess = () => resolve((req.result as MaterialChunk[]) ?? []);
-        req.onerror = () => reject(req.error);
-      });
-      db.close();
+      all = await idbGetAllChunks();
     } catch {
-      all = [...memoryChunks.values()].flat();
+      all = [...persistedCache.values()].flat();
     }
   } else {
-    all = [...memoryChunks.values()].flat();
+    all = [...persistedCache.values()].flat();
   }
 
-  // Merge any memory-only chunks not persisted to IDB
+  // Include active session temporary materials as searchable during the current session only
   const seen = new Set(all.map((c) => c.chunkId));
-  for (const chunk of [...memoryChunks.values()].flat()) {
+  for (const chunk of [...temporaryChunks.values()].flat()) {
     if (!seen.has(chunk.chunkId)) {
       all.push(chunk);
     }
@@ -195,45 +474,94 @@ export async function getAllMaterialChunks(
     );
 }
 
+/**
+ * Deletes persisted or temporary chunks for a document.
+ * Throws `MaterialStorageError("IDB_DELETE_FAILED")` if IndexedDB deletion fails — NEVER silently pretends deletion succeeded.
+ */
 export async function deleteMaterialChunks(documentId: string): Promise<void> {
-  memoryChunks.delete(documentId);
-  if (!isIndexedDbAvailable()) return;
+  const wasTempOnly =
+    temporaryChunks.has(documentId) && !persistedCache.has(documentId);
+  temporaryChunks.delete(documentId);
+  temporaryMaterials.delete(documentId);
+
+  if (wasTempOnly && !isIndexedDbAvailable()) {
+    return;
+  }
+
+  if (!isIndexedDbAvailable()) {
+    persistedCache.delete(documentId);
+    return;
+  }
+
+  if (forceStorageFailureForTest) {
+    throw new MaterialStorageError(
+      "IDB_DELETE_FAILED",
+      "로컬 자료 저장소(IndexedDB)에서 원문 청크를 삭제하지 못했습니다.",
+    );
+  }
+
   try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_CHUNKS, "readwrite");
-      const store = tx.objectStore(STORE_CHUNKS);
-      const idx = store.index("by_document");
-      const cursorReq = idx.openCursor(IDBKeyRange.only(documentId));
-      cursorReq.onsuccess = () => {
-        const cursor = cursorReq.result;
-        if (cursor) {
-          cursor.delete();
-          cursor.continue();
-        }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-  } catch {
-    // Best-effort cleanup
+    await idbDeleteChunks(documentId);
+    const remaining = await idbGetChunks(documentId);
+    if (remaining.length > 0) {
+      throw new MaterialStorageError(
+        "IDB_DELETE_FAILED",
+        "IndexedDB 삭제 후에도 일부 원문 청크가 남아 있습니다.",
+      );
+    }
+    persistedCache.delete(documentId);
+  } catch (err) {
+    if (err instanceof MaterialStorageError) throw err;
+    const msg = err instanceof Error ? err.message : "IndexedDB 삭제 오류";
+    throw new MaterialStorageError(
+      "IDB_DELETE_FAILED",
+      `IndexedDB 원문 삭제에 실패했습니다 (${msg}).`,
+    );
   }
 }
 
 export async function clearAllMaterialChunks(): Promise<void> {
-  memoryChunks.clear();
+  persistedCache.clear();
+  temporaryChunks.clear();
+  temporaryMaterials.clear();
   if (!isIndexedDbAvailable()) return;
   try {
+    if (mockPersistentBackend) {
+      await mockPersistentBackend.clearAll();
+      return;
+    }
     const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_CHUNKS, "readwrite");
-      tx.objectStore(STORE_CHUNKS).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_CHUNKS, "readwrite");
+        tx.objectStore(STORE_CHUNKS).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
   } catch {
-    // Ignore cleanup errors
+    // Best-effort full clear
   }
+}
+
+// ---------------------------------------------------------------------------
+// Temporary session-only material metadata registry (never persisted to LocalStorage)
+// ---------------------------------------------------------------------------
+
+export function saveTemporaryMaterialMeta(material: LearningMaterial): void {
+  temporaryMaterials.set(material.id, {
+    ...material,
+    persistenceStatus: "temporary",
+  });
+}
+
+export function getTemporaryMaterials(): LearningMaterial[] {
+  return [...temporaryMaterials.values()];
+}
+
+export function removeTemporaryMaterial(documentId: string): void {
+  temporaryMaterials.delete(documentId);
+  temporaryChunks.delete(documentId);
 }

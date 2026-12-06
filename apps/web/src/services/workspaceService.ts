@@ -6,6 +6,7 @@ import {
   getCuratedConceptSpec,
 } from "../data/expandedContent";
 import { isLiveConceptSupported } from "../data/liveRubrics";
+import { generateStableId } from "../infrastructure/id";
 import { deleteMaterialChunks } from "../infrastructure/materialStore";
 import type {
   EvaluationCapability,
@@ -13,7 +14,11 @@ import type {
   LearningMaterial,
   LearningQuestion,
   LearningSession,
+  MaterialPersistenceStatus,
+  Phase,
   QuestionType,
+  RubricScope,
+  SelfCheckCriterion,
   StudyPlan,
   Subject,
   WorkspaceState,
@@ -109,19 +114,195 @@ export function clearWorkspaceState(): void {
   }
 }
 
-function slugifyId(prefix: string, name: string, existingIds: Set<string>): string {
-  const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9가-힣]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 28) || "item";
-  let candidate = `${prefix}-${base}`;
-  let suffix = 2;
+/**
+ * Generates collision-resistant UUID-backed identifiers for newly created user entities.
+ * Never derives IDs from mutable names so deleted subjects/concepts never collide with newly created ones.
+ */
+function nextUniqueId(prefix: string, existingIds: Set<string>): string {
+  let candidate = generateStableId(prefix);
   while (existingIds.has(candidate)) {
-    candidate = `${prefix}-${base}-${suffix++}`;
+    candidate = generateStableId(prefix);
   }
   return candidate;
+}
+
+export interface BuildConceptRecordInput {
+  subject: Subject;
+  existingIds: Set<string>;
+  customSequenceNumber: number;
+  unit?: string;
+  title: string;
+  description?: string;
+  definition?: string;
+  explainQuestion?: string;
+  quickQuestion?: string;
+  questionType?: QuestionType;
+  linkedMaterialIds?: string[];
+  linkedChunkIds?: string[];
+}
+
+export function buildDefaultUserSelfCheckCriteria(
+  questionId: string,
+  title: string,
+  scope: RubricScope = "full_explanation",
+  evidenceIds: string[] = [],
+  version = "USER-SC-R1",
+): SelfCheckCriterion[] {
+  if (scope === "quick_check") {
+    return [
+      {
+        id: `${questionId}-SC1`,
+        questionId,
+        title: `'${title}' 핵심 결론 판단`,
+        description: "질문이 묻는 핵심 상황의 올바른 판단을 내 말로 설명했다.",
+        required: true,
+        evidenceIds: [...evidenceIds],
+        version,
+      },
+      {
+        id: `${questionId}-SC2`,
+        questionId,
+        title: "핵심 이유 연결",
+        description: "그렇게 판단한 핵심 이유를 빠뜨리지 않고 연결했다.",
+        required: true,
+        evidenceIds: [...evidenceIds],
+        version,
+      },
+    ];
+  }
+  if (scope === "transfer") {
+    return [
+      {
+        id: `${questionId}-SC1`,
+        questionId,
+        title: "새 상황의 조건 파악",
+        description: "제시된 새로운 문제 상황의 제약과 핵심 쟁점을 정리했다.",
+        required: true,
+        evidenceIds: [...evidenceIds],
+        version,
+      },
+      {
+        id: `${questionId}-SC2`,
+        questionId,
+        title: `'${title}' 원리 적용`,
+        description: "배운 개념을 새 상황의 해결·판단에 구체적으로 적용했다.",
+        required: true,
+        evidenceIds: [...evidenceIds],
+        version,
+      },
+      {
+        id: `${questionId}-SC3`,
+        questionId,
+        title: "주의점·근거 제시",
+        description: "적용 시 발생할 수 있는 한계나 근거를 자료와 연결했다.",
+        required: false,
+        evidenceIds: [...evidenceIds],
+        version,
+      },
+    ];
+  }
+  return [
+    {
+      id: `${questionId}-SC1`,
+      questionId,
+      title: "핵심 정의와 목적 설명",
+      description: `'${title}'의 핵심 정의와 필요한 이유를 자신의 말로 설명했다.`,
+      required: true,
+      evidenceIds: [...evidenceIds],
+      version,
+    },
+    {
+      id: `${questionId}-SC2`,
+      questionId,
+      title: "작동 원리 및 이유 연결",
+      description: "개념이 동작하는 원리나 조건을 빠뜨리지 않고 연결했다.",
+      required: true,
+      evidenceIds: [...evidenceIds],
+      version,
+    },
+    {
+      id: `${questionId}-SC3`,
+      questionId,
+      title: "자료 원문 근거·사례 일치",
+      description: "강의자료 원문 근거 또는 구체적 사례와 모순되지 않는다.",
+      required: false,
+      evidenceIds: [...evidenceIds],
+      version,
+    },
+  ];
+}
+
+export function buildUserConceptAndQuestion(input: BuildConceptRecordInput): {
+  concept: LearningConcept;
+  question: LearningQuestion;
+} {
+  const title = input.title.trim();
+  if (!title) throw new Error("학습 개념 이름을 입력해 주세요.");
+  const now = new Date().toISOString();
+  const id = nextUniqueId("concept", input.existingIds);
+  const questionId = generateStableId("q");
+  const questionType = input.questionType ?? "definition";
+  const explainQuestion =
+    input.explainQuestion?.trim() ||
+    buildTemplateQuestionDraft(title, questionType);
+  const quickQuestion =
+    input.quickQuestion?.trim() ||
+    buildTemplateQuestionDraft(title, "real_case");
+
+  const concept: LearningConcept = {
+    id,
+    code: `U${input.customSequenceNumber}`,
+    title,
+    subjectId: input.subject.id,
+    course: input.subject.name,
+    unit: input.unit?.trim() || "사용자 등록 단원",
+    description:
+      input.description?.trim() ||
+      "사용자가 등록한 개념입니다. 자기설명과 자료 근거 확인, 자기점검을 지원합니다.",
+    definition: input.definition?.trim(),
+    explainQuestion,
+    quickQuestion,
+    accent: input.subject.accent,
+    isBuiltIn: false,
+    evaluationCapability: "user_self_check",
+    linkedMaterialIds: input.linkedMaterialIds ?? [],
+    linkedChunkIds: input.linkedChunkIds ?? [],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const defaultCriteria = buildDefaultUserSelfCheckCriteria(
+    questionId,
+    title,
+    "full_explanation",
+    input.linkedChunkIds ?? [],
+    "USER-SC-R1",
+  );
+
+  const question: LearningQuestion = {
+    id: questionId,
+    questionId,
+    conceptId: id,
+    questionType,
+    scope: "full_explanation",
+    rubricScope: "full_explanation",
+    phase: "EXPLAIN",
+    question: explainQuestion,
+    questionText: explainQuestion,
+    rubricId: `${id}-self-check`,
+    rubricVersion: "USER-SELF-CHECK-R1",
+    criteriaVersion: "USER-SC-R1",
+    targetCriterionIds: defaultCriteria.map((c) => c.id),
+    selfCheckCriteria: defaultCriteria,
+    evidenceIds: input.linkedChunkIds ?? [],
+    difficulty: "basic",
+    questionSource: input.explainQuestion?.trim()
+      ? "user_authored"
+      : "template_draft",
+    verificationStatus: "self_check_only",
+  };
+
+  return { concept, question };
 }
 
 export function getAllSubjects(ws: WorkspaceState = readWorkspaceState()): Subject[] {
@@ -323,7 +504,7 @@ export const workspaceService = {
     const existingIds = new Set(all.map((s) => s.id));
     const now = new Date().toISOString();
     const subject: Subject = {
-      id: slugifyId("subj", trimmed, existingIds),
+      id: nextUniqueId("subj", existingIds),
       name: trimmed,
       description:
         input.description?.trim() || "사용자가 생성한 개인 학습 과목입니다.",
@@ -441,59 +622,20 @@ export const workspaceService = {
 
     const existing = getAllConcepts(ws);
     const existingIds = new Set(existing.map((c) => c.id));
-    const now = new Date().toISOString();
-    const id = slugifyId("concept", title, existingIds);
-    const questionType = input.questionType ?? "definition";
-    const explainQuestion =
-      input.explainQuestion?.trim() ||
-      buildTemplateQuestionDraft(title, questionType);
-    const quickQuestion =
-      input.quickQuestion?.trim() ||
-      buildTemplateQuestionDraft(title, "real_case");
-
-    const customNum = ws.customConcepts.length + 1;
-    const concept: LearningConcept = {
-      id,
-      code: `U${customNum}`,
+    const { concept, question: customQuestion } = buildUserConceptAndQuestion({
+      subject,
+      existingIds,
+      customSequenceNumber: ws.customConcepts.length + 1,
+      unit: input.unit,
       title,
-      subjectId: subject.id,
-      course: subject.name,
-      unit: input.unit?.trim() || "사용자 등록 단원",
-      description:
-        input.description?.trim() ||
-        "사용자가 등록한 개념입니다. 자기설명과 자료 근거 확인, 자기점검을 지원합니다.",
-      definition: input.definition?.trim(),
-      explainQuestion,
-      quickQuestion,
-      accent: subject.accent,
-      isBuiltIn: false,
-      evaluationCapability: "user_self_check",
-      linkedMaterialIds: input.linkedMaterialIds ?? [],
-      linkedChunkIds: input.linkedChunkIds ?? [],
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const customQuestion: LearningQuestion = {
-      id: `${id}-user-Q1`,
-      questionId: `${id}-user-Q1`,
-      conceptId: id,
-      questionType,
-      scope: "full_explanation",
-      rubricScope: "full_explanation",
-      phase: "EXPLAIN",
-      question: explainQuestion,
-      questionText: explainQuestion,
-      rubricId: `${id}-self-check`,
-      rubricVersion: "USER-SELF-CHECK-R1",
-      targetCriterionIds: [],
-      evidenceIds: input.linkedChunkIds ?? [],
-      difficulty: "basic",
-      questionSource: input.explainQuestion?.trim()
-        ? "user_authored"
-        : "template_draft",
-      verificationStatus: "self_check_only",
-    };
+      description: input.description,
+      definition: input.definition,
+      explainQuestion: input.explainQuestion,
+      quickQuestion: input.quickQuestion,
+      questionType: input.questionType,
+      linkedMaterialIds: input.linkedMaterialIds,
+      linkedChunkIds: input.linkedChunkIds,
+    });
 
     const next: WorkspaceState = {
       ...ws,
@@ -626,11 +768,9 @@ export const workspaceService = {
       );
     }
     const existingIds = new Set(ws.materials.map((m) => m.id));
-    let id = material.id;
-    let suffix = 2;
-    while (existingIds.has(id)) {
-      id = `${material.id}-${suffix++}`;
-    }
+    const id = existingIds.has(material.id)
+      ? nextUniqueId("doc", existingIds)
+      : material.id;
     const saved: LearningMaterial = {
       ...material,
       id,
@@ -644,9 +784,34 @@ export const workspaceService = {
     return { state: next, material: saved };
   },
 
-  async deleteMaterial(materialId: string): Promise<WorkspaceState> {
+  updateMaterialPersistenceStatus(
+    materialId: string,
+    persistenceStatus: MaterialPersistenceStatus,
+    processingNote?: string,
+  ): WorkspaceState {
     const ws = readWorkspaceState();
+    const now = new Date().toISOString();
+    const next: WorkspaceState = {
+      ...ws,
+      materials: ws.materials.map((m) =>
+        m.id === materialId
+          ? {
+              ...m,
+              persistenceStatus,
+              ...(processingNote !== undefined ? { processingNote } : {}),
+              updatedAt: now,
+            }
+          : m,
+      ),
+    };
+    writeWorkspaceState(next);
+    return next;
+  },
+
+  async deleteMaterial(materialId: string): Promise<WorkspaceState> {
     await deleteMaterialChunks(materialId);
+    const ws = readWorkspaceState();
+    const chunkPrefix = `${materialId}-`;
     const next: WorkspaceState = {
       ...ws,
       materials: ws.materials.filter((m) => m.id !== materialId),
@@ -654,6 +819,15 @@ export const workspaceService = {
         ...c,
         linkedMaterialIds: (c.linkedMaterialIds ?? []).filter(
           (id) => id !== materialId,
+        ),
+        linkedChunkIds: (c.linkedChunkIds ?? []).filter(
+          (cid) => !cid.startsWith(chunkPrefix),
+        ),
+      })),
+      customQuestions: ws.customQuestions.map((q) => ({
+        ...q,
+        evidenceIds: (q.evidenceIds ?? []).filter(
+          (cid) => !cid.startsWith(chunkPrefix),
         ),
       })),
     };
@@ -670,34 +844,204 @@ export const workspaceService = {
     return [...expanded, ...custom];
   },
 
+  /**
+   * Creates a user-authored question with editable per-question self-check criteria (Task 14).
+   * Explicitly never claims AI-generated rubric authority.
+   */
+  createCustomQuestion(input: {
+    conceptId: string;
+    scope: RubricScope;
+    question: string;
+    questionType?: QuestionType;
+    criteria?: {
+      title: string;
+      description: string;
+      required: boolean;
+      evidenceIds?: string[];
+    }[];
+    evidenceIds?: string[];
+  }): { state: WorkspaceState; question: LearningQuestion } {
+    const text = input.question.trim();
+    if (!text) throw new Error("학습 질문을 입력해 주세요.");
+    const ws = readWorkspaceState();
+    const concept = resolveConcept(input.conceptId, ws);
+    const questionId = generateStableId("q");
+    const version = "USER-SC-R1";
+    const phase: Phase = input.scope === "transfer" ? "TRANSFER" : "EXPLAIN";
+    const criteria: SelfCheckCriterion[] =
+      input.criteria && input.criteria.length > 0
+        ? input.criteria
+            .filter((c) => c.title.trim())
+            .map((c, idx) => ({
+              id: `${questionId}-SC${idx + 1}`,
+              questionId,
+              title: c.title.trim(),
+              description: c.description.trim() || c.title.trim(),
+              required: Boolean(c.required),
+              evidenceIds: c.evidenceIds ?? input.evidenceIds ?? [],
+              version,
+            }))
+        : buildDefaultUserSelfCheckCriteria(
+            questionId,
+            concept.title,
+            input.scope,
+            input.evidenceIds ?? concept.linkedChunkIds ?? [],
+            version,
+          );
+
+    const created: LearningQuestion = {
+      id: questionId,
+      questionId,
+      conceptId: input.conceptId,
+      questionType: input.questionType ?? "definition",
+      scope: input.scope,
+      rubricScope: input.scope,
+      phase,
+      question: text,
+      questionText: text,
+      rubricId: `${input.conceptId}-self-${input.scope}`,
+      rubricVersion: version,
+      criteriaVersion: version,
+      targetCriterionIds: criteria.map((c) => c.id),
+      selfCheckCriteria: criteria,
+      evidenceIds: input.evidenceIds ?? concept.linkedChunkIds ?? [],
+      difficulty:
+        input.scope === "transfer"
+          ? "transfer"
+          : input.scope === "quick_check"
+            ? "basic"
+            : "intermediate",
+      questionSource: "user_authored",
+      verificationStatus: "self_check_only",
+    };
+
+    const next: WorkspaceState = {
+      ...ws,
+      customQuestions: [created, ...ws.customQuestions],
+    };
+    writeWorkspaceState(next);
+    return { state: next, question: created };
+  },
+
+  /**
+   * Updates an existing user-authored question and bumps its criteriaVersion without
+   * mutating any previously saved Attempt snapshot (Task 14 / LEARN-12).
+   */
+  updateCustomQuestion(
+    questionId: string,
+    input: {
+      question?: string;
+      scope?: RubricScope;
+      criteria?: {
+        id?: string;
+        title: string;
+        description: string;
+        required: boolean;
+        evidenceIds?: string[];
+      }[];
+    },
+  ): { state: WorkspaceState; question: LearningQuestion } {
+    const ws = readWorkspaceState();
+    const target = ws.customQuestions.find((q) => q.id === questionId);
+    if (!target) {
+      throw new Error("수정할 사용자 질문을 찾을 수 없습니다.");
+    }
+    const nextText =
+      input.question !== undefined ? input.question.trim() : target.question;
+    if (!nextText) throw new Error("학습 질문을 입력해 주세요.");
+
+    const prevRevMatch = /-R(\d+)$/.exec(target.criteriaVersion ?? "USER-SC-R1");
+    const nextRevNum = prevRevMatch ? Number(prevRevMatch[1]) + 1 : 2;
+    const nextVersion = `USER-SC-R${nextRevNum}`;
+    const nextScope = input.scope ?? target.scope;
+    const nextPhase: Phase = nextScope === "transfer" ? "TRANSFER" : "EXPLAIN";
+
+    const nextCriteria: SelfCheckCriterion[] = input.criteria
+      ? input.criteria
+          .filter((c) => c.title.trim())
+          .map((c, idx) => ({
+            id: c.id?.trim() || `${questionId}-SC${idx + 1}`,
+            questionId,
+            title: c.title.trim(),
+            description: c.description.trim() || c.title.trim(),
+            required: Boolean(c.required),
+            evidenceIds: c.evidenceIds ?? target.evidenceIds ?? [],
+            version: nextVersion,
+          }))
+      : (target.selfCheckCriteria ?? []).map((c) => ({
+          ...c,
+          version: nextVersion,
+        }));
+
+    const updated: LearningQuestion = {
+      ...target,
+      scope: nextScope,
+      rubricScope: nextScope,
+      phase: nextPhase,
+      question: nextText,
+      questionText: nextText,
+      rubricVersion: nextVersion,
+      criteriaVersion: nextVersion,
+      targetCriterionIds: nextCriteria.map((c) => c.id),
+      selfCheckCriteria: nextCriteria,
+      questionSource: "user_authored",
+    };
+
+    const next: WorkspaceState = {
+      ...ws,
+      customQuestions: ws.customQuestions.map((q) =>
+        q.id === questionId ? updated : q,
+      ),
+    };
+    writeWorkspaceState(next);
+    return { state: next, question: updated };
+  },
+
   createStudyPlan(input: {
     title: string;
     subjectId: string;
     unitName?: string;
     conceptIds: string[];
     targetDate: string;
+    includeTargetDate?: boolean;
     availableMinutesPerDay: number;
     estimatedMinutesPerConcept?: number;
   }): { state: WorkspaceState; plan: StudyPlan } {
     const title = input.title.trim();
     if (!title) throw new Error("학습 목표 제목을 입력해 주세요.");
-    if (!input.targetDate) throw new Error("목표 날짜를 선택해 주세요.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.targetDate.trim())) {
+      throw new Error("목표 날짜를 올바른 형식(YYYY-MM-DD)으로 선택해 주세요.");
+    }
+    if (
+      !Number.isFinite(input.availableMinutesPerDay) ||
+      input.availableMinutesPerDay <= 0
+    ) {
+      throw new Error("하루 학습 가능 시간은 1분 이상이어야 합니다.");
+    }
+    const estMins = input.estimatedMinutesPerConcept ?? 15;
+    if (!Number.isFinite(estMins) || estMins <= 0) {
+      throw new Error("개념당 예상 시간은 1분 이상이어야 합니다.");
+    }
     if (input.conceptIds.length === 0) {
       throw new Error("학습할 개념을 1개 이상 선택해 주세요.");
     }
     const ws = readWorkspaceState();
     const now = new Date().toISOString();
     const plan: StudyPlan = {
-      id: `plan-${crypto.randomUUID().slice(0, 8)}`,
+      id: generateStableId("plan"),
       title,
       subjectId: input.subjectId,
       unitName: input.unitName?.trim() || undefined,
       conceptIds: [...new Set(input.conceptIds)],
-      targetDate: input.targetDate,
-      availableMinutesPerDay: Math.max(10, Math.min(480, input.availableMinutesPerDay)),
+      targetDate: input.targetDate.trim(),
+      includeTargetDate: input.includeTargetDate !== false,
+      availableMinutesPerDay: Math.max(
+        1,
+        Math.min(720, Math.floor(input.availableMinutesPerDay)),
+      ),
       estimatedMinutesPerConcept: Math.max(
-        5,
-        Math.min(120, input.estimatedMinutesPerConcept ?? 15),
+        1,
+        Math.min(240, Math.floor(estMins)),
       ),
       completedConceptIds: [],
       status: "active",
