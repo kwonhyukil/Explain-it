@@ -1,17 +1,19 @@
-import { getScenario } from "./data/catalog";
+import { getConcept, getScenario } from "./data/catalog";
 import { evaluationFor } from "./data/evaluations";
 import type {
   Attempt,
   DemoState,
   Evaluation,
   EvaluationSource,
+  LearningMode,
   LearningSession,
   Phase,
   ScenarioId,
+  VerificationStatus,
 } from "./types";
 
 export const initialState = (): DemoState => ({
-  version: 2,
+  version: 3,
   sessions: [],
   activeSessionId: null,
   selectedScenarioId: "misconception",
@@ -25,6 +27,8 @@ export function createSession(
   scenarioId: ScenarioId,
   conceptId?: string,
   mode: "guided" | "free" = "guided",
+  learningMode: LearningMode = "deep",
+  parentSessionId?: string,
 ): LearningSession {
   const scenario = getScenario(scenarioId);
   const timestamp = now();
@@ -32,6 +36,8 @@ export function createSession(
     id: id(),
     scenarioId,
     conceptId: conceptId ?? scenario.conceptId,
+    learningMode,
+    parentSessionId,
     stepIndex: 0,
     stepRound: 0,
     status: "WAITING_INPUT",
@@ -81,8 +87,7 @@ export function submit(
     (!Number.isFinite(selfScore) || selfScore < 0 || selfScore > 100)
   )
     throw new Error("자기평가는 0~100 사이여야 합니다.");
-  const scenario = getScenario(session.scenarioId);
-  const step = scenario.steps[session.stepIndex];
+  const step = currentStep(session);
   if (!step) throw new Error("시나리오 단계가 없습니다.");
   const round = session.stepRound ?? 0;
   if (
@@ -113,6 +118,15 @@ export function submit(
         step.sampleAnswer,
       );
 
+  const verificationStatus: VerificationStatus =
+    evaluation.passed === null
+      ? "hold"
+      : isLive
+        ? "verified_live"
+        : isExactSample
+          ? "demo_simulated"
+          : "ungraded_free";
+
   const attempt: Attempt = {
     id: attemptId,
     stepIndex: session.stepIndex,
@@ -123,6 +137,8 @@ export function submit(
     evaluatedAnswer: isLive ? trimmedAnswer : step.sampleAnswer ?? "",
     isSampleAnswer: isLive ? false : isExactSample,
     evaluationSource,
+    rubricId: step.rubricId,
+    verificationStatus,
     selfScore,
     assisted: session.hintLevel > 0,
     hintCount: session.hintLevel,
@@ -166,6 +182,14 @@ export function resolveNextTransition(
 
   if (nextAction === "REQUEST_REVIEW" || latest?.evaluation.passed === null) {
     throw new Error("판정 보류 상태에서는 다음 단계로 이동할 수 없습니다.");
+  }
+
+  if (session.learningMode === "quick_check") {
+    return {
+      kind: "COMPLETE",
+      nextStepIndex: Math.max(1, session.stepIndex + 1),
+      nextPhase: null,
+    };
   }
 
   if (nextAction === "FINISH") {
@@ -288,5 +312,17 @@ export function resume(session: LearningSession): LearningSession {
 }
 
 export function currentStep(session: LearningSession) {
-  return getScenario(session.scenarioId).steps[session.stepIndex];
+  const step = getScenario(session.scenarioId).steps[session.stepIndex];
+  if (!step) return undefined;
+  if (
+    session.learningMode === "quick_check" &&
+    session.stepIndex === 0 &&
+    step.phase === "EXPLAIN"
+  ) {
+    const quickQuestion = getConcept(session.conceptId).quickQuestion;
+    if (quickQuestion) {
+      return { ...step, question: quickQuestion };
+    }
+  }
+  return step;
 }

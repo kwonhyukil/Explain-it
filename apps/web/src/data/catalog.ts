@@ -1,4 +1,4 @@
-import type { Concept, Scenario } from "../types";
+import type { Concept, PlannedCourseTrack, Scenario } from "../types";
 import { sampleAnswerFor } from "./fixtures";
 
 export const concepts: Concept[] = [
@@ -7,6 +7,9 @@ export const concepts: Concept[] = [
     code: "01",
     title: "ACID 트랜잭션",
     course: "데이터베이스",
+    unit: "트랜잭션",
+    quickQuestion:
+      "은행에서 출금은 성공했지만 상대방 계좌에 입금되지 않았다면 어떻게 처리해야 할까요? 그 이유를 내 말로 설명해 주세요.",
     description: "원자성·일관성·격리성·지속성의 의미를 독립적으로 설명해요.",
     accent: "violet",
   },
@@ -15,6 +18,9 @@ export const concepts: Concept[] = [
     code: "02",
     title: "트랜잭션 격리",
     course: "데이터베이스",
+    unit: "트랜잭션",
+    quickQuestion:
+      "두 사람이 동시에 마지막 남은 공연 좌석 1개를 예약 버튼을 눌렀을 때 어떤 문제가 생길 수 있고, 시스템은 어떻게 막아야 할까요?",
     description: "동시 실행에서 발생하는 읽기 문제와 격리 수준을 살펴봐요.",
     accent: "blue",
   },
@@ -23,6 +29,9 @@ export const concepts: Concept[] = [
     code: "03",
     title: "COMMIT과 ROLLBACK",
     course: "데이터베이스",
+    unit: "트랜잭션",
+    quickQuestion:
+      "쇼핑몰 주문 중 결제는 기록됐는데 재고 차감에서 오류가 났습니다. 결제 기록을 그대로 두어야 할까요, 되돌려야 할까요? 이유를 설명해 주세요.",
     description: "변경 확정과 되돌리기가 데이터에 미치는 영향을 설명해요.",
     accent: "teal",
   },
@@ -31,8 +40,26 @@ export const concepts: Concept[] = [
     code: "04",
     title: "데이터베이스 인덱스",
     course: "데이터베이스",
+    unit: "인덱스",
+    quickQuestion:
+      "검색 속도를 높이려고 게시글 테이블의 모든 열에 인덱스를 추가하면 어떤 장단점이 생길까요? 내 말로 설명해 주세요.",
     description: "검색 성능과 쓰기 비용의 균형을 새로운 상황에 적용해요.",
     accent: "amber",
+  },
+];
+
+export const plannedCourseTracks: PlannedCourseTrack[] = [
+  {
+    course: "AI 및 소프트웨어",
+    unit: "에이전트 · 검색 증강",
+    topics: ["AI Agent", "RAG", "LangGraph"],
+    note: "향후 확장 예정 · 질문·평가 기준·근거 미등록",
+  },
+  {
+    course: "프로그래밍",
+    unit: "설계 원칙",
+    topics: ["객체지향", "의존성 주입"],
+    note: "향후 확장 예정 · 질문·평가 기준·근거 미등록",
   },
 ];
 

@@ -39,4 +39,35 @@ describe("성취 마일스톤 및 성장 요약", () => {
     expect(summary.milestones.find((m) => m.id === "concept-explorer")?.achieved).toBe(false);
     expect(summary.nextConceptId).not.toBe("acid");
   });
+
+  it("빠른 이해도 확인(quick_check) 완료만으로는 응용 정복으로 처리하지 않는다", () => {
+    let quick = createSession("first_success", "acid", "guided", "quick_check");
+    quick = submit(quick, "빠른 확인 답변", 80);
+    quick = advance(quick);
+    expect(quick.status).toBe("COMPLETED");
+
+    const summary = masterySummary([quick]);
+    expect(summary.masteredCount).toBe(0);
+    expect(summary.experiencedCount).toBe(1);
+
+    const growth = sessionGrowthSummary(quick);
+    expect(growth.isQuickCheck).toBe(true);
+    expect(growth.transferAttempted).toBe(false);
+    expect(growth.sameRubricCompared).toBe(false);
+    expect(growth.delta).toBeNull();
+    expect(growth.remainingMisconceptions).toBe(0);
+  });
+
+  it("서로 다른 루브릭 단계(EXPLAIN과 TRANSFER)만 있으면 점수 차이를 성장률로 합산하지 않는다", () => {
+    let session = createSession("first_success");
+    session = submit(session, "초기 설명", 85);
+    session = advance(session);
+    session = submit(session, "응용 설명", 90);
+    session = advance(session);
+
+    const growth = sessionGrowthSummary(session);
+    expect(growth.sameRubricCompared).toBe(false);
+    expect(growth.delta).toBeNull();
+    expect(growth.passedTransferUnassisted).toBe(true);
+  });
 });

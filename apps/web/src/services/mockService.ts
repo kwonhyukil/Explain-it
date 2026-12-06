@@ -61,11 +61,23 @@ export const mockService: LearningService = {
       selectedScenarioId: recommended.id,
     }));
   },
-  async startSession(scenarioId: ScenarioId, conceptId?: string, mode: "guided" | "free" = "guided") {
+  async startSession(
+    scenarioId: ScenarioId,
+    conceptId?: string,
+    mode: "guided" | "free" = "guided",
+    learningMode: LearningSession["learningMode"] = "deep",
+    parentSessionId?: string,
+  ) {
     const scenario = getScenario(scenarioId);
     if (conceptId && conceptId !== scenario.conceptId)
       throw new Error("선택한 개념과 시나리오가 일치하지 않습니다.");
-    const session = createSession(scenarioId, scenario.conceptId, mode);
+    const session = createSession(
+      scenarioId,
+      scenario.conceptId,
+      mode,
+      learningMode,
+      parentSessionId,
+    );
     updateState((state) => ({
       ...state,
       sessions: [session, ...state.sessions],

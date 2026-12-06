@@ -69,4 +69,51 @@ describe("Server-side Gemini proxy adapter", () => {
       evaluateLive("acid", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
     ).rejects.toThrow("Mock 모드");
   });
+
+  it("지원하지 않는 개념은 요청 전에 UNSUPPORTED_CONCEPT 오류를 반환한다", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await expect(
+      evaluateLive("rollback", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_CONCEPT" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("빈 답변은 요청 전에 EMPTY_OR_SHORT 오류를 반환한다", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await expect(
+      evaluateLive("acid", "EXPLAIN", "   ", null),
+    ).rejects.toMatchObject({ code: "EMPTY_OR_SHORT" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("응답 시간 초과 시 TIMEOUT 오류를 반환한다", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          }),
+      ),
+    );
+    await expect(
+      evaluateLive("acid", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null, 1, 15),
+    ).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+
+  it("잘못된 응답 JSON 형식은 INVALID_RESPONSE 오류를 반환한다", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ bad: true }) }),
+    );
+    await expect(
+      evaluateLive("acid", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
 });

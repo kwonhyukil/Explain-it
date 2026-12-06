@@ -67,4 +67,48 @@ describe("LocalStorage 복원력 및 백업 정책", () => {
 
     expect(() => writeState(initialState())).toThrow("브라우저 저장 공간이 부족");
   });
+
+  it("v1 출처 미상 레거시 기록을 v3로 마이그레이션하고 legacy_unverified로 표시한다", () => {
+    const legacy = createSession("first_success");
+    const legacyAttempt = {
+      id: "legacy-a1",
+      stepIndex: 0,
+      phase: "EXPLAIN" as const,
+      question: "질문",
+      answer: "과거 브라우저에서 저장한 자유 입력",
+      selfScore: 70,
+      assisted: false,
+      submittedAt: new Date().toISOString(),
+      evaluation: {
+        id: "eval-1",
+        phase: "EXPLAIN" as const,
+        rubricVersion: "DEMO-ACID-EXPLAIN-R2",
+        total: 10,
+        passed: true,
+        judgments: [],
+        summary: "요약",
+        nextAction: "CONTINUE" as const,
+      },
+    };
+    values.set(
+      "explain-it-demo-v1",
+      JSON.stringify({
+        version: 1,
+        sessions: [{ ...legacy, attempts: [legacyAttempt] }],
+        activeSessionId: legacy.id,
+        selectedScenarioId: "first_success",
+        selectedConceptId: "acid",
+      }),
+    );
+
+    const migrated = readState();
+    expect(migrated.version).toBe(3);
+    expect(migrated.sessions[0].learningMode).toBe("deep");
+    expect(migrated.sessions[0].attempts[0].evaluationSource).toBe(
+      "legacy_unverified",
+    );
+    expect(migrated.sessions[0].attempts[0].verificationStatus).toBe(
+      "legacy_unverified",
+    );
+  });
 });

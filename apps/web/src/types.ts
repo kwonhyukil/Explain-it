@@ -1,7 +1,19 @@
 export type Phase = "EXPLAIN" | "REVISE" | "TRANSFER";
 export type Verdict = "MATCH" | "MISSING" | "MISCONCEPTION" | "HOLD";
 export type MetacognitiveRisk = "OVERCONFIDENT" | "CALIBRATED" | "UNDERCONFIDENT";
-export type EvaluationSource = "live_user" | "mock_sample" | "mock_free_ungraded";
+export type LearningMode = "quick_check" | "deep" | "review";
+export type EvaluationSource =
+  | "live_user"
+  | "mock_sample"
+  | "mock_free_ungraded"
+  | "legacy_unverified";
+export type VerificationStatus =
+  | "verified_live"
+  | "demo_simulated"
+  | "ungraded_free"
+  | "hold"
+  | "legacy_unverified";
+export type DataFilter = "all" | "live" | "mock" | "sample";
 export type SessionStatus =
   | "WAITING_INPUT"
   | "SHOWING_RESULT"
@@ -23,8 +35,17 @@ export interface Concept {
   code: string;
   title: string;
   course: string;
+  unit?: string;
+  quickQuestion?: string;
   description: string;
   accent: string;
+}
+
+export interface PlannedCourseTrack {
+  course: string;
+  unit: string;
+  topics: string[];
+  note: string;
 }
 
 export interface Evidence {
@@ -123,6 +144,8 @@ export interface Attempt {
   evaluatedAnswer: string;
   isSampleAnswer: boolean;
   evaluationSource?: EvaluationSource;
+  rubricId?: string;
+  verificationStatus?: VerificationStatus;
   assisted: boolean;
   hintCount?: number;
   submittedAt: string;
@@ -133,6 +156,8 @@ export interface LearningSession {
   id: string;
   scenarioId: ScenarioId;
   conceptId: string;
+  learningMode?: LearningMode;
+  parentSessionId?: string;
   stepIndex: number;
   stepRound?: number;
   status: SessionStatus;
@@ -148,7 +173,7 @@ export interface LearningSession {
 }
 
 export interface DemoState {
-  version: 2;
+  version: 2 | 3;
   sessions: LearningSession[];
   activeSessionId: string | null;
   selectedScenarioId: ScenarioId;
@@ -165,8 +190,9 @@ export interface ConceptProgress {
     | "설명 통과"
     | "재설명 통과"
     | "응용 통과";
-  source: "experience" | "sample" | "none";
+  source: "live" | "experience" | "sample" | "unverified" | "none";
   mastery: number | null;
+  liveMastery: number | null;
   explanationScore: number | null;
   revisionScore: number | null;
   transferScore: number | null;
@@ -175,6 +201,7 @@ export interface ConceptProgress {
   misconceptionCount: number;
   missingCoreCount: number;
   attempts: number;
+  liveAttempts: number;
   lastAt: string | null;
 }
 
@@ -186,6 +213,8 @@ export interface LearningService {
     scenarioId: ScenarioId,
     conceptId?: string,
     mode?: "guided" | "free",
+    learningMode?: LearningMode,
+    parentSessionId?: string,
   ): Promise<LearningSession>;
   saveDraft(
     sessionId: string,

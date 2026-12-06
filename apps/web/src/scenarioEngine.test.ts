@@ -292,11 +292,11 @@ describe("로컬 Mock Service", () => {
     expect(readState().sessions).toHaveLength(0);
   });
 
-  it("기존 v1 기록을 보존하면서 v2 형식으로 읽는다", () => {
+  it("기존 v1 기록을 보존하면서 v3 형식으로 읽는다", () => {
     const old = submit(createSession("first_success"), "기존 답변", 80);
     localStorage.setItem("explain-it-demo-v1", JSON.stringify({ version: 1, sessions: [old], activeSessionId: old.id, selectedScenarioId: "first_success", selectedConceptId: "acid" }));
     const restored = readState();
-    expect(restored.version).toBe(2);
+    expect(restored.version).toBe(3);
     expect(restored.sessions[0].attempts[0].answer).toBe("기존 답변");
     expect(restored.sessions[0].attempts[0].evaluatedAnswer).toContain("트랜잭션");
   });

@@ -1,6 +1,7 @@
 import type { IconName } from "../components/Icon";
 import { concepts, scenarios } from "../data/catalog";
 import type { LearningSession, ScenarioId } from "../types";
+import { isLiveAttempt } from "./analytics";
 
 export interface Milestone {
   id: string;
@@ -15,6 +16,7 @@ export interface MasterySummary {
   totalConcepts: number;
   masteredConceptIds: string[];
   masteredCount: number;
+  liveMasteredCount: number;
   experiencedCount: number;
   milestones: Milestone[];
   achievedMilestoneCount: number;
@@ -26,8 +28,16 @@ export interface SessionGrowthSummary {
   firstScore: number | null;
   finalScore: number | null;
   delta: number | null;
+  sameRubricCompared: boolean;
+  isLiveEvaluated: boolean;
+  isQuickCheck: boolean;
+  verifiedItems: string[];
+  correctedItems: string[];
   correctedMisconceptions: number;
+  remainingMisconceptions: number;
   passedTransferUnassisted: boolean;
+  transferAttempted: boolean;
+  transferPassed: boolean;
   attemptCount: number;
 }
 
@@ -35,12 +45,30 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
   const actual = sessions.filter((s) => s.origin !== "sample");
   const allAttempts = actual.flatMap((s) => s.attempts);
 
+  // Quick Check (1-step explain only) MUST NOT be counted as full transfer-verified concept mastery.
+  const isTransferMasteredSession = (s: LearningSession) =>
+    s.learningMode !== "quick_check" &&
+    (s.learningStatus === "TRANSFER_PASSED" ||
+      (s.status === "COMPLETED" &&
+        s.attempts.some(
+          (a) => a.phase === "TRANSFER" && a.evaluation.passed === true,
+        )));
+
   const masteredSet = new Set(
+    actual.filter(isTransferMasteredSession).map((s) => s.conceptId),
+  );
+
+  const liveMasteredSet = new Set(
     actual
       .filter(
         (s) =>
-          s.status === "COMPLETED" ||
-          s.learningStatus === "TRANSFER_PASSED",
+          isTransferMasteredSession(s) &&
+          s.attempts.some(
+            (a) =>
+              a.phase === "TRANSFER" &&
+              a.evaluation.passed === true &&
+              isLiveAttempt(a),
+          ),
       )
       .map((s) => s.conceptId),
   );
@@ -131,6 +159,7 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
     totalConcepts: concepts.length,
     masteredConceptIds: [...masteredSet],
     masteredCount: masteredSet.size,
+    liveMasteredCount: liveMasteredSet.size,
     experiencedCount: experiencedSet.size,
     milestones,
     achievedMilestoneCount: milestones.filter((m) => m.achieved).length,
@@ -142,40 +171,85 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
 export function sessionGrowthSummary(
   session: LearningSession,
 ): SessionGrowthSummary {
-  const scored = session.attempts.filter((a) => a.evaluation.total !== null);
   const firstExplain = session.attempts.find(
     (a) => a.phase === "EXPLAIN" && a.evaluation.total !== null,
   );
-  const firstScore =
-    firstExplain?.evaluation.total ?? scored[0]?.evaluation.total ?? null;
-  const finalScore = scored.at(-1)?.evaluation.total ?? null;
+  const latestRevise = [...session.attempts]
+    .reverse()
+    .find((a) => a.phase === "REVISE" && a.evaluation.total !== null);
+  const latestTransfer = [...session.attempts]
+    .reverse()
+    .find((a) => a.phase === "TRANSFER");
+
+  // Only compare score deltas when EXPLAIN and REVISE use the exact same rubric version and origin.
+  const sameRubricCompared = Boolean(
+    firstExplain &&
+      latestRevise &&
+      firstExplain.evaluation.rubricVersion ===
+        latestRevise.evaluation.rubricVersion &&
+      isLiveAttempt(firstExplain) === isLiveAttempt(latestRevise),
+  );
+
+  const firstScore = firstExplain?.evaluation.total ?? null;
+  const finalScore = sameRubricCompared
+    ? (latestRevise?.evaluation.total ?? null)
+    : firstScore;
   const delta =
-    firstScore !== null && finalScore !== null ? finalScore - firstScore : null;
+    sameRubricCompared && firstScore !== null && finalScore !== null
+      ? finalScore - firstScore
+      : null;
 
   const firstMisconceptions =
-    session.attempts[0]?.evaluation.judgments.filter(
+    firstExplain?.evaluation.judgments.filter(
       (j) => j.verdict === "MISCONCEPTION",
-    ).length ?? 0;
-  const lastMisconceptions =
-    session.attempts
-      .at(-1)
-      ?.evaluation.judgments.filter((j) => j.verdict === "MISCONCEPTION")
-      .length ?? 0;
+    ) ?? [];
+  const compareAfter = latestRevise ?? latestTransfer ?? firstExplain;
+  const afterMisconceptions =
+    compareAfter?.evaluation.judgments.filter(
+      (j) => j.verdict === "MISCONCEPTION",
+    ) ?? [];
+
+  const verifiedItems = (compareAfter?.evaluation.judgments ?? [])
+    .filter((j) => j.verdict === "MATCH")
+    .map((j) => j.title);
+
+  const correctedItems =
+    latestRevise && firstExplain
+      ? firstExplain.evaluation.judgments
+          .filter(
+            (beforeJ) =>
+              (beforeJ.verdict === "MISCONCEPTION" ||
+                beforeJ.verdict === "MISSING") &&
+              latestRevise.evaluation.judgments.some(
+                (afterJ) =>
+                  afterJ.code === beforeJ.code && afterJ.verdict === "MATCH",
+              ),
+          )
+          .map((j) => j.title)
+      : [];
 
   return {
     firstScore,
     finalScore,
     delta,
+    sameRubricCompared,
+    isLiveEvaluated: session.attempts.some(isLiveAttempt),
+    isQuickCheck: session.learningMode === "quick_check",
+    verifiedItems,
+    correctedItems,
     correctedMisconceptions: Math.max(
       0,
-      firstMisconceptions - lastMisconceptions,
+      firstMisconceptions.length - afterMisconceptions.length,
     ),
+    remainingMisconceptions: afterMisconceptions.length,
     passedTransferUnassisted: session.attempts.some(
       (a) =>
         a.phase === "TRANSFER" &&
         a.evaluation.passed === true &&
         !a.assisted,
     ),
+    transferAttempted: Boolean(latestTransfer),
+    transferPassed: latestTransfer?.evaluation.passed === true,
     attemptCount: session.attempts.length,
   };
 }
