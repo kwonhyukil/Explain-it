@@ -242,3 +242,26 @@
   - 실제 마이크 환경의 브라우저별 Web Speech API 인식 정확도 및 OS별 한국어 TTS 음성은 실제 단말·브라우저 수동 시험이 필요하다(현재 자동 검증은 API 부재 폴백 및 mocked recognizer 계약 테스트).
   - 실제 `GEMINI_API_KEY` 기반 실모델 Smoke Test는 키 및 비용 승인 부재로 계속 `BLOCKED`.
 - 다음 작업: 원본 저장소(`C:\Users\YJU\Desktop\Explain-It`) 동기화·검증 완료 후 사용자 요청 시 GitHub 커밋/푸시 진행.
+
+### 2026-12-06 · Explain-It v2.0 사용자 중심 UX 전면 개선 (UX-01~12, Phase 0~5)
+
+- 변경 파일:
+  - 도메인·스토리지·엔진·정책·서비스 (P0): `apps/web/src/types.ts`, `apps/web/src/storage.ts`, `apps/web/src/storage.test.ts`, `apps/web/src/scenarioEngine.ts`, `apps/web/src/scenarioEngine.test.ts`, `apps/web/src/data/catalog.ts`, `apps/web/src/services/LiveAIService.ts`, `apps/web/src/services/LiveAIService.test.ts`, `apps/web/src/services/mockService.ts`, `apps/web/src/features/analytics.ts`, `apps/web/src/features/achievements.ts`, `apps/web/src/features/achievements.test.ts`, `apps/web/src/features/review.ts` (신규), `apps/web/src/features/review.test.ts` (신규)
+  - 화면·컴포넌트·라우팅·스타일 (P1/P2): `apps/web/src/appContext.ts`, `apps/web/src/App.tsx`, `apps/web/src/main.tsx`, `apps/web/src/components/Shell.tsx`, `apps/web/src/components/EvaluationView.tsx`, `apps/web/src/pages/DashboardPage.tsx`, `apps/web/src/pages/LearnPage.tsx`, `apps/web/src/pages/SessionPage.tsx`, `apps/web/src/pages/HistoryPage.tsx`, `apps/web/src/pages/AnalyticsPage.tsx`, `apps/web/src/pages/GuidePage.tsx` (신규), `apps/web/src/theme.css`
+  - E2E·문서: `apps/web/e2e/demo.spec.ts`, `README.md`, `tasks/STATUS.md`, `tasks/BACKLOG.md`
+- 구현 요약:
+  - **P0 데이터 신뢰성 & 오류 처리(UX-11/12)**: `DemoState.version: 3` 및 v1/v2→v3 자동 마이그레이션(출처 미상 레거시 `legacy_unverified` 표기), `LearningMode`(`quick_check`/`deep`/`review`)·`VerificationStatus`·`rubricId`·`parentSessionId` 도입. Mock 자유 입력(`mock_free_ungraded`)을 실제 이해도 통계에서 완전 배제하고, `EvaluationView`에서 `미검증 · 실제 평가 없음` 카드와 참고 예시 진단을 분리. `LiveAIService`에 `LiveAIError` 구조화 오류 코드 및 `AbortController` 타임아웃 추가, 세션 중 모드 전환 안내·미지원 개념 사전 경고·초안 보존 오류 복구 바 구현.
+  - **P1 핵심 학습 UX(UX-01~07)**: 신규 사용자(핵심 문구·1클릭 시작·목적별 3방식·지원 개념)와 재방문 사용자(이어서 학습·오늘 복습·부족 개념·최근 성과) 홈 분리. `/learn`에 3가지 학습 방식과 과목›단원›개념 계층, 향후 확장 예정 과목(비활성·미등록 명시) 추가. `/session`에 진행률 바, 빠른 진단용 단일 상황 질문, 친근한 5단계 자기평가 문구, 3단계 힌트 태그, 음성 인식 네트워크 안내 추가. 진단 결과 화면에 `정확하게 설명한 개념 / 잘못 이해한 개념 / 설명에서 빠진 개념` 3블록 요약 우선 배치.
+  - **P1 지속 학습(UX-08~10)**: 규칙 기반 MVP 복습 추천 엔진(`features/review.ts`: 오개념·누락·응용 실패·권장일 경과 우선순위, 0/1/3/7일 주기, `체험용 복습` 배지). 완료 화면의 동일 루브릭(`EXPLAIN`↔`REVISE`) 점수 비교 원칙 및 `remainingMisconceptions` 정직 표시. `/history`·`/analytics`에 출처 필터 탭(`전체/실제 AI/체험 기록/샘플 이력`), 반복 오개념·누락 목록, 복습 권장 일정, 카드별 원클릭 복습 버튼 연결.
+  - **P2 메뉴·반응형·접근성**: `/guide`(`이용 방법 · 설정`) 보조 메뉴 신설, 명확한 `:focus-visible` 포커스 링, 360·390·768·1024·1440px 반응형 검증.
+- 실제 실행 명령 및 결과:
+  - `npm run typecheck`: **PASS**
+  - `npm test`: **PASS (69/69)** — 10개 파일 (`review.test.ts` 3건, `LiveAIService.test.ts` 타임아웃/미지원/빈입력/형식오류 4건, `storage.test.ts` v1→v3 레거시 마이그레이션 1건, `achievements.test.ts` 빠른 확인·다른 루브릭 비교 2건 신규 추가)
+  - `npm run build` & `npm run check:secrets`: **PASS** (`index` 405.63 kB, `Charts` 443.76 kB, Vite 500 kB 경고 없음, 번들 시크릿 0건)
+  - `EXPLAIN_IT_E2E_PREVIEW=1 npx --workspace @explain-it/web playwright test --reporter=list`: **PASS (46/46)** — Chromium Desktop + Mobile 360px 전체 통과(신규 빠른 확인·자유 입력 미검증·재방문 복습·실제 AI 필터·`/guide` 및 360/390/768/1024/1440px 5개 폭 가로 넘침 0px 검증 포함)
+  - 시각 QA 스크린샷 점검: 신규/재방문 홈, 학습하기, 미검증 자유 입력 결과, 완료 화면, 학습 분석, 360px 큰 글씨 모바일 7장 육안 검수. 완료 화면에서 빠른 확인 미해결 오개념 1건이 `"오개념 없이 통과"`로 잘못 표시되던 문구를 포착해 `remainingMisconceptions` 분기로 수정하고 재캡처 검증 완료.
+  - 실모델 Live AI Smoke Test: **BLOCKED** (실제 `GEMINI_API_KEY` 및 비용 승인 부재).
+  - 대학생 5~8명 탐색적 사용성 테스트(명세 11장): **SKIP / 향후 수행** (자동화 테스트를 실제 사용자 검증으로 간주하지 않음).
+- 미해결 한계 및 향후 작업(P3):
+  - 실제 PDF 파싱·동적 루브릭·승인 원문 RAG·계정 간 동기화·실제 교수자 검토 요청 전송은 P3 향후 범위.
+  - 실제 마이크 환경의 브라우저별 STT/TTS 수동 시험 및 대학생 대상 사용성 평가 예정.
