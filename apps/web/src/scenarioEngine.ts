@@ -1,22 +1,27 @@
-import { getScenario, quickCheckStepFor } from "./data/catalog";
+import { concepts as dbCatalogConcepts, getScenario, quickCheckStepFor } from "./data/catalog";
 import { evaluationFor } from "./data/evaluations";
 import {
   expandedRubrics,
   getCuratedConceptSpec,
+  getCuratedQuestionForScope,
 } from "./data/expandedContent";
+import { sampleAnswerFor } from "./data/fixtures";
 import {
   canonicalCriterionId,
   getReviewQuestionById,
   selectReviewQuestionForCriteria,
 } from "./data/reviewQuestions";
+import { rubrics, transferRubrics } from "./data/rubrics";
 import {
   deriveSessionVerificationStatus,
   getAttemptSource,
   getFlowEvaluation,
 } from "./features/evaluationSource";
 import {
+  buildDefaultUserSelfCheckCriteria,
   buildTemplateQuestionDraft,
   isDbDemoConcept,
+  readWorkspaceState,
   resolveConcept,
 } from "./services/workspaceService";
 import type {
@@ -34,12 +39,13 @@ import type {
   RubricScope,
   ScenarioId,
   ScenarioStep,
+  SelfCheckItem,
   SessionStartContext,
   VerificationStatus,
 } from "./types";
 
 export const initialState = (): DemoState => ({
-  version: 4,
+  version: 5,
   sessions: [],
   activeSessionId: null,
   selectedScenarioId: "misconception",
@@ -109,47 +115,152 @@ export function isSelfCheckSession(session: LearningSession): boolean {
   );
 }
 
-export function defaultSelfCheckItemsForConcept(
+/**
+ * Resolves per-question self-check items initialized strictly to `"unchecked"` (Tasks 13 & 14).
+ * Priority:
+ * 1. Matching user-authored custom question (`customQuestionId` or `(conceptId, scope)`)
+ * 2. Matching curated expanded question (`quick_check` / `full_explanation` / `transfer`)
+ * 3. Scope-aware default self-check criteria template
+ */
+export function defaultSelfCheckItemsForStep(
   conceptId: string,
-): NonNullable<Attempt["selfCheckItems"]> {
-  const rubric = expandedRubrics[conceptId];
-  if (rubric) {
-    return rubric.criteria.map((c) => ({
-      criterionId: c.criterionId,
-      title: `${c.title} — ${c.description}`,
-      status: "partial" as const,
+  scope: RubricScope = "full_explanation",
+  questionId?: string,
+): SelfCheckItem[] {
+  const ws = readWorkspaceState();
+  const customQ =
+    (questionId
+      ? ws.customQuestions.find((q) => q.id === questionId)
+      : undefined) ??
+    ws.customQuestions.find(
+      (q) => q.conceptId === conceptId && q.scope === scope,
+    );
+
+  if (customQ?.selfCheckCriteria && customQ.selfCheckCriteria.length > 0) {
+    return customQ.selfCheckCriteria.map((c) => ({
+      criterionId: c.id,
+      title: c.description && c.description !== c.title ? `${c.title} — ${c.description}` : c.title,
+      description: c.description,
+      required: c.required,
+      evidenceIds: [...c.evidenceIds],
+      version: c.version,
+      status: "unchecked" as const,
     }));
   }
-  return [
-    {
-      criterionId: "SC-1",
-      title: "핵심 정의와 개념의 목적을 내 말로 설명했나요?",
-      status: "partial",
-    },
-    {
-      criterionId: "SC-2",
-      title: "작동 원리나 이유를 빠뜨리지 않고 연결했나요?",
-      status: "partial",
-    },
-    {
-      criterionId: "SC-3",
-      title: "강의자료 원문 근거 또는 구체적 사례와 일치하나요?",
-      status: "partial",
-    },
-  ];
+
+  const curatedScope: RubricScope =
+    scope === "targeted_review" ? "full_explanation" : scope;
+  const curatedQ = getCuratedQuestionForScope(conceptId, curatedScope);
+  if (curatedQ?.selfCheckCriteria && curatedQ.selfCheckCriteria.length > 0) {
+    return curatedQ.selfCheckCriteria.map((c) => ({
+      criterionId: c.id,
+      title: `${c.title} — ${c.description}`,
+      description: c.description,
+      required: c.required,
+      evidenceIds: [...c.evidenceIds],
+      version: c.version,
+      status: "unchecked" as const,
+    }));
+  }
+
+  const concept = resolveConcept(conceptId, ws);
+  const fallbackCriteria = buildDefaultUserSelfCheckCriteria(
+    questionId ?? `${conceptId}-${scope}-Q1`,
+    concept.title,
+    scope,
+    concept.linkedChunkIds ?? [],
+    "USER-SC-R1",
+  );
+  return fallbackCriteria.map((c) => ({
+    criterionId: c.id,
+    title: `${c.title} — ${c.description}`,
+    description: c.description,
+    required: c.required,
+    evidenceIds: [...c.evidenceIds],
+    version: c.version,
+    status: "unchecked" as const,
+  }));
+}
+
+export function defaultSelfCheckItemsForConcept(
+  conceptId: string,
+): SelfCheckItem[] {
+  return defaultSelfCheckItemsForStep(conceptId, "full_explanation");
+}
+
+export interface SelfCheckReadiness {
+  ready: boolean;
+  uncheckedRequiredCount: number;
+  uncheckedTotalCount: number;
+  hasCorrectionNeeded: boolean;
+  hasLegacyUncertain: boolean;
+  skipped: boolean;
+}
+
+/**
+ * Evaluates self-check completion & correction need (Task 13).
+ * - `unchecked` on any required item is NEVER considered understood/ready unless explicitly skipped.
+ * - BOTH `partial` and `needs_review` require entering REVISE (correction).
+ */
+export function getSelfCheckReadiness(
+  attempt: Attempt | undefined,
+): SelfCheckReadiness {
+  if (!attempt || getAttemptSource(attempt) !== "self_check") {
+    return {
+      ready: true,
+      uncheckedRequiredCount: 0,
+      uncheckedTotalCount: 0,
+      hasCorrectionNeeded: false,
+      hasLegacyUncertain: false,
+      skipped: false,
+    };
+  }
+  const items = attempt.selfCheckItems ?? [];
+  const uncheckedTotalCount = items.filter(
+    (item) => item.status === "unchecked",
+  ).length;
+  const uncheckedRequiredCount = items.filter(
+    (item) => item.required !== false && item.status === "unchecked",
+  ).length;
+  const hasCorrectionNeeded = items.some(
+    (item) => item.status === "partial" || item.status === "needs_review",
+  );
+  const hasLegacyUncertain = items.some((item) =>
+    Boolean(item.legacyDefaultUncertain),
+  );
+  const skipped = Boolean(attempt.selfCheckSkipped);
+
+  return {
+    ready: uncheckedRequiredCount === 0 || skipped,
+    uncheckedRequiredCount,
+    uncheckedTotalCount,
+    hasCorrectionNeeded,
+    hasLegacyUncertain,
+    skipped,
+  };
 }
 
 export function updateAttemptSelfCheck(
   session: LearningSession,
   attemptId: string,
-  items: NonNullable<Attempt["selfCheckItems"]>,
+  items: SelfCheckItem[],
   note?: string,
 ): LearningSession {
+  const normalizedItems: SelfCheckItem[] = items.map((item) => ({
+    ...item,
+    legacyDefaultUncertain:
+      item.status === "unchecked" ? item.legacyDefaultUncertain : false,
+  }));
+  const allRequiredChecked = normalizedItems.every(
+    (item) => item.required === false || item.status !== "unchecked",
+  );
   const nextAttempts = session.attempts.map((a) =>
     a.id === attemptId
       ? {
           ...a,
-          selfCheckItems: items,
+          selfCheckItems: normalizedItems,
+          selfCheckCompleted: allRequiredChecked,
+          selfCheckSkipped: allRequiredChecked ? false : a.selfCheckSkipped,
           selfCheckNote: note ?? a.selfCheckNote,
         }
       : a,
@@ -234,16 +345,30 @@ export function submit(
         : step.phase === "TRANSFER"
           ? "transfer"
           : "full_explanation");
+    const selfCheckItems = defaultSelfCheckItemsForStep(
+      session.conceptId,
+      scope,
+      step.questionId,
+    );
+    const criteriaVersion = selfCheckItems[0]?.version;
     const selfCheckAttempt: Attempt = {
       id: attemptId,
+      conceptId: session.conceptId,
       stepIndex: session.stepIndex,
       round,
       phase: step.phase,
       questionId: step.questionId,
       rubricId: step.rubricId,
       rubricScope: scope,
-      targetCriterionIds: step.targetCriterionIds,
+      targetCriterionIds: selfCheckItems.map((i) => i.criterionId),
       question: step.question,
+      questionSnapshot: {
+        questionId: step.questionId,
+        questionText: step.question,
+        rubricId: step.rubricId,
+        rubricScope: scope,
+        criteriaVersion,
+      },
       answer: trimmedAnswer,
       evaluatedAnswer: trimmedAnswer,
       isSampleAnswer: false,
@@ -254,7 +379,9 @@ export function submit(
       assisted: session.hintLevel > 0,
       hintCount: session.hintLevel,
       submittedAt: now(),
-      selfCheckItems: defaultSelfCheckItemsForConcept(session.conceptId),
+      selfCheckItems,
+      selfCheckCompleted: false,
+      selfCheckSkipped: false,
       selfCheckNote: "",
       userEvaluation: null,
       demoEvaluation: undefined,
@@ -347,6 +474,7 @@ export function submit(
 
   const attempt: Attempt = {
     id: attemptId,
+    conceptId: session.conceptId,
     stepIndex: session.stepIndex,
     round,
     phase: step.phase,
@@ -355,6 +483,13 @@ export function submit(
     rubricScope: scope,
     targetCriterionIds: step.targetCriterionIds,
     question: step.question,
+    questionSnapshot: {
+      questionId: step.questionId,
+      questionText: step.question,
+      rubricId: step.rubricId ?? flowEval.rubricId,
+      rubricScope: scope,
+      rubricVersion: flowEval.rubricVersion,
+    },
     answer: trimmedAnswer,
     evaluatedAnswer: isLive
       ? trimmedAnswer
@@ -405,9 +540,72 @@ export function submit(
 }
 
 export interface NextTransition {
-  kind: "COMPLETE" | "ADVANCE" | "RETRY_SAME_STEP";
+  kind: "COMPLETE" | "ADVANCE" | "RETRY_SAME_STEP" | "AWAIT_SELF_CHECK";
   nextStepIndex: number;
   nextPhase: Phase | null;
+  uncheckedRequiredCount?: number;
+}
+
+/**
+ * Returns the effective scenario steps for a non-self-check session.
+ * Decouples normal Live AI deep learning for `isolation` (EXPLAIN -> REVISE -> TRANSFER)
+ * from the preserved 1-step Mock DEMO-04 HOLD scenario (`hold`).
+ */
+export function effectiveScenarioSteps(session: LearningSession): ScenarioStep[] {
+  const scenario = getScenario(session.scenarioId);
+  const isIsolationLiveJourney =
+    session.conceptId === "isolation" &&
+    session.scenarioId === "hold" &&
+    (session.sessionEvaluationMode === "live_ai" ||
+      session.attempts.some((a) => getAttemptSource(a) === "live_user"));
+
+  if (!isIsolationLiveJourney) {
+    return scenario.steps;
+  }
+
+  const isoConcept = dbCatalogConcepts.find((c) => c.id === "isolation");
+  const explainText =
+    isoConcept?.explainQuestion ?? scenario.steps[0].question;
+  const transferText =
+    isoConcept?.transferQuestion ??
+    "온라인 수강신청에서 정원이 1명 남은 강좌에 두 학생이 동시에 신청했습니다. 트랜잭션 격리성과 격리 수준 선택 시 고려 사항을 설명해 주세요.";
+  return [
+    {
+      questionId: "isolation-explain-Q1",
+      rubricId: "isolation-explain",
+      rubricScope: "full_explanation",
+      targetCriterionIds: rubrics.isolation.criteria.map((c) => c.criterionId),
+      phase: "EXPLAIN",
+      question: explainText,
+      sampleAnswer: sampleAnswerFor("isolation", "hold", explainText),
+      evaluationKey: "hold",
+      nextPhase: "REVISE",
+    },
+    {
+      questionId: "isolation-revise-Q1",
+      rubricId: "isolation-explain",
+      rubricScope: "full_explanation",
+      targetCriterionIds: rubrics.isolation.criteria.map((c) => c.criterionId),
+      phase: "REVISE",
+      question:
+        "이전 진단을 바탕으로 동시 예약 충돌과 트랜잭션 격리성, 격리 수준에 따른 차이를 다시 설명해 주세요.",
+      sampleAnswer: sampleAnswerFor("isolation", "revise_pass", explainText),
+      evaluationKey: "revise_pass",
+      nextPhase: "TRANSFER",
+    },
+    {
+      questionId: "isolation-transfer-Q1",
+      rubricId: "isolation-transfer",
+      rubricScope: "transfer",
+      targetCriterionIds: transferRubrics.isolation.criteria.map(
+        (c) => c.criterionId,
+      ),
+      phase: "TRANSFER",
+      question: transferText,
+      sampleAnswer: sampleAnswerFor("isolation", "transfer_pass", transferText),
+      evaluationKey: "transfer_pass",
+    },
+  ];
 }
 
 export function resolveNextTransition(
@@ -418,6 +616,16 @@ export function resolveNextTransition(
 
   if (isSelfCheckSession(session)) {
     const steps = buildSelfCheckSteps(session);
+    const readiness = getSelfCheckReadiness(latest);
+    if (!readiness.ready) {
+      return {
+        kind: "AWAIT_SELF_CHECK",
+        nextStepIndex: session.stepIndex,
+        nextPhase: current?.phase ?? null,
+        uncheckedRequiredCount: readiness.uncheckedRequiredCount,
+      };
+    }
+
     if (session.learningMode === "quick_check") {
       return {
         kind: "COMPLETE",
@@ -425,11 +633,8 @@ export function resolveNextTransition(
         nextPhase: null,
       };
     }
-    const needsRevision = Boolean(
-      latest &&
-        getAttemptSource(latest) === "self_check" &&
-        latest.selfCheckItems?.some((item) => item.status === "needs_review"),
-    );
+    // Task 13: BOTH `partial` and `needs_review` route into REVISE!
+    const needsRevision = readiness.hasCorrectionNeeded;
     if (current?.phase === "EXPLAIN" && needsRevision) {
       const reviseIndex = steps.findIndex((s) => s.phase === "REVISE");
       if (reviseIndex >= 0) {
@@ -470,7 +675,7 @@ export function resolveNextTransition(
     };
   }
 
-  const scenario = getScenario(session.scenarioId);
+  const steps = effectiveScenarioSteps(session);
   const flowEval = latest ? getFlowEvaluation(latest) : null;
   const nextAction = flowEval?.nextAction;
 
@@ -507,13 +712,13 @@ export function resolveNextTransition(
   if (nextAction === "FINISH") {
     return {
       kind: "COMPLETE",
-      nextStepIndex: scenario.steps.length,
+      nextStepIndex: steps.length,
       nextPhase: null,
     };
   }
 
   if (nextAction === "REVISE") {
-    const nextStep = scenario.steps[session.stepIndex + 1];
+    const nextStep = steps[session.stepIndex + 1];
     if (nextStep && nextStep.phase === "REVISE") {
       return {
         kind: "ADVANCE",
@@ -529,27 +734,27 @@ export function resolveNextTransition(
   }
 
   if (nextAction === "CONTINUE" && current?.phase === "EXPLAIN") {
-    const immediateNext = scenario.steps[session.stepIndex + 1];
+    const immediateNext = steps[session.stepIndex + 1];
     if (immediateNext?.phase === "REVISE") {
-      const transferIndex = scenario.steps.findIndex(
+      const transferIndex = steps.findIndex(
         (step, idx) => idx > session.stepIndex && step.phase === "TRANSFER",
       );
       if (transferIndex >= 0) {
         return {
           kind: "ADVANCE",
           nextStepIndex: transferIndex,
-          nextPhase: scenario.steps[transferIndex].phase,
+          nextPhase: steps[transferIndex].phase,
         };
       }
     }
   }
 
   const nextIndex = session.stepIndex + 1;
-  if (nextIndex < scenario.steps.length) {
+  if (nextIndex < steps.length) {
     return {
       kind: "ADVANCE",
       nextStepIndex: nextIndex,
-      nextPhase: scenario.steps[nextIndex].phase,
+      nextPhase: steps[nextIndex].phase,
     };
   }
   return {
@@ -559,15 +764,40 @@ export function resolveNextTransition(
   };
 }
 
-export function advance(session: LearningSession): LearningSession {
+export function advance(
+  session: LearningSession,
+  options?: { skipSelfCheck?: boolean },
+): LearningSession {
   if (session.status !== "SHOWING_RESULT")
     throw new Error("다음 단계로 이동할 수 없습니다.");
 
-  const transition = resolveNextTransition(session);
+  let workingSession = session;
+  let transition = resolveNextTransition(workingSession);
+
+  if (transition.kind === "AWAIT_SELF_CHECK") {
+    if (!options?.skipSelfCheck) {
+      throw new Error(
+        `필수 자기점검 항목 ${transition.uncheckedRequiredCount ?? 1}개를 먼저 선택해 주세요. 점검을 건너뛰려면 '건너뛰고 미완료로 기록'을 선택해야 합니다.`,
+      );
+    }
+    // Explicitly record skipped self-check as incomplete (NEVER understood/passed!)
+    const latest = latestAttemptForCurrentStep(workingSession);
+    if (latest) {
+      workingSession = {
+        ...workingSession,
+        attempts: workingSession.attempts.map((a) =>
+          a.id === latest.id
+            ? { ...a, selfCheckSkipped: true, selfCheckCompleted: false }
+            : a,
+        ),
+      };
+    }
+    transition = resolveNextTransition(workingSession);
+  }
 
   if (transition.kind === "COMPLETE") {
     const completedSession: LearningSession = {
-      ...session,
+      ...workingSession,
       stepIndex: transition.nextStepIndex,
       stepRound: 0,
       status: "COMPLETED",
@@ -588,9 +818,9 @@ export function advance(session: LearningSession): LearningSession {
 
   if (transition.kind === "RETRY_SAME_STEP") {
     return {
-      ...session,
+      ...workingSession,
       stepIndex: transition.nextStepIndex,
-      stepRound: (session.stepRound ?? 0) + 1,
+      stepRound: (workingSession.stepRound ?? 0) + 1,
       status: "WAITING_INPUT",
       draft: "",
       draftUsedSampleAnswer: false,
@@ -600,7 +830,7 @@ export function advance(session: LearningSession): LearningSession {
   }
 
   return {
-    ...session,
+    ...workingSession,
     stepIndex: transition.nextStepIndex,
     stepRound: 0,
     status: "WAITING_INPUT",
@@ -634,28 +864,44 @@ export function resume(session: LearningSession): LearningSession {
 }
 
 export function buildSelfCheckSteps(session: LearningSession): ScenarioStep[] {
+  const ws = readWorkspaceState();
   const spec = getCuratedConceptSpec(session.conceptId);
-  const concept = resolveConcept(session.conceptId, undefined, {
+  const concept = resolveConcept(session.conceptId, ws, {
     title: session.conceptTitleSnapshot,
     course: session.subjectTitleSnapshot,
     subjectId: session.subjectId,
   });
 
+  const findQuestionFor = (scope: RubricScope) =>
+    (session.customQuestionId
+      ? ws.customQuestions.find(
+          (q) => q.id === session.customQuestionId && q.scope === scope,
+        )
+      : undefined) ??
+    ws.customQuestions.find(
+      (q) => q.conceptId === session.conceptId && q.scope === scope,
+    ) ??
+    getCuratedQuestionForScope(session.conceptId, scope);
+
   if (session.learningMode === "quick_check") {
+    const quickQObj = findQuestionFor("quick_check");
     const q =
       session.customQuestionText ||
+      quickQObj?.question ||
       spec?.quickQuestion ||
       concept.quickQuestion ||
       buildTemplateQuestionDraft(concept.title, "real_case");
     return [
       {
-        questionId: session.customQuestionId ?? `${session.conceptId}-quick-Q1`,
-        rubricId: spec ? `${spec.id}-explain` : `${session.conceptId}-self-check`,
+        questionId:
+          session.customQuestionId ??
+          quickQObj?.id ??
+          `${session.conceptId}-quick-Q1`,
+        rubricId:
+          quickQObj?.rubricId ??
+          (spec ? `${spec.id}-quick_check` : `${session.conceptId}-self-quick_check`),
         rubricScope: "quick_check",
-        targetCriterionIds:
-          expandedRubrics[session.conceptId]?.criteria.map(
-            (c) => c.criterionId,
-          ) ?? [],
+        targetCriterionIds: quickQObj?.targetCriterionIds ?? [],
         phase: "EXPLAIN",
         question: q,
         evaluationKey: "self_check",
@@ -663,26 +909,37 @@ export function buildSelfCheckSteps(session: LearningSession): ScenarioStep[] {
     ];
   }
 
+  const explainQObj = findQuestionFor("full_explanation");
+  const transferQObj = findQuestionFor("transfer");
   const explainQ =
     session.customQuestionText ||
+    explainQObj?.question ||
     spec?.explainQuestion ||
     concept.explainQuestion ||
     buildTemplateQuestionDraft(concept.title, "definition");
-  const reviseQ = `방금 확인한 근거 자료와 자기점검에서 부족하다고 표시한 항목을 보완해 '${concept.title}'을(를) 자신의 말로 다시 설명해 주세요.`;
+  const reviseQ = `방금 확인한 근거 자료와 자기점검에서 보완이 필요하다고 표시한 항목을 중심으로 '${concept.title}'을(를) 자신의 말로 다시 설명해 주세요.`;
   const transferQ =
     session.customTransferQuestionText ||
+    transferQObj?.question ||
     spec?.transferQuestion ||
     concept.transferQuestion;
 
   const steps: ScenarioStep[] = [
     {
-      questionId: session.customQuestionId ?? `${session.conceptId}-explain-Q1`,
-      rubricId: spec ? `${spec.id}-explain` : `${session.conceptId}-self-check`,
+      questionId:
+        session.customQuestionId ??
+        explainQObj?.id ??
+        `${session.conceptId}-explain-Q1`,
+      rubricId:
+        explainQObj?.rubricId ??
+        (spec ? `${spec.id}-explain` : `${session.conceptId}-self-full_explanation`),
       rubricScope: "full_explanation",
       targetCriterionIds:
+        explainQObj?.targetCriterionIds ??
         expandedRubrics[session.conceptId]?.criteria.map(
           (c) => c.criterionId,
-        ) ?? [],
+        ) ??
+        [],
       phase: "EXPLAIN",
       question: explainQ,
       evaluationKey: "self_check",
@@ -690,12 +947,16 @@ export function buildSelfCheckSteps(session: LearningSession): ScenarioStep[] {
     },
     {
       questionId: `${session.conceptId}-revise-Q1`,
-      rubricId: spec ? `${spec.id}-explain` : `${session.conceptId}-self-check`,
+      rubricId:
+        explainQObj?.rubricId ??
+        (spec ? `${spec.id}-explain` : `${session.conceptId}-self-full_explanation`),
       rubricScope: "full_explanation",
       targetCriterionIds:
+        explainQObj?.targetCriterionIds ??
         expandedRubrics[session.conceptId]?.criteria.map(
           (c) => c.criterionId,
-        ) ?? [],
+        ) ??
+        [],
       phase: "REVISE",
       question: reviseQ,
       evaluationKey: "self_check",
@@ -705,13 +966,12 @@ export function buildSelfCheckSteps(session: LearningSession): ScenarioStep[] {
 
   if (transferQ) {
     steps.push({
-      questionId: `${session.conceptId}-transfer-Q1`,
-      rubricId: spec ? `${spec.id}-explain` : `${session.conceptId}-self-check`,
+      questionId: transferQObj?.id ?? `${session.conceptId}-transfer-Q1`,
+      rubricId:
+        transferQObj?.rubricId ??
+        (spec ? `${spec.id}-transfer` : `${session.conceptId}-self-transfer`),
       rubricScope: "transfer",
-      targetCriterionIds:
-        expandedRubrics[session.conceptId]?.criteria.map(
-          (c) => c.criterionId,
-        ) ?? [],
+      targetCriterionIds: transferQObj?.targetCriterionIds ?? [],
       phase: "TRANSFER",
       question: transferQ,
       evaluationKey: "self_check",
@@ -731,14 +991,14 @@ export function totalStepsForSession(session: LearningSession): number {
   if (learningMode === "review" && step?.rubricScope === "targeted_review") {
     return 1;
   }
-  return getScenario(session.scenarioId).steps.length;
+  return effectiveScenarioSteps(session).length;
 }
 
 export function currentStep(session: LearningSession): ScenarioStep | undefined {
   if (isSelfCheckSession(session)) {
     return buildSelfCheckSteps(session)[session.stepIndex];
   }
-  const step = getScenario(session.scenarioId).steps[session.stepIndex];
+  const step = effectiveScenarioSteps(session)[session.stepIndex];
   if (!step) return undefined;
   if (
     session.learningMode === "quick_check" &&

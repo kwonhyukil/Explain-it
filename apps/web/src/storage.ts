@@ -242,11 +242,45 @@ function migrateAttemptToV4(
     isSampleAnswer = false;
   }
 
+  // Task 13 (LEARN-11): Conservative migration of legacy pre-v5 self_check `partial` defaults.
+  // Because v3.0 initialized items to `partial`, we cannot tell whether the user explicitly chose `partial`
+  // or left the default untouched; preserve original items & answer while flagging `legacyDefaultUncertain`.
+  let migratedSelfCheckItems = rawAttempt.selfCheckItems;
+  let selfCheckCompleted = rawAttempt.selfCheckCompleted;
+  if (source === "self_check" && Array.isArray(rawAttempt.selfCheckItems)) {
+    const isPreV5 = legacyVersion < 5 && rawAttempt.selfCheckCompleted === undefined;
+    migratedSelfCheckItems = rawAttempt.selfCheckItems.map((item) => {
+      const legacyUncertain =
+        isPreV5 && item.status === "partial"
+          ? true
+          : Boolean(item.legacyDefaultUncertain);
+      return {
+        ...item,
+        required: item.required ?? true,
+        legacyDefaultUncertain: legacyUncertain,
+      };
+    });
+    if (isPreV5) {
+      const hasUncertain = migratedSelfCheckItems.some(
+        (i) => i.legacyDefaultUncertain || i.status === "unchecked",
+      );
+      selfCheckCompleted = !hasUncertain;
+    }
+  }
+
   return {
     ...rawAttempt,
+    conceptId: rawAttempt.conceptId ?? session.conceptId,
     questionId: rawAttempt.questionId ?? step?.questionId,
     rubricId: rawAttempt.rubricId ?? step?.rubricId,
     rubricScope: scope,
+    questionSnapshot: rawAttempt.questionSnapshot ?? {
+      questionId: rawAttempt.questionId ?? step?.questionId,
+      questionText: rawAttempt.question,
+      rubricId: rawAttempt.rubricId ?? step?.rubricId,
+      rubricScope: scope,
+      rubricVersion: effectiveEvaluation?.rubricVersion ?? demoEvaluation?.rubricVersion,
+    },
     evaluatedAnswer,
     demoSampleAnswer,
     isSampleAnswer,
@@ -254,6 +288,12 @@ function migrateAttemptToV4(
     evaluationSource: source,
     verificationStatus,
     hintCount: rawAttempt.hintCount ?? (rawAttempt.assisted ? 1 : 0),
+    ...(migratedSelfCheckItems !== undefined
+      ? {
+          selfCheckItems: migratedSelfCheckItems,
+          selfCheckCompleted,
+        }
+      : {}),
     userEvaluation,
     demoEvaluation,
     evaluation: effectiveEvaluation,
@@ -372,7 +412,7 @@ function parseState(raw: string | null): DemoState | null {
       s.stepIndex >= 0 &&
       s.stepIndex <=
         Math.max(
-          1,
+          3,
           scenarios.find((item) => item.id === s.scenarioId)!.steps.length,
         ) &&
       (s.stepRound === undefined ||
@@ -393,7 +433,7 @@ function parseState(raw: string | null): DemoState | null {
       s.attempts.every(validAttempt);
 
     if (
-      ![1, 2, 3, 4].includes(value.version) ||
+      ![1, 2, 3, 4, 5].includes(value.version) ||
       !Array.isArray(value.sessions) ||
       !validScenario(value.selectedScenarioId) ||
       !validConcept(value.selectedConceptId) ||
@@ -438,7 +478,7 @@ function parseState(raw: string | null): DemoState | null {
 
     return {
       ...value,
-      version: 4,
+      version: 5,
       sessions: migratedSessions,
     };
   } catch {

@@ -5,6 +5,8 @@ import type {
   LearningQuestion,
   QuestionType,
   RubricDefinition,
+  RubricScope,
+  SelfCheckCriterion,
   Subject,
 } from "../types";
 
@@ -1836,15 +1838,119 @@ export const expandedRubrics: Record<string, RubricDefinition> =
     ]),
   );
 
+function buildQuickSelfCheckCriteria(
+  spec: CuratedConceptSpec,
+  questionId: string,
+): SelfCheckCriterion[] {
+  const version = `CURATED-${spec.code}-QUICK-R1`;
+  const evIds = [`ref-${spec.id}`];
+  // Include ONLY criteria directly required by the focused quick question (never unrelated full-explanation items!)
+  const primaryCore =
+    spec.criteria.find((c) => c.isCore) ?? spec.criteria[0];
+  const secondaryCore = spec.criteria.find(
+    (c) => c.id !== primaryCore.id && c.isCore,
+  );
+  const items: SelfCheckCriterion[] = [
+    {
+      id: `${spec.code}-Q1`,
+      questionId,
+      title: `핵심 판단 · ${primaryCore.title}`,
+      description: `빠른 질문이 묻는 핵심 개념(${primaryCore.description})을 자신의 말로 설명했다.`,
+      required: true,
+      evidenceIds: evIds,
+      version,
+    },
+    {
+      id: `${spec.code}-Q2`,
+      questionId,
+      title: secondaryCore
+        ? `이유 연결 · ${secondaryCore.title}`
+        : `${spec.title} 선택 이유 설명`,
+      description: secondaryCore
+        ? `질문 상황에 맞춰 ${secondaryCore.description}을(를) 이유와 연결해 설명했다.`
+        : `빠른 질문의 상황에서 '${spec.title}'이(가) 왜 필요한지 이유를 제시했다.`,
+      required: true,
+      evidenceIds: evIds,
+      version,
+    },
+  ];
+  return items;
+}
+
+function buildExplainSelfCheckCriteria(
+  spec: CuratedConceptSpec,
+  questionId: string,
+): SelfCheckCriterion[] {
+  const version = `CURATED-${spec.code}-EXPLAIN-R1`;
+  const evIds = [`ref-${spec.id}`];
+  return spec.criteria.map((c) => ({
+    id: c.id,
+    questionId,
+    title: c.title,
+    description: c.description,
+    required: c.isCore,
+    evidenceIds: evIds,
+    version,
+  }));
+}
+
+function buildTransferSelfCheckCriteria(
+  spec: CuratedConceptSpec,
+  questionId: string,
+): SelfCheckCriterion[] {
+  const version = `CURATED-${spec.code}-TRANSFER-R1`;
+  const evIds = [`ref-${spec.id}`];
+  const coreTitles = spec.criteria
+    .filter((c) => c.isCore)
+    .map((c) => c.title)
+    .join(" · ");
+  return [
+    {
+      id: `${spec.code}-T1`,
+      questionId,
+      title: "새 상황의 핵심 문제 조건 파악",
+      description: `제시된 응용 상황에서 해결해야 할 제약과 요구 조건을 정확히 짚었다.`,
+      required: true,
+      evidenceIds: evIds,
+      version,
+    },
+    {
+      id: `${spec.code}-T2`,
+      questionId,
+      title: `${spec.title} 원리의 상황 적용`,
+      description: `${coreTitles || spec.title} 원리를 새 문제 상황의 구체적 설계·판단에 연결했다.`,
+      required: true,
+      evidenceIds: evIds,
+      version,
+    },
+    {
+      id: `${spec.code}-T3`,
+      questionId,
+      title: "부작용·제약 또는 대안 근거 제시",
+      description: `선택한 방식의 주의점, 제어 조건 또는 트레이드오프를 근거와 함께 제시했다.`,
+      required: false,
+      evidenceIds: evIds,
+      version,
+    },
+  ];
+}
+
 export const expandedQuestions: LearningQuestion[] = curatedSpecs.flatMap(
   (spec) => {
     const rubric = expandedRubrics[spec.id];
-    const targetIds = rubric.criteria.map((c) => c.criterionId);
     const evIds = [`ref-${spec.id}`];
+    const quickQId = `${spec.id}-quick-Q1`;
+    const explainQId = `${spec.id}-explain-Q1`;
+    const transferQId = `${spec.id}-transfer-Q1`;
+
+    const quickCriteria = buildQuickSelfCheckCriteria(spec, quickQId);
+    const explainCriteria = buildExplainSelfCheckCriteria(spec, explainQId);
+    const transferCriteria = buildTransferSelfCheckCriteria(spec, transferQId);
+
     return [
       {
-        id: `${spec.id}-quick-Q1`,
-        questionId: `${spec.id}-quick-Q1`,
+        id: quickQId,
+        questionId: quickQId,
         conceptId: spec.id,
         questionType: spec.questionType,
         scope: "quick_check" as const,
@@ -1852,17 +1958,19 @@ export const expandedQuestions: LearningQuestion[] = curatedSpecs.flatMap(
         phase: "EXPLAIN" as const,
         question: spec.quickQuestion,
         questionText: spec.quickQuestion,
-        rubricId: rubric.id,
-        rubricVersion: rubric.version,
-        targetCriterionIds: targetIds.slice(0, 2),
+        rubricId: `${spec.id}-quick_check`,
+        rubricVersion: `CURATED-${spec.code}-QUICK-R1`,
+        criteriaVersion: `CURATED-${spec.code}-QUICK-R1`,
+        targetCriterionIds: quickCriteria.map((c) => c.id),
+        selfCheckCriteria: quickCriteria,
         evidenceIds: evIds,
         difficulty: "basic" as const,
         questionSource: "curated_official_ref" as const,
         verificationStatus: "self_check_only" as const,
       },
       {
-        id: `${spec.id}-explain-Q1`,
-        questionId: `${spec.id}-explain-Q1`,
+        id: explainQId,
+        questionId: explainQId,
         conceptId: spec.id,
         questionType: spec.questionType,
         scope: "full_explanation" as const,
@@ -1872,15 +1980,17 @@ export const expandedQuestions: LearningQuestion[] = curatedSpecs.flatMap(
         questionText: spec.explainQuestion,
         rubricId: rubric.id,
         rubricVersion: rubric.version,
-        targetCriterionIds: targetIds,
+        criteriaVersion: `CURATED-${spec.code}-EXPLAIN-R1`,
+        targetCriterionIds: explainCriteria.map((c) => c.id),
+        selfCheckCriteria: explainCriteria,
         evidenceIds: evIds,
         difficulty: "intermediate" as const,
         questionSource: "curated_official_ref" as const,
         verificationStatus: "self_check_only" as const,
       },
       {
-        id: `${spec.id}-transfer-Q1`,
-        questionId: `${spec.id}-transfer-Q1`,
+        id: transferQId,
+        questionId: transferQId,
         conceptId: spec.id,
         questionType: "transfer" as const,
         scope: "transfer" as const,
@@ -1888,9 +1998,11 @@ export const expandedQuestions: LearningQuestion[] = curatedSpecs.flatMap(
         phase: "TRANSFER" as const,
         question: spec.transferQuestion,
         questionText: spec.transferQuestion,
-        rubricId: rubric.id,
-        rubricVersion: rubric.version,
-        targetCriterionIds: targetIds,
+        rubricId: `${spec.id}-transfer`,
+        rubricVersion: `CURATED-${spec.code}-TRANSFER-R1`,
+        criteriaVersion: `CURATED-${spec.code}-TRANSFER-R1`,
+        targetCriterionIds: transferCriteria.map((c) => c.id),
+        selfCheckCriteria: transferCriteria,
         evidenceIds: evIds,
         difficulty: "transfer" as const,
         questionSource: "curated_official_ref" as const,
@@ -1899,6 +2011,15 @@ export const expandedQuestions: LearningQuestion[] = curatedSpecs.flatMap(
     ];
   },
 );
+
+export function getCuratedQuestionForScope(
+  conceptId: string,
+  scope: RubricScope,
+): LearningQuestion | undefined {
+  return expandedQuestions.find(
+    (q) => q.conceptId === conceptId && q.scope === scope,
+  );
+}
 
 export function getCuratedConceptSpec(
   conceptId: string,

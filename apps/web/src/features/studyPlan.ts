@@ -18,6 +18,13 @@ import {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+export type StudyPlanFeasibilityStatus =
+  | "feasible"
+  | "insufficient_time"
+  | "overdue"
+  | "unconfigured_time"
+  | "unschedulable";
+
 export interface StudyDaySlot {
   dayIndex: number;
   dateIso: string;
@@ -27,24 +34,59 @@ export interface StudyDaySlot {
 
 export interface StudyPlanSchedule {
   planId: string;
+  feasibilityStatus: StudyPlanFeasibilityStatus;
+  feasibilityLabel: string;
+  includeTargetDate: boolean;
   daysRemaining: number;
+  availableStudyDays: number;
   isOverdue: boolean;
   totalConcepts: number;
   completedCount: number;
   pendingConceptIds: string[];
+  scheduledConceptIds: string[];
+  unscheduledConceptIds: string[];
+  /** Required study minutes = pending concepts * minutes per concept. */
+  requiredMinutes: number;
+  /** Alias preserved for UI/test compatibility. */
   totalEstimatedMinutes: number;
+  /** Total available minutes within the allowed days up to targetDate. */
+  availableMinutes: number;
+  /** max(0, requiredMinutes - availableMinutes). */
+  shortfallMinutes: number;
   dailySlots: StudyDaySlot[];
+  alternatives: string[];
   estimationBasis: string;
+  /** Optional wall-clock elapsed hint (never substituted as active focus time). */
+  elapsedTimeHint?: string;
 }
+
+const FEASIBILITY_LABELS: Record<StudyPlanFeasibilityStatus, string> = {
+  feasible: "목표일까지 배정 가능",
+  insufficient_time: "학습 시간 부족",
+  overdue: "목표일 경과",
+  unconfigured_time: "학습 가능 시간 미설정",
+  unschedulable: "일정 배정 불가",
+};
 
 function startOfDayUtc(date: Date): Date {
   return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
 }
 
-function parseDateIso(yyyyMmDd: string): Date {
-  const [y, m, d] = yyyyMmDd.split("-").map(Number);
-  if (!y || !m || !d) return startOfDayUtc(new Date());
-  return new Date(Date.UTC(y, m - 1, d));
+export function parseStrictDateIso(yyyyMmDd: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyyMmDd.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
 }
 
 function formatIsoDate(date: Date): string {
@@ -55,35 +97,41 @@ function formatIsoDate(date: Date): string {
 }
 
 /**
- * Estimates average study minutes per concept from actual completed session durations when available,
- * otherwise uses the user's configured estimate (NEVER invents hidden measurements).
+ * Estimates minutes per concept strictly from user configuration so noisy wall-clock
+ * session elapsed time (`updatedAt - startedAt`, which includes pauses and tab switches)
+ * is NEVER mislabeled as verified active study time (Task 12).
  */
 export function estimateConceptMinutes(
   sessions: LearningSession[],
   configuredMinutes: number,
-): { minutes: number; basis: string } {
-  const completedDurations: number[] = [];
+): { minutes: number; basis: string; elapsedTimeHint?: string } {
+  const safeConfigured =
+    Number.isFinite(configuredMinutes) && configuredMinutes > 0
+      ? Math.round(configuredMinutes)
+      : 0;
+
+  const elapsedDurations: number[] = [];
   for (const s of sessions) {
     if (s.origin === "sample" || s.status !== "COMPLETED") continue;
     const ms = new Date(s.updatedAt).getTime() - new Date(s.startedAt).getTime();
     const mins = ms / 60_000;
     if (Number.isFinite(mins) && mins >= 1 && mins <= 120) {
-      completedDurations.push(mins);
+      elapsedDurations.push(mins);
     }
   }
-  if (completedDurations.length >= 2) {
-    const avg = Math.round(
-      completedDurations.reduce((sum, v) => sum + v, 0) /
-        completedDurations.length,
-    );
-    return {
-      minutes: Math.max(5, avg),
-      basis: `실제 완료 학습 기록 ${completedDurations.length}건 평균(약 ${Math.max(5, avg)}분/개념) 기반 추정치`,
-    };
-  }
+
+  const elapsedTimeHint =
+    elapsedDurations.length >= 2
+      ? `참고: 완료 세션 ${elapsedDurations.length}건의 단순 경과 시간 평균은 약 ${Math.round(
+          elapsedDurations.reduce((sum, v) => sum + v, 0) /
+            elapsedDurations.length,
+        )}분입니다(일시정지·이탈 포함 추정치로 실제 집중 학습 시간과 다를 수 있음).`
+      : undefined;
+
   return {
-    minutes: configuredMinutes,
-    basis: `사용자 설정 기준(개념당 ${configuredMinutes}분) 규칙 기반 추정치`,
+    minutes: safeConfigured,
+    basis: `사용자 설정 기준(개념당 ${safeConfigured}분) 규칙 기반 추정치`,
+    elapsedTimeHint,
   };
 }
 
@@ -93,62 +141,252 @@ export function buildStudySchedule(
   now = new Date(),
 ): StudyPlanSchedule {
   const today = startOfDayUtc(now);
-  const target = parseDateIso(plan.targetDate);
-  const diffDays = Math.ceil((target.getTime() - today.getTime()) / DAY_MS);
-  const isOverdue = diffDays < 0;
-  const daysRemaining = Math.max(0, diffDays);
-
+  const includeTargetDate = plan.includeTargetDate !== false;
+  const target = parseStrictDateIso(plan.targetDate);
   const completedSet = new Set(plan.completedConceptIds);
   const pendingConceptIds = plan.conceptIds.filter((id) => !completedSet.has(id));
+  const completedCount = plan.conceptIds.filter((id) => completedSet.has(id)).length;
 
-  const { minutes: minsPerConcept, basis } = estimateConceptMinutes(
-    sessions,
-    plan.estimatedMinutesPerConcept,
-  );
-  const totalEstimatedMinutes = pendingConceptIds.length * minsPerConcept;
+  const { minutes: minsPerConcept, basis, elapsedTimeHint } =
+    estimateConceptMinutes(sessions, plan.estimatedMinutesPerConcept);
+  const requiredMinutes = pendingConceptIds.length * minsPerConcept;
 
-  const maxConceptsPerDay = Math.max(
-    1,
-    Math.floor(plan.availableMinutesPerDay / Math.max(5, minsPerConcept)),
-  );
-  const effectiveDays = Math.max(1, daysRemaining || 1);
+  // Invalid target date -> unschedulable
+  if (!target) {
+    return {
+      planId: plan.id,
+      feasibilityStatus: "unschedulable",
+      feasibilityLabel: FEASIBILITY_LABELS.unschedulable,
+      includeTargetDate,
+      daysRemaining: 0,
+      availableStudyDays: 0,
+      isOverdue: false,
+      totalConcepts: plan.conceptIds.length,
+      completedCount,
+      pendingConceptIds,
+      scheduledConceptIds: [],
+      unscheduledConceptIds: [...pendingConceptIds],
+      requiredMinutes,
+      totalEstimatedMinutes: requiredMinutes,
+      availableMinutes: 0,
+      shortfallMinutes: requiredMinutes,
+      dailySlots: [],
+      alternatives: ["목표 날짜를 올바른 형식(YYYY-MM-DD)으로 다시 설정해 주세요."],
+      estimationBasis: basis,
+      elapsedTimeHint,
+    };
+  }
+
+  const diffDays = Math.floor((target.getTime() - today.getTime()) / DAY_MS);
+  const isOverdue = diffDays < 0;
+  const daysRemaining = Math.max(0, diffDays);
+  // Explicit target-day rule: if includeTargetDate=true, today..targetDate inclusive = diffDays + 1 days.
+  // If includeTargetDate=false, today..(targetDate - 1 day) = diffDays days.
+  const availableStudyDays = isOverdue
+    ? 0
+    : includeTargetDate
+      ? diffDays + 1
+      : diffDays;
+
+  const dailyMinutes =
+    Number.isFinite(plan.availableMinutesPerDay) && plan.availableMinutesPerDay > 0
+      ? Math.floor(plan.availableMinutesPerDay)
+      : 0;
+  const availableMinutes = availableStudyDays * dailyMinutes;
+  const shortfallMinutes = Math.max(0, requiredMinutes - availableMinutes);
+
+  // No remaining concepts -> feasible & done!
+  if (pendingConceptIds.length === 0) {
+    return {
+      planId: plan.id,
+      feasibilityStatus: "feasible",
+      feasibilityLabel: FEASIBILITY_LABELS.feasible,
+      includeTargetDate,
+      daysRemaining,
+      availableStudyDays,
+      isOverdue,
+      totalConcepts: plan.conceptIds.length,
+      completedCount,
+      pendingConceptIds: [],
+      scheduledConceptIds: [],
+      unscheduledConceptIds: [],
+      requiredMinutes: 0,
+      totalEstimatedMinutes: 0,
+      availableMinutes,
+      shortfallMinutes: 0,
+      dailySlots: [],
+      alternatives: [],
+      estimationBasis: basis,
+      elapsedTimeHint,
+    };
+  }
+
+  // Case 1: Target date already passed
+  if (isOverdue || availableStudyDays <= 0) {
+    const neededDays =
+      dailyMinutes > 0 && minsPerConcept > 0 && dailyMinutes >= minsPerConcept
+        ? Math.ceil(
+            pendingConceptIds.length / Math.floor(dailyMinutes / minsPerConcept),
+          )
+        : 1;
+    return {
+      planId: plan.id,
+      feasibilityStatus: "overdue",
+      feasibilityLabel: FEASIBILITY_LABELS.overdue,
+      includeTargetDate,
+      daysRemaining: 0,
+      availableStudyDays: 0,
+      isOverdue: true,
+      totalConcepts: plan.conceptIds.length,
+      completedCount,
+      pendingConceptIds,
+      scheduledConceptIds: [],
+      unscheduledConceptIds: [...pendingConceptIds],
+      requiredMinutes,
+      totalEstimatedMinutes: requiredMinutes,
+      availableMinutes: 0,
+      shortfallMinutes: requiredMinutes,
+      dailySlots: [],
+      alternatives: [
+        `목표일이 지났거나 학습 가능 일수가 없습니다. 목표 날짜를 오늘로부터 최소 ${neededDays}일 이후로 연장해 주세요.`,
+        "목표일 당일 학습이 가능하다면 '목표일 당일 포함' 옵션을 활성화해 보세요.",
+      ],
+      estimationBasis: basis,
+      elapsedTimeHint,
+    };
+  }
+
+  // Case 2: Daily available study time is not configured (> 0 required)
+  if (dailyMinutes <= 0) {
+    return {
+      planId: plan.id,
+      feasibilityStatus: "unconfigured_time",
+      feasibilityLabel: FEASIBILITY_LABELS.unconfigured_time,
+      includeTargetDate,
+      daysRemaining,
+      availableStudyDays,
+      isOverdue: false,
+      totalConcepts: plan.conceptIds.length,
+      completedCount,
+      pendingConceptIds,
+      scheduledConceptIds: [],
+      unscheduledConceptIds: [...pendingConceptIds],
+      requiredMinutes,
+      totalEstimatedMinutes: requiredMinutes,
+      availableMinutes: 0,
+      shortfallMinutes: requiredMinutes,
+      dailySlots: [],
+      alternatives: [
+        "하루 학습 가능 시간(분)을 1분 이상으로 설정해 주세요.",
+        minsPerConcept > 0
+          ? `모든 미완료 개념을 마치려면 하루 최소 ${Math.ceil(requiredMinutes / availableStudyDays)}분이 필요합니다.`
+          : "개념당 예상 시간을 설정해 주세요.",
+      ],
+      estimationBasis: basis,
+      elapsedTimeHint,
+    };
+  }
+
+  // Case 3: Invalid per-concept time or single concept exceeds daily limit -> unschedulable (NEVER force-assign!)
+  if (minsPerConcept <= 0 || minsPerConcept > dailyMinutes) {
+    return {
+      planId: plan.id,
+      feasibilityStatus: "unschedulable",
+      feasibilityLabel: FEASIBILITY_LABELS.unschedulable,
+      includeTargetDate,
+      daysRemaining,
+      availableStudyDays,
+      isOverdue: false,
+      totalConcepts: plan.conceptIds.length,
+      completedCount,
+      pendingConceptIds,
+      scheduledConceptIds: [],
+      unscheduledConceptIds: [...pendingConceptIds],
+      requiredMinutes,
+      totalEstimatedMinutes: requiredMinutes,
+      availableMinutes,
+      shortfallMinutes: Math.max(shortfallMinutes, requiredMinutes),
+      dailySlots: [],
+      alternatives: [
+        `개념 1개당 예상 시간(${minsPerConcept}분)이 하루 학습 가능 시간(${dailyMinutes}분)보다 깁니다. 하루 학습 시간을 최소 ${minsPerConcept}분 이상으로 늘리거나, 개념을 더 작은 학습 단위로 나누어 등록해 주세요.`,
+      ],
+      estimationBasis: basis,
+      elapsedTimeHint,
+    };
+  }
+
+  // Strictly schedule ONLY within [today, targetDate] and NEVER exceed dailyMinutes!
+  const maxConceptsPerDay = Math.floor(dailyMinutes / minsPerConcept);
   const dailySlots: StudyDaySlot[] = [];
+  const scheduledConceptIds: string[] = [];
 
-  if (pendingConceptIds.length > 0) {
-    let cursor = 0;
-    let day = 0;
-    while (cursor < pendingConceptIds.length && day < Math.max(effectiveDays, 14)) {
-      const remainingItems = pendingConceptIds.length - cursor;
-      const remainingDays = Math.max(1, effectiveDays - day);
-      const countToday = Math.min(
-        maxConceptsPerDay,
-        Math.ceil(remainingItems / remainingDays),
-      );
-      const slice = pendingConceptIds.slice(cursor, cursor + countToday);
-      cursor += slice.length;
-      const slotDate = new Date(today.getTime() + day * DAY_MS);
-      dailySlots.push({
-        dayIndex: day + 1,
-        dateIso: formatIsoDate(slotDate),
-        conceptIds: slice,
-        estimatedMinutes: slice.length * minsPerConcept,
-      });
-      day += 1;
-    }
+  let cursor = 0;
+  for (let day = 0; day < availableStudyDays && cursor < pendingConceptIds.length; day++) {
+    const remainingItems = pendingConceptIds.length - cursor;
+    const remainingDays = availableStudyDays - day;
+    const countToday = Math.min(
+      maxConceptsPerDay,
+      Math.ceil(remainingItems / remainingDays),
+    );
+    if (countToday <= 0) break;
+    const slice = pendingConceptIds.slice(cursor, cursor + countToday);
+    cursor += slice.length;
+    scheduledConceptIds.push(...slice);
+
+    const slotDate = new Date(today.getTime() + day * DAY_MS);
+    dailySlots.push({
+      dayIndex: day + 1,
+      dateIso: formatIsoDate(slotDate),
+      conceptIds: slice,
+      estimatedMinutes: slice.length * minsPerConcept,
+    });
+  }
+
+  const unscheduledConceptIds = pendingConceptIds.slice(cursor);
+  const effectiveShortfall = Math.max(
+    shortfallMinutes,
+    unscheduledConceptIds.length * minsPerConcept,
+  );
+  const feasibilityStatus: StudyPlanFeasibilityStatus =
+    unscheduledConceptIds.length > 0 ? "insufficient_time" : "feasible";
+
+  const alternatives: string[] = [];
+  if (feasibilityStatus === "insufficient_time") {
+    const neededDailyMinutes = Math.ceil(requiredMinutes / availableStudyDays);
+    const neededTotalDays = Math.ceil(pendingConceptIds.length / maxConceptsPerDay);
+    const extraDays = Math.max(1, neededTotalDays - availableStudyDays);
+    alternatives.push(
+      `하루 학습 시간을 ${dailyMinutes}분에서 최소 ${neededDailyMinutes}분으로 늘리면 목표일까지 모두 배정할 수 있습니다.`,
+    );
+    alternatives.push(
+      `현재 시간(${dailyMinutes}분/일 · ${availableStudyDays}일)으로는 최대 ${scheduledConceptIds.length}개 개념까지 배정 가능합니다. 핵심 개념 위주로 목표 범위를 줄여 보세요.`,
+    );
+    alternatives.push(
+      `현재 페이스를 유지하려면 목표 날짜를 최소 ${extraDays}일 연장해야 합니다.`,
+    );
   }
 
   return {
     planId: plan.id,
+    feasibilityStatus,
+    feasibilityLabel: FEASIBILITY_LABELS[feasibilityStatus],
+    includeTargetDate,
     daysRemaining,
-    isOverdue,
+    availableStudyDays,
+    isOverdue: false,
     totalConcepts: plan.conceptIds.length,
-    completedCount: plan.completedConceptIds.filter((id) =>
-      plan.conceptIds.includes(id),
-    ).length,
+    completedCount,
     pendingConceptIds,
-    totalEstimatedMinutes,
+    scheduledConceptIds,
+    unscheduledConceptIds,
+    requiredMinutes,
+    totalEstimatedMinutes: requiredMinutes,
+    availableMinutes,
+    shortfallMinutes: effectiveShortfall,
     dailySlots,
+    alternatives,
     estimationBasis: basis,
+    elapsedTimeHint,
   };
 }
 
@@ -175,11 +413,12 @@ export interface TodayRecommendation {
 }
 
 /**
- * Unified rule-based Today's Study Recommendation Engine (Spec 10.2).
+ * Unified rule-based Today's Study Recommendation Engine (Task 12 & Task 13).
  * Strict provenance separation:
  * - Unfinished sessions
  * - Live AI verified weaknesses & due reviews
- * - Self-check flagged "needs_review" concepts (explicitly labeled as self-check, NEVER AI weakness!)
+ * - Self-check flagged `needs_review`, `partial`, legacy unverified `partial`, or explicitly skipped/incomplete checks
+ *   (STRICTLY labeled as self-check, NEVER AI misconception!)
  * - Active user study plan goals
  * - Mock experience reviews (separated!)
  */
@@ -238,11 +477,18 @@ export function buildTodayStudyRecommendations(
     });
   }
 
-  // 3. Self-check flagged needs_review (STRICTLY separated from AI weakness!)
+  // 3. Self-check based review recommendations (needs_review, partial, skipped/unchecked) — NEVER labeled as AI weakness!
   if (filter !== "live" && filter !== "sample") {
     const latestSelfCheckByConcept = new Map<
       string,
-      { submittedAt: string; needsReviewTitles: string[]; sessionId: string }
+      {
+        submittedAt: string;
+        needsReviewTitles: string[];
+        partialTitles: string[];
+        legacyUncertainCount: number;
+        incompleteSkipped: boolean;
+        sessionId: string;
+      }
     >();
     for (const s of sessions) {
       if (s.origin === "sample") continue;
@@ -250,11 +496,28 @@ export function buildTodayStudyRecommendations(
         if (!isSelfCheckAttempt(a) || !a.selfCheckItems?.length) continue;
         const prev = latestSelfCheckByConcept.get(s.conceptId);
         if (!prev || a.submittedAt.localeCompare(prev.submittedAt) > 0) {
+          const needsReviewTitles = a.selfCheckItems
+            .filter((item) => item.status === "needs_review")
+            .map((item) => item.title.split(" — ")[0]);
+          const partialTitles = a.selfCheckItems
+            .filter(
+              (item) =>
+                item.status === "partial" && !item.legacyDefaultUncertain,
+            )
+            .map((item) => item.title.split(" — ")[0]);
+          const legacyUncertainCount = a.selfCheckItems.filter(
+            (item) => item.legacyDefaultUncertain,
+          ).length;
+          const hasUnchecked = a.selfCheckItems.some(
+            (item) => item.status === "unchecked",
+          );
+          const incompleteSkipped = Boolean(a.selfCheckSkipped) || hasUnchecked;
           latestSelfCheckByConcept.set(s.conceptId, {
             submittedAt: a.submittedAt,
-            needsReviewTitles: a.selfCheckItems
-              .filter((item) => item.status === "needs_review")
-              .map((item) => item.title.split(" — ")[0]),
+            needsReviewTitles,
+            partialTitles,
+            legacyUncertainCount,
+            incompleteSkipped,
             sessionId: s.id,
           });
         }
@@ -262,7 +525,26 @@ export function buildTodayStudyRecommendations(
     }
 
     for (const [conceptId, info] of latestSelfCheckByConcept.entries()) {
-      if (info.needsReviewTitles.length === 0) continue;
+      let reasonText = "";
+      let priority = 68;
+      if (info.needsReviewTitles.length > 0) {
+        reasonText = `자기점검에서 '다시 확인 필요'로 표시한 항목(${info.needsReviewTitles[0]})이 있어요.`;
+        priority = 74;
+      } else if (info.partialTitles.length > 0) {
+        reasonText = `자기점검에서 '일부 보완 필요'로 표시한 항목(${info.partialTitles[0]})을 다시 정리해 보세요.`;
+        priority = 70;
+      } else if (info.incompleteSkipped) {
+        reasonText =
+          "자기점검을 건너뛰거나 미선택으로 남긴 기록이 있어요. 항목별 이해도를 직접 점검해 보세요.";
+        priority = 66;
+      } else if (info.legacyUncertainCount > 0) {
+        reasonText =
+          "이전 버전 기본값으로 저장된 자기점검 기록이 있어요. 현재 이해도를 다시 확인해 보세요.";
+        priority = 64;
+      } else {
+        continue;
+      }
+
       const c = resolveConcept(conceptId, ws);
       results.push({
         id: `selfcheck-${conceptId}`,
@@ -271,21 +553,22 @@ export function buildTodayStudyRecommendations(
         conceptId,
         conceptTitle: c.title,
         subjectName: c.course,
-        reasonText: `자기점검에서 '다시 확인 필요'로 표시한 항목(${info.needsReviewTitles[0]})이 있어요.`,
-        priority: 72,
+        reasonText,
+        priority,
         scenarioId: "misconception",
       });
     }
   }
 
-  // 4. Active user study plans (pending unverified concepts ordered by nearest deadline)
+  // 4. Active user study plans (pending concepts ordered by nearest deadline)
   const activePlans = ws.studyPlans
     .filter((p) => p.status === "active")
     .sort((a, b) => a.targetDate.localeCompare(b.targetDate));
 
   for (const plan of activePlans) {
     const schedule = buildStudySchedule(plan, sessions, now);
-    const nextConceptId = schedule.pendingConceptIds[0];
+    const nextConceptId =
+      schedule.scheduledConceptIds[0] ?? schedule.pendingConceptIds[0];
     if (!nextConceptId) continue;
     const c =
       concepts.find((item) => item.id === nextConceptId) ??
@@ -296,6 +579,12 @@ export function buildTodayStudyRecommendations(
       : schedule.daysRemaining === 0
         ? "오늘 마감"
         : `D-${schedule.daysRemaining}`;
+    const shortfallNote =
+      schedule.feasibilityStatus === "insufficient_time"
+        ? ` (시간 ${schedule.shortfallMinutes}분 부족 · 미배정 ${schedule.unscheduledConceptIds.length}개)`
+        : schedule.feasibilityStatus !== "feasible"
+          ? ` (${schedule.feasibilityLabel})`
+          : "";
     results.push({
       id: `plan-${plan.id}-${nextConceptId}`,
       kind: "study_plan_goal",
@@ -303,7 +592,7 @@ export function buildTodayStudyRecommendations(
       conceptId: nextConceptId,
       conceptTitle: c.title,
       subjectName: subj?.name ?? c.course,
-      reasonText: `'${plan.title}' 목표 중 미완료 개념(${schedule.completedCount}/${schedule.totalConcepts} 완료)입니다.`,
+      reasonText: `'${plan.title}' 목표 중 미완료 개념(${schedule.completedCount}/${schedule.totalConcepts} 완료)입니다.${shortfallNote}`,
       priority: schedule.daysRemaining <= 3 ? 88 : 62,
       planId: plan.id,
       scenarioId: "misconception",

@@ -155,8 +155,8 @@ export const mockService: LearningService = {
       };
     });
   },
-  async continueSession(sessionId) {
-    return updateSession(sessionId, advance);
+  async continueSession(sessionId, options) {
+    return updateSession(sessionId, (session) => advance(session, options));
   },
   async pauseSession(sessionId) {
     return updateSession(sessionId, pause);

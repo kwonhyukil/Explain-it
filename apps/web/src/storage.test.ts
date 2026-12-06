@@ -102,7 +102,7 @@ describe("LocalStorage 복원력 및 백업 정책", () => {
     );
 
     const migrated = readState();
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBe(5);
     expect(migrated.sessions[0].learningMode).toBe("deep");
     expect(migrated.sessions[0].attempts[0].evaluationSource).toBe(
       "legacy_unverified",

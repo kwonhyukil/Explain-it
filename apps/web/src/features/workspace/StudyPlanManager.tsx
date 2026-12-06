@@ -45,6 +45,7 @@ export function StudyPlanManager({
       : subjects[0]?.id ?? "db",
   );
   const [targetDate, setTargetDate] = useState(defaultTargetDate);
+  const [includeTargetDate, setIncludeTargetDate] = useState(true);
   const [minutesPerDay, setMinutesPerDay] = useState(30);
   const [minutesPerConcept, setMinutesPerConcept] = useState(15);
   const [selectedConceptIds, setSelectedConceptIds] = useState<string[]>([]);
@@ -77,6 +78,7 @@ export function StudyPlanManager({
         subjectId,
         conceptIds: targetIds,
         targetDate,
+        includeTargetDate,
         availableMinutesPerDay: minutesPerDay,
         estimatedMinutesPerConcept: minutesPerConcept,
       });
@@ -185,6 +187,14 @@ export function StudyPlanManager({
               }
             />
           </label>
+          <label className="ws-inline-check">
+            <input
+              type="checkbox"
+              checked={includeTargetDate}
+              onChange={(e) => setIncludeTargetDate(e.target.checked)}
+            />
+            <span>목표일 당일 학습 포함</span>
+          </label>
           <Button
             disabled={subjectConcepts.length === 0}
             onClick={handleCreate}
@@ -193,9 +203,9 @@ export function StudyPlanManager({
           </Button>
         </div>
         <p className="wizard-note">
-          <Icon name="info" size={14} /> 예상 학습 시간은 사용자 입력 또는 실제
-          완료 기록 평균에서 산출한 규칙 기반 추정치이며, 과학적 개인 최적화
-          알고리즘을 주장하지 않습니다.
+          <Icon name="info" size={14} /> 일정은 목표일 이내와 하루 학습 가능 시간
+          한도 안에서만 배정되며, 시간이 부족하면 미배정 개념과 조정 대안을
+          별도로 안내합니다.
         </p>
       </section>
 
@@ -230,23 +240,37 @@ export function StudyPlanManager({
                           tone={
                             plan.status === "completed"
                               ? "green"
-                              : schedule.isOverdue
-                                ? "amber"
-                                : "violet"
+                              : schedule.feasibilityStatus === "feasible"
+                                ? "violet"
+                                : "amber"
                           }
                         >
                           {plan.status === "completed"
                             ? "목표 완료"
-                            : schedule.isOverdue
-                              ? "목표일 경과"
-                              : `D-${schedule.daysRemaining} (${plan.targetDate})`}
+                            : schedule.feasibilityStatus === "feasible"
+                              ? `${schedule.feasibilityLabel} · D-${schedule.daysRemaining}`
+                              : schedule.feasibilityLabel}
                         </Badge>
                       </div>
                       <small>
-                        하루 {plan.availableMinutesPerDay}분 · 남은 예상{" "}
-                        {schedule.totalEstimatedMinutes}분 (
-                        {schedule.estimationBasis})
+                        목표일 {plan.targetDate} (
+                        {schedule.includeTargetDate
+                          ? "당일 포함"
+                          : "당일 제외"}
+                        · 학습 가능 {schedule.availableStudyDays}일) · 하루{" "}
+                        {plan.availableMinutesPerDay}분 · 필요{" "}
+                        {schedule.requiredMinutes}분 / 확보{" "}
+                        {schedule.availableMinutes}분
+                        {schedule.shortfallMinutes > 0
+                          ? ` · 부족 ${schedule.shortfallMinutes}분`
+                          : ""}{" "}
+                        ({schedule.estimationBasis})
                       </small>
+                      {schedule.elapsedTimeHint && (
+                        <small className="wizard-note">
+                          {schedule.elapsedTimeHint}
+                        </small>
+                      )}
                     </div>
                     <Button
                       kind="ghost"
@@ -298,10 +322,38 @@ export function StudyPlanManager({
                     })}
                   </ul>
 
+                  {schedule.feasibilityStatus !== "feasible" &&
+                    plan.status !== "completed" && (
+                      <div className="pre-submit-warning stacked" role="status">
+                        <Icon name="alert" size={16} />
+                        <div className="warning-copy">
+                          <strong>
+                            {schedule.feasibilityLabel}
+                            {schedule.shortfallMinutes > 0
+                              ? ` (부족 ${schedule.shortfallMinutes}분 · 미배정 ${schedule.unscheduledConceptIds.length}개)`
+                              : ""}
+                          </strong>
+                          {schedule.unscheduledConceptIds.length > 0 && (
+                            <p>
+                              미배정 개념:{" "}
+                              {schedule.unscheduledConceptIds
+                                .map((id) => resolveConcept(id, workspace).title)
+                                .join(", ")}
+                            </p>
+                          )}
+                          {schedule.alternatives.map((alt) => (
+                            <p key={alt}>• {alt}</p>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                   {schedule.dailySlots.length > 0 && (
                     <details className="ws-inline-details">
                       <summary>
-                        일별 추천 일정 보기 ({schedule.dailySlots.length}일 배분)
+                        목표일 이내 일별 배정 보기 ({schedule.dailySlots.length}일 ·{" "}
+                        {schedule.scheduledConceptIds.length}/
+                        {schedule.pendingConceptIds.length}개 개념 배정)
                       </summary>
                       <div className="daily-slot-list">
                         {schedule.dailySlots.map((slot) => (

@@ -330,7 +330,7 @@ describe("로컬 Mock Service", () => {
     };
     localStorage.setItem("explain-it-demo-v1", JSON.stringify({ version: 1, sessions: [oldSession], activeSessionId: oldSession.id, selectedScenarioId: "first_success", selectedConceptId: "acid" }));
     const restored = readState();
-    expect(restored.version).toBe(4);
+    expect(restored.version).toBe(5);
     expect(restored.sessions[0].attempts[0].answer).toBe("기존 답변");
     expect(restored.sessions[0].attempts[0].evaluation).toBeNull();
     expect(restored.sessions[0].attempts[0].demoEvaluation?.total).toBe(10);

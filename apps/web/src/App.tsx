@@ -12,6 +12,7 @@ import {
 } from "./features/accessibility";
 import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
+import { recoverPendingMaterialOperations } from "./services/materialOperationService";
 import { mockService } from "./services/mockService";
 import { readWorkspaceState } from "./services/workspaceService";
 import type {
@@ -45,6 +46,18 @@ export default function App() {
   useEffect(() => {
     applyTextScale(textScale);
   }, [textScale]);
+
+  useEffect(() => {
+    let active = true;
+    void recoverPendingMaterialOperations().then((summary) => {
+      if (active && summary.recoveredCount > 0) {
+        setWorkspace(readWorkspaceState());
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const setAiMode = (next: AiMode) => {
     setAiModeState((prev) => {
@@ -163,6 +176,8 @@ export default function App() {
         await mockService.requestHint(sessionId);
       } else if (kind === "continue") {
         await mockService.continueSession(sessionId);
+      } else if (kind === "continue_skip_self_check") {
+        await mockService.continueSession(sessionId, { skipSelfCheck: true });
       } else if (kind === "pause") {
         await mockService.saveDraft(
           sessionId,

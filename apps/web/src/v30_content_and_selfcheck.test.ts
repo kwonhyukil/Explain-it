@@ -155,21 +155,39 @@ describe("v3.0 콘텐츠 확장(AI Agent·LangGraph 22종 + 프로그래밍 + Sp
     session = advance(session);
     expect(currentStep(session)?.phase).toBe("REVISE");
 
-    // 3. REVISE 제출 -> TRANSFER로 이동
+    // 3. REVISE 제출 -> 자기점검 완료 후 TRANSFER로 이동
     session = submit(
       session,
       "고정 분기는 정적 Edge, 런타임 목록 크기가 가변이면 Send API로 동적 Fan-out을 구성합니다.",
       85,
     );
+    const reviseAttempt = session.attempts[session.attempts.length - 1];
+    session = updateAttemptSelfCheck(
+      session,
+      reviseAttempt.id,
+      reviseAttempt.selfCheckItems!.map((item) => ({
+        ...item,
+        status: "understood",
+      })),
+    );
     session = advance(session);
     expect(currentStep(session)?.phase).toBe("TRANSFER");
     expect(currentStep(session)?.question).toContain("PDF");
 
-    // 4. TRANSFER 제출 -> 완료
+    // 4. TRANSFER 제출 -> 자기점검 완료 후 종료
     session = submit(
       session,
       "PDF 섹션 수가 문서마다 달라지므로 Send API로 섹션별 요약 노드를 병렬 실행합니다.",
       90,
+    );
+    const transferAttempt = session.attempts[session.attempts.length - 1];
+    session = updateAttemptSelfCheck(
+      session,
+      transferAttempt.id,
+      transferAttempt.selfCheckItems!.map((item) => ({
+        ...item,
+        status: "understood",
+      })),
     );
     session = advance(session);
     expect(session.status).toBe("COMPLETED");

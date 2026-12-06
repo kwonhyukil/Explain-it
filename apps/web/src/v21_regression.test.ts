@@ -656,7 +656,7 @@ describe("Explain-It v2.1 필수 회귀 테스트 (TC-01 ~ TC-14)", () => {
 
     localStorage.setItem("explain-it-demo-v1", JSON.stringify(v3Raw));
     const once = readState();
-    expect(once.version).toBe(4);
+    expect(once.version).toBe(5);
     const [aLive, aFree, aConflict] = once.sessions[0].attempts;
 
     expect(aLive.answer).toBe("실제 AI 답변 원문");
