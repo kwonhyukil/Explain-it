@@ -460,6 +460,15 @@ export default function AnalyticsPage() {
             <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}>
               <Charts
                 kind="concept"
+                valueLabel={
+                  filter === "live"
+                    ? "최초 독립 설명 (실제 AI)"
+                    : filter === "mock"
+                      ? "최초 설명 (체험 예시)"
+                      : filter === "sample"
+                        ? "최초 설명 (샘플 이력)"
+                        : "최초 독립 설명"
+                }
                 data={chartProgress.map((p) => ({
                   name: resolveConcept(p.conceptId, workspace).title,
                   value: filter === "live" ? p.liveMastery : p.mastery,
@@ -478,7 +487,20 @@ export default function AnalyticsPage() {
           {gaps.length ? (
             <div className="chart bar">
               <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}>
-                <Charts kind="gap" data={gaps} />
+                <Charts
+                  kind="gap"
+                  selfLabel="자기평가"
+                  evaluatedLabel={
+                    filter === "live"
+                      ? "실제 AI 진단"
+                      : filter === "mock"
+                        ? "체험 예시 진단"
+                        : filter === "sample"
+                          ? "샘플 진단"
+                          : "진단 점수"
+                  }
+                  data={gaps}
+                />
               </Suspense>
             </div>
           ) : (
