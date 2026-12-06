@@ -1,0 +1,629 @@
+"""Local AI, RAG indexing/search, user-material evaluation contracts, workflow events, and GPU telemetry routes (Spec 19)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.contracts import EvaluationContractRegistry, Phase, RubricScope
+from app.evaluation.local_contracts import (
+    LocalContractCriterion,
+    LocalContractError,
+    LocalContractStore,
+    generate_local_contract_draft,
+)
+from app.monitoring.gpu import build_system_telemetry_payload, query_nvidia_gpu
+from app.monitoring.metrics import SystemMetricsTracker
+from app.providers.base import ProviderError
+from app.providers.ollama import OllamaProvider, default_ollama_base_url
+from app.retrieval.document_store import (
+    DocumentChunk,
+    LocalDocumentStore,
+    normalize_text_for_search,
+    split_long_chunk_text,
+)
+from app.retrieval.embedding import EmbeddingValidationError, LocalEmbeddingService
+from app.retrieval.hybrid_search import run_hybrid_retrieval
+from app.retrieval.reranker import SentenceTransformerCrossEncoderReranker
+from app.security import ConcurrencyGuard, verify_local_only_request
+from app.workflow.events import RunEventStore
+from app.workflow.orchestrator import LocalEvaluateInput, run_local_evaluation_workflow
+
+MAX_CHUNKS_PER_MATERIAL = 500
+
+
+class IndexChunkInput(BaseModel):
+    chunk_id: str = Field(min_length=1, max_length=140)
+    page_number: int | None = Field(default=None, ge=1)
+    heading: str | None = Field(default=None, max_length=300)
+    text: str = Field(min_length=1, max_length=12_000)
+
+
+class IndexMaterialRequest(BaseModel):
+    document_id: str = Field(min_length=1, max_length=120)
+    subject_id: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=300)
+    document_version: int = Field(ge=1)
+    content_hash: str = Field(min_length=1, max_length=128)
+    chunks: list[IndexChunkInput] = Field(min_length=1, max_length=MAX_CHUNKS_PER_MATERIAL)
+    embedding_model: str | None = Field(default=None, max_length=120)
+    skip_embeddings: bool = False
+
+
+class RetrievalSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
+    subject_id: str | None = Field(default=None, max_length=120)
+    document_ids: list[str] | None = Field(default=None, max_length=50)
+    embedding_model: str | None = Field(default=None, max_length=120)
+    use_reranker: bool = True
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+class DraftContractRequest(BaseModel):
+    model_name: str = Field(min_length=1, max_length=120)
+    concept_id: str = Field(min_length=1, max_length=120)
+    concept_title: str = Field(min_length=1, max_length=200)
+    subject_id: str = Field(min_length=1, max_length=120)
+    document_ids: list[str] = Field(min_length=1, max_length=20)
+    phase: Phase = "EXPLAIN"
+    rubric_scope: RubricScope = "full_explanation"
+    num_ctx: int = Field(default=4096, ge=1024, le=16384)
+    max_output_tokens: int = Field(default=1024, ge=256, le=2048)
+
+
+class ConfirmContractRequest(BaseModel):
+    contract_id: str | None = Field(default=None, max_length=120)
+    concept_id: str = Field(min_length=1, max_length=120)
+    subject_id: str = Field(min_length=1, max_length=120)
+    question_text: str = Field(min_length=5, max_length=1200)
+    phase: Phase = "EXPLAIN"
+    rubric_scope: RubricScope = "full_explanation"
+    criteria: list[LocalContractCriterion] = Field(min_length=2, max_length=8)
+    document_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+class LocalEvaluateRequest(BaseModel):
+    run_id: str | None = Field(default=None, max_length=100)
+    model_name: str = Field(min_length=1, max_length=120)
+    embedding_model: str | None = Field(default=None, max_length=120)
+    answer: str = Field(min_length=1, max_length=4000)
+    contract_id: str | None = Field(default=None, max_length=120)
+    contract_version: int | None = Field(default=None, ge=1)
+    concept_id: str | None = Field(default=None, max_length=120)
+    question_id: str | None = Field(default=None, max_length=120)
+    rubric_id: str | None = Field(default=None, max_length=120)
+    rubric_version: str | None = Field(default=None, max_length=120)
+    rubric_scope: RubricScope | None = None
+    phase: Phase | None = None
+    revision_focus_criterion_ids: list[str] | None = Field(default=None, max_length=10)
+    use_reranker: bool = True
+    num_ctx: int = Field(default=4096, ge=1024, le=16384)
+    max_output_tokens: int = Field(default=1024, ge=256, le=2048)
+
+
+class LocalServicesContainer:
+    """Holds stateful local RAG, contract, workflow, concurrency, and monitoring components."""
+
+    def __init__(
+        self,
+        *,
+        static_registry: EvaluationContractRegistry,
+        db_path: str | None = None,
+    ) -> None:
+        self.static_registry = static_registry
+        self.doc_store = LocalDocumentStore(db_path=db_path)
+        self.contract_store = LocalContractStore(
+            db_path=db_path,
+            static_concept_ids=set(static_registry.supported_concept_ids),
+        )
+        self.run_store = RunEventStore()
+        self.metrics_tracker = SystemMetricsTracker()
+        self.reranker = SentenceTransformerCrossEncoderReranker()
+        # Spec 16.6: Default local AI concurrency = 1 to protect RTX 5060 8GB VRAM from OOM!
+        self.local_concurrency = ConcurrencyGuard(
+            max_concurrent=int(os.environ.get("LOCAL_AI_MAX_CONCURRENT", "1"))
+        )
+        self._ollama_http_client: Any = None
+
+    def get_ollama_provider(self) -> OllamaProvider:
+        timeout = float(os.environ.get("LOCAL_AI_TIMEOUT_SECONDS", "90"))
+        return OllamaProvider(
+            base_url=default_ollama_base_url(),
+            http_client=self._ollama_http_client,
+            timeout_seconds=timeout,
+        )
+
+    def get_embedding_service(self) -> LocalEmbeddingService:
+        batch_size = int(os.environ.get("LOCAL_EMBED_BATCH_SIZE", "8"))
+        return LocalEmbeddingService(
+            self.get_ollama_provider(),
+            batch_size=max(1, min(batch_size, 32)),
+        )
+
+
+def create_local_router(
+    services: LocalServicesContainer,
+    allowed_origins_fn,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/v1", tags=["local-ai-rag"])
+
+    def _guard_local(request: Request) -> None:
+        local_token = os.environ.get("LOCAL_API_TOKEN", "").strip()
+        ok, reason = verify_local_only_request(
+            request,
+            allowed_origins_fn(),
+            local_token=local_token,
+        )
+        if not ok:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=reason or "Local AI endpoint access denied.",
+            )
+
+    @router.get("/local/status")
+    async def local_status(request: Request) -> dict[str, Any]:
+        _guard_local(request)
+        provider = services.get_ollama_provider()
+        ollama = await provider.get_status()
+        reranker_status = services.reranker.status_info()
+        docs = services.doc_store.list_documents()
+        return {
+            "ollama": ollama,
+            "reranker": reranker_status,
+            "indexed_documents": len([d for d in docs if d.index_status == "READY"]),
+            "total_documents": len(docs),
+            "default_chat_model": os.environ.get("LOCAL_AI_DEFAULT_MODEL", "").strip() or None,
+            "default_embed_model": os.environ.get("LOCAL_EMBED_DEFAULT_MODEL", "").strip() or None,
+            "concurrency_limit": services.local_concurrency.max_concurrent,
+        }
+
+    @router.get("/local/models")
+    async def local_models(request: Request) -> dict[str, Any]:
+        _guard_local(request)
+        provider = services.get_ollama_provider()
+        try:
+            installed = await provider.list_installed_models()
+            running = await provider.list_running_models()
+            return {"available": True, "installed": installed, "running": running}
+        except ProviderError as exc:
+            return {
+                "available": False,
+                "installed": [],
+                "running": [],
+                "error_code": exc.code,
+                "error_message": exc.message,
+            }
+
+    @router.post("/materials/index")
+    async def index_material(
+        request: Request,
+        payload: IndexMaterialRequest,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        # Normalize and safely split overly long chunks (never silently truncate!)
+        doc_chunks: list[DocumentChunk] = []
+        for ch in payload.chunks:
+            parts = split_long_chunk_text(ch.text, max_chars=1800, overlap_chars=200)
+            for part_idx, part_text in enumerate(parts):
+                cid = (
+                    ch.chunk_id
+                    if len(parts) == 1
+                    else f"{ch.chunk_id}-s{part_idx + 1}"
+                )
+                doc_chunks.append(
+                    DocumentChunk(
+                        chunk_id=cid,
+                        document_id=payload.document_id,
+                        document_version=payload.document_version,
+                        content_hash=payload.content_hash,
+                        subject_id=payload.subject_id,
+                        page_number=ch.page_number,
+                        heading=ch.heading,
+                        original_text=part_text,
+                        normalized_text=normalize_text_for_search(part_text),
+                    )
+                )
+
+        if not doc_chunks:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="No non-empty text chunks to index.",
+            )
+
+        embed_model = (
+            payload.embedding_model
+            or os.environ.get("LOCAL_EMBED_DEFAULT_MODEL", "").strip()
+            or None
+        )
+        try:
+            services.doc_store.begin_indexing(
+                document_id=payload.document_id,
+                subject_id=payload.subject_id,
+                title=payload.title,
+                document_version=payload.document_version,
+                content_hash=payload.content_hash,
+                chunks=doc_chunks,
+                embedding_model=None if payload.skip_embeddings else embed_model,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+        embeddings = []
+        resolved_model = None
+        resolved_digest = None
+        resolved_dim = None
+        embed_duration_ms = None
+
+        if not payload.skip_embeddings and embed_model:
+            try:
+                embed_svc = services.get_embedding_service()
+                batch_res = await embed_svc.embed_chunks(
+                    doc_chunks,
+                    model=embed_model,
+                    keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
+                )
+                embeddings = batch_res.records
+                resolved_model = batch_res.model_name
+                resolved_digest = batch_res.model_digest
+                resolved_dim = batch_res.dimension
+                embed_duration_ms = batch_res.total_duration_ms
+            except (ProviderError, EmbeddingValidationError) as exc:
+                err_msg = exc.message if hasattr(exc, "message") else str(exc)
+                err_code = getattr(exc, "code", "EMBED_FAILED")
+                services.doc_store.mark_indexing_failed(
+                    document_id=payload.document_id,
+                    document_version=payload.document_version,
+                    error_message=err_msg,
+                )
+                services.metrics_tracker.record_failure("index_material", err_code, err_msg)
+                http_code = getattr(exc, "http_status", status.HTTP_502_BAD_GATEWAY)
+                raise HTTPException(
+                    status_code=http_code,
+                    detail={"code": err_code, "message": err_msg},
+                ) from exc
+
+        final_status = services.doc_store.complete_indexing(
+            document_id=payload.document_id,
+            document_version=payload.document_version,
+            embeddings=embeddings,
+            embedding_model=resolved_model,
+            embedding_model_digest=resolved_digest,
+            embedding_dimension=resolved_dim,
+        )
+        if final_status is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Document was deleted or updated to a newer version while indexing.",
+            )
+
+        return {
+            "status": final_status.model_dump(),
+            "chunk_ids": [c.chunk_id for c in doc_chunks],
+            "embed_duration_ms": embed_duration_ms,
+        }
+
+    @router.get("/materials/index-list")
+    async def list_indexed_materials(
+        request: Request,
+        subject_id: str | None = None,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        docs = services.doc_store.list_documents(subject_id=subject_id)
+        return {"documents": [d.model_dump() for d in docs]}
+
+    @router.get("/materials/{document_id}/index-status")
+    async def get_material_index_status(
+        request: Request,
+        document_id: str,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        st = services.doc_store.get_document_status(document_id)
+        if st is None:
+            return {
+                "document_id": document_id,
+                "index_status": "NOT_INDEXED",
+                "total_chunks": 0,
+                "indexed_chunks": 0,
+            }
+        return st.model_dump()
+
+    @router.delete("/materials/{document_id}/index")
+    async def delete_material_index(
+        request: Request,
+        document_id: str,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        deleted = services.doc_store.delete_document(document_id)
+        return {"document_id": document_id, "deleted": deleted}
+
+    @router.post("/retrieval/search")
+    async def search_materials(
+        request: Request,
+        payload: RetrievalSearchRequest,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        embed_model = payload.embedding_model or os.environ.get("LOCAL_EMBED_DEFAULT_MODEL", "").strip() or None
+        res = await run_hybrid_retrieval(
+            store=services.doc_store,
+            query=payload.query,
+            subject_id=payload.subject_id,
+            document_ids=payload.document_ids,
+            embedding_service=services.get_embedding_service() if embed_model else None,
+            embedding_model=embed_model,
+            reranker=services.reranker if payload.use_reranker else None,
+            use_reranker=payload.use_reranker,
+            final_top_k=payload.top_k,
+            require_ready=True,
+        )
+        return {
+            "query": res.query,
+            "retrieval_mode": res.retrieval_mode,
+            "keyword_count": res.keyword_count,
+            "vector_count": res.vector_count,
+            "hybrid_count": res.hybrid_count,
+            "reranker_model": res.reranker_model,
+            "reranker_error": res.reranker_error,
+            "vector_error": res.vector_error,
+            "timings_ms": res.timings_ms,
+            "items": [
+                {
+                    "chunk_id": c.chunk.chunk_id,
+                    "document_id": c.chunk.document_id,
+                    "document_version": c.chunk.document_version,
+                    "subject_id": c.chunk.subject_id,
+                    "page_number": c.chunk.page_number,
+                    "heading": c.chunk.heading,
+                    "text": c.chunk.original_text,
+                    "hybrid_score": c.hybrid_score,
+                    "keyword_score": c.keyword_score,
+                    "vector_score": c.vector_score,
+                    "rerank_score": c.rerank_score,
+                    "matched_terms": list(c.matched_terms),
+                }
+                for c in res.candidates
+            ],
+        }
+
+    @router.post("/contracts/draft")
+    async def draft_contract(
+        request: Request,
+        payload: DraftContractRequest,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        if not await services.local_concurrency.try_acquire():
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="로컬 AI가 다른 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+            )
+        services.metrics_tracker.on_request_started()
+        try:
+            draft = await generate_local_contract_draft(
+                provider=services.get_ollama_provider(),
+                doc_store=services.doc_store,
+                static_concept_ids=set(services.static_registry.supported_concept_ids),
+                model_name=payload.model_name,
+                concept_id=payload.concept_id,
+                concept_title=payload.concept_title,
+                subject_id=payload.subject_id,
+                document_ids=payload.document_ids,
+                phase=payload.phase,
+                rubric_scope=payload.rubric_scope,
+                num_ctx=payload.num_ctx,
+                max_output_tokens=payload.max_output_tokens,
+            )
+            return {"draft": draft.model_dump()}
+        except LocalContractError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        except ProviderError as exc:
+            services.metrics_tracker.record_failure("draft_contract", exc.code, exc.message)
+            raise HTTPException(
+                status_code=exc.http_status,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        finally:
+            services.metrics_tracker.on_request_finished()
+            await services.local_concurrency.release()
+
+    @router.post("/contracts/confirm")
+    async def confirm_contract(
+        request: Request,
+        payload: ConfirmContractRequest,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        try:
+            contract = services.contract_store.confirm_contract(
+                doc_store=services.doc_store,
+                contract_id=payload.contract_id,
+                concept_id=payload.concept_id,
+                subject_id=payload.subject_id,
+                question_text=payload.question_text,
+                phase=payload.phase,
+                rubric_scope=payload.rubric_scope,
+                criteria=payload.criteria,
+                document_ids=payload.document_ids,
+            )
+            return {"contract": contract.model_dump()}
+        except LocalContractError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+
+    @router.get("/contracts")
+    async def list_local_contracts(
+        request: Request,
+        concept_id: str | None = None,
+        subject_id: str | None = None,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        items = services.contract_store.list_contracts(
+            concept_id=concept_id,
+            subject_id=subject_id,
+        )
+        return {"contracts": [c.model_dump() for c in items]}
+
+    @router.post("/local/evaluate")
+    async def local_evaluate(
+        request: Request,
+        payload: LocalEvaluateRequest,
+    ) -> dict[str, Any]:
+        _guard_local(request)
+        if not await services.local_concurrency.try_acquire():
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail={
+                    "code": "LOCAL_AI_BUSY",
+                    "message": "로컬 AI가 다른 평가를 처리 중입니다(기본 동시 실행 1건). 완료 후 다시 시도해 주세요.",
+                },
+            )
+        services.metrics_tracker.on_request_started()
+        try:
+            result = await run_local_evaluation_workflow(
+                payload=LocalEvaluateInput(
+                    run_id=payload.run_id,
+                    model_name=payload.model_name,
+                    embedding_model=payload.embedding_model,
+                    answer=payload.answer,
+                    contract_id=payload.contract_id,
+                    contract_version=payload.contract_version,
+                    concept_id=payload.concept_id,
+                    question_id=payload.question_id,
+                    rubric_id=payload.rubric_id,
+                    rubric_version=payload.rubric_version,
+                    rubric_scope=payload.rubric_scope,
+                    phase=payload.phase,
+                    revision_focus_criterion_ids=payload.revision_focus_criterion_ids,
+                    use_reranker=payload.use_reranker,
+                    num_ctx=payload.num_ctx,
+                    max_output_tokens=payload.max_output_tokens,
+                    keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
+                ),
+                static_registry=services.static_registry,
+                local_contract_store=services.contract_store,
+                doc_store=services.doc_store,
+                ollama_provider=services.get_ollama_provider(),
+                embedding_service=services.get_embedding_service(),
+                reranker=services.reranker,
+                run_store=services.run_store,
+                metrics_tracker=services.metrics_tracker,
+            )
+            return {
+                "runId": result.run_id,
+                "candidate": result.candidate.model_dump(),
+                "holdForcedReason": result.hold_forced_reason,
+                "retrievalMode": result.retrieval_mode,
+                "contractSource": result.contract_source,
+                "contractId": result.contract_id,
+                "contractVersion": result.contract_version,
+                "evidenceSnapshotId": result.evidence_snapshot_id,
+                "questionText": result.question_text,
+                "rubricId": result.rubric_id,
+                "rubricVersion": result.rubric_version,
+                "rubricScope": result.rubric_scope,
+                "approvedSources": result.approved_sources,
+                "rubricItems": result.rubric_items,
+                "providerMetrics": {
+                    "provider": result.provider_metrics.provider,
+                    "modelName": result.provider_metrics.model_name,
+                    "modelDigest": result.provider_metrics.model_digest,
+                    "totalDurationMs": result.provider_metrics.total_duration_ms,
+                    "loadDurationMs": result.provider_metrics.load_duration_ms,
+                    "evalDurationMs": result.provider_metrics.eval_duration_ms,
+                    "promptEvalCount": result.provider_metrics.prompt_eval_count,
+                    "evalCount": result.provider_metrics.eval_count,
+                    "tokensPerSecond": result.provider_metrics.tokens_per_second,
+                },
+                "retrievalTimingsMs": result.retrieval_timings_ms,
+                "contextWarnings": result.context_warnings,
+                "events": [e.model_dump() for e in result.events],
+            }
+        finally:
+            services.metrics_tracker.on_request_finished()
+            await services.local_concurrency.release()
+
+    @router.get("/runs/{run_id}/events")
+    async def run_events(
+        request: Request,
+        run_id: str,
+        after_sequence: int = Query(default=0, ge=0),
+        stream: bool = Query(default=False),
+    ):
+        _guard_local(request)
+        accept = request.headers.get("accept", "")
+        want_sse = stream or ("text/event-stream" in accept)
+
+        if not want_sse:
+            run, events = services.run_store.get_events(
+                run_id, after_sequence=after_sequence
+            )
+            if run is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Workflow run not found.",
+                )
+            return {
+                "runId": run.run_id,
+                "finished": run.finished,
+                "cancelled": run.cancelled,
+                "events": [e.model_dump() for e in events],
+            }
+
+        async def _sse_generator():
+            cursor = after_sequence
+            waited = 0.0
+            while waited < 120.0:
+                if await request.is_disconnected():
+                    break
+                run, events = services.run_store.get_events(
+                    run_id, after_sequence=cursor
+                )
+                if run is None:
+                    yield f"event: error\ndata: {json.dumps({'detail': 'Run not found'})}\n\n"
+                    break
+                for ev in events:
+                    cursor = ev.sequence
+                    yield f"id: {ev.sequence}\nevent: stage\ndata: {ev.model_dump_json()}\n\n"
+                if run.finished:
+                    yield f"event: done\ndata: {json.dumps({'runId': run.run_id, 'cancelled': run.cancelled})}\n\n"
+                    break
+                await asyncio.sleep(0.15)
+                waited += 0.15
+
+        return StreamingResponse(_sse_generator(), media_type="text/event-stream")
+
+    @router.post("/runs/{run_id}/cancel")
+    async def cancel_run(request: Request, run_id: str) -> dict[str, Any]:
+        _guard_local(request)
+        return services.run_store.cancel_run(run_id)
+
+    @router.get("/system/gpu")
+    async def system_gpu(request: Request) -> dict[str, Any]:
+        _guard_local(request)
+        gpu = await query_nvidia_gpu(timeout_seconds=2.0)
+        ollama_status = await services.get_ollama_provider().get_status()
+        docs = services.doc_store.list_documents()
+        total_indexed_chunks = sum(d.indexed_chunks for d in docs if d.index_status == "READY")
+        indexing_docs = len([d for d in docs if d.index_status == "INDEXING"])
+        runtime_metrics = services.metrics_tracker.snapshot(
+            total_indexed_chunks=total_indexed_chunks,
+            indexing_documents=indexing_docs,
+        )
+        return build_system_telemetry_payload(
+            gpu=gpu,
+            ollama_status=ollama_status,
+            runtime_metrics=runtime_metrics,
+        )
+
+    return router

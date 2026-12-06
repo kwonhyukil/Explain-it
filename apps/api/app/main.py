@@ -27,6 +27,7 @@ from app.contracts import (
     EvaluationContract,
     EvaluationContractRegistry,
 )
+from app.local_routes import LocalServicesContainer, create_local_router
 from app.security import (
     ConcurrencyGuard,
     SlidingWindowRateLimiter,
@@ -171,10 +172,22 @@ concurrency_guard = ConcurrencyGuard(
     max_concurrent=_env_int("MAX_CONCURRENT_LLM_REQUESTS", 5),
 )
 contract_registry = EvaluationContractRegistry.from_file()
+local_services = LocalServicesContainer(static_registry=contract_registry)
 
 
 def _max_request_body_bytes() -> int:
     return _env_int("MAX_REQUEST_BODY_BYTES", 32_768)
+
+
+def _max_index_request_body_bytes() -> int:
+    # Dedicated bounded limit for material chunk indexing (default 4 MB).
+    return _env_int("MAX_INDEX_REQUEST_BODY_BYTES", 4 * 1024 * 1024)
+
+
+def _request_body_limit_for_path(path: str) -> int:
+    if path.startswith("/api/v1/materials/index"):
+        return _max_index_request_body_bytes()
+    return _max_request_body_bytes()
 
 
 def _max_upstream_response_bytes() -> int:
@@ -216,35 +229,48 @@ def _gemini_limits() -> httpx.Limits:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Initializes and cleanly shuts down the shared outbound HTTP client.
+    """Initializes and cleanly shuts down shared outbound HTTP clients (Gemini + local loopback Ollama).
 
-    Policy note: outbound Gemini requests are NOT blindly auto-retried on errors
-    to prevent duplicate billing and quota amplification.
+    Policy note: outbound LLM requests are NOT blindly auto-retried on errors
+    to prevent duplicate billing, quota amplification, or GPU contention.
     """
     async with httpx.AsyncClient(
         timeout=_gemini_timeout(),
         limits=_gemini_limits(),
-    ) as client:
-        application.state.http_client = client
+    ) as gemini_client, httpx.AsyncClient(
+        timeout=httpx.Timeout(
+            connect=3.0,
+            read=_env_float("LOCAL_AI_TIMEOUT_SECONDS", 90.0),
+            write=15.0,
+            pool=5.0,
+        ),
+        limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+        follow_redirects=False,
+        trust_env=False,
+    ) as ollama_client:
+        application.state.http_client = gemini_client
+        local_services._ollama_http_client = ollama_client
         try:
             yield
         finally:
             application.state.http_client = None
+            local_services._ollama_http_client = None
 
 
-app = FastAPI(title="Explain-It API", version="0.3.1", lifespan=lifespan)
+app = FastAPI(title="Explain-It API", version="0.3.5", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins(),
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Explain-It-Local-Token"],
 )
+app.include_router(create_local_router(local_services, _cors_origins))
 
 
 @app.middleware("http")
 async def enforce_request_body_size(request: Request, call_next):
-    if request.method == "POST":
-        limit = _max_request_body_bytes()
+    if request.method in ("POST", "PUT", "PATCH"):
+        limit = _request_body_limit_for_path(request.url.path)
         content_length = request.headers.get("content-length")
         if content_length:
             try:
@@ -262,15 +288,32 @@ async def enforce_request_body_size(request: Request, call_next):
                     status_code=status.HTTP_400_BAD_REQUEST,
                     media_type="application/json",
                 )
-        body = await request.body()
-        if len(body) > limit:
-            return Response(
-                content=json.dumps(
-                    {"detail": "Request payload exceeds maximum allowed size."}
-                ),
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                media_type="application/json",
-            )
+        # FIX-04: Stream request body incrementally and abort immediately upon exceeding `limit`.
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            total_bytes += len(chunk)
+            if total_bytes > limit:
+                return Response(
+                    content=json.dumps(
+                        {"detail": "Request payload exceeds maximum allowed size."}
+                    ),
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    media_type="application/json",
+                )
+            chunks.append(chunk)
+        buffered = b"".join(chunks)
+        request._body = buffered
+        consumed = False
+
+        async def _replay_receive():
+            nonlocal consumed
+            if not consumed:
+                consumed = True
+                return {"type": "http.request", "body": buffered, "more_body": False}
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        request._receive = _replay_receive
     return await call_next(request)
 
 
@@ -454,6 +497,46 @@ def _build_gemini_request_body(
     }
 
 
+async def _read_bounded_stream_response(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    max_bytes: int,
+    *,
+    headers: dict[str, str] | None = None,
+    json_body: dict | None = None,
+) -> tuple[int, bytes]:
+    """Streams an upstream HTTP response and aborts immediately if cumulative bytes exceed `max_bytes`."""
+    async with client.stream(
+        method,
+        url,
+        headers=headers,
+        json=json_body,
+    ) as upstream:
+        status_code = upstream.status_code
+        content_length = upstream.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Upstream model response exceeded maximum allowed size.",
+                    )
+            except ValueError:
+                pass
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in upstream.aiter_bytes():
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Upstream model response exceeded maximum allowed size.",
+                )
+            chunks.append(chunk)
+        return status_code, b"".join(chunks)
+
+
 async def _call_gemini(
     api_key: str,
     model: str,
@@ -464,61 +547,61 @@ async def _call_gemini(
 ) -> CandidatePayload:
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     request_body = _build_gemini_request_body(contract, effective_question, answer)
+    max_bytes = _max_upstream_response_bytes()
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
 
     try:
         if http_client is not None:
-            upstream = await http_client.post(
+            upstream_status, raw_bytes = await _read_bounded_stream_response(
+                http_client,
+                "POST",
                 endpoint,
-                headers={
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": api_key,
-                },
-                json=request_body,
+                max_bytes,
+                headers=headers,
+                json_body=request_body,
             )
         else:
             async with httpx.AsyncClient(timeout=25.0) as client:
-                upstream = await client.post(
+                upstream_status, raw_bytes = await _read_bounded_stream_response(
+                    client,
+                    "POST",
                     endpoint,
-                    headers={
-                        "Content-Type": "application/json",
-                        "x-goog-api-key": api_key,
-                    },
-                    json=request_body,
+                    max_bytes,
+                    headers=headers,
+                    json_body=request_body,
                 )
+    except HTTPException:
+        raise
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Upstream Gemini network failure.",
         ) from exc
 
-    if upstream.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+    if upstream_status == status.HTTP_429_TOO_MANY_REQUESTS:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Upstream Gemini rate limit exceeded.",
         )
-    if upstream.status_code >= 400:
+    if upstream_status >= 400:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Upstream Gemini returned status {upstream.status_code}.",
-        )
-
-    raw_content = getattr(upstream, "content", None)
-    if isinstance(raw_content, (bytes, bytearray)) and len(raw_content) > _max_upstream_response_bytes():
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Upstream Gemini response exceeded maximum allowed size.",
+            detail=f"Upstream Gemini returned status {upstream_status}.",
         )
 
     try:
-        data = upstream.json()
+        data = json.loads(raw_bytes.decode("utf-8"))
         raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
         if not isinstance(raw_text, str):
             raise ValueError("Missing candidate text")
-        if len(raw_text.encode("utf-8")) > _max_upstream_response_bytes():
+        if len(raw_text.encode("utf-8")) > max_bytes:
             raise ValueError("Candidate text exceeded maximum allowed size")
         parsed = json.loads(raw_text)
         candidate = CandidatePayload.model_validate(parsed)
-    except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
+    except (KeyError, IndexError, TypeError, ValueError, UnicodeDecodeError, ValidationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Invalid structured candidate returned by Gemini.",

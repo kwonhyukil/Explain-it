@@ -769,14 +769,22 @@ def test_sec08_rate_limiter_window_recovery_pruning_and_bucket_cap():
     assert limiter.check("ip-1", now=2.0) is False
     # After window elapses, ip-1 succeeds again
     assert limiter.check("ip-1", now=11.0) is True
+    assert limiter.check("ip-1", now=11.1) is True
 
     assert limiter.check("ip-2", now=11.5) is True
     assert limiter.check("ip-3", now=12.0) is True
-    assert limiter.check("ip-4", now=12.5) is True
+    # FIX-04: At max_buckets with all buckets active, fail-closed instead of evicting active ip-1!
+    assert limiter.check("ip-4", now=12.5) is False
+    assert limiter.bucket_count == 3
+    # ip-1's quota was NOT wiped by ip-4; its 3rd hit within window is still blocked
+    assert limiter.check("ip-1", now=12.6) is False
+
+    # After window elapses, expired buckets are pruned and ip-4 succeeds
+    assert limiter.check("ip-4", now=23.0) is True
     assert limiter.bucket_count <= 3
 
     # After full expiry, expired buckets are removed cleanly
-    limiter.prune(now=30.0)
+    limiter.prune(now=40.0)
     assert limiter.bucket_count == 0
 
     with pytest.raises(ValueError):
@@ -785,6 +793,74 @@ def test_sec08_rate_limiter_window_recovery_pruning_and_bucket_cap():
         SlidingWindowRateLimiter(window_seconds=-1)
     with pytest.raises(ValueError):
         SlidingWindowRateLimiter(max_buckets=0)
+
+
+def test_stb07_streaming_request_body_exceeding_limit_aborts_before_model(
+    client, monkeypatch
+):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("MAX_REQUEST_BODY_BYTES", "256")
+    upstream_called = False
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal upstream_called
+        upstream_called = True
+        return httpx.Response(
+            200,
+            json=_gemini_envelope(
+                _matching_candidate_for("acid", "acid-quick-Q1", "EXPLAIN")
+            ),
+        )
+
+    _install_mock_transport(handler)
+    # Chunked streaming generator with NO Content-Length header
+    def body_stream():
+        yield b'{"concept_id":"acid","answer":"'
+        yield b"x" * 200
+        yield b"y" * 200
+        yield b'"}'
+
+    res = client.post(
+        "/api/v1/evaluate",
+        content=body_stream(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert res.status_code == 413
+    assert upstream_called is False
+
+
+def test_stb08_streaming_upstream_response_exceeding_limit_aborts_immediately(
+    client, monkeypatch
+):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MAX_RESPONSE_BYTES", "256")
+    chunks_yielded = 0
+
+    class OversizedByteStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal chunks_yielded
+            for _ in range(50):
+                chunks_yielded += 1
+                yield b"a" * 100
+
+        async def aclose(self):
+            return None
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            stream=OversizedByteStream(),
+            headers={"Content-Type": "application/json"},
+        )
+
+    _install_mock_transport(handler)
+    res = client.post(
+        "/api/v1/evaluate",
+        json=_contract_payload("acid", "acid-quick-Q1", "EXPLAIN"),
+    )
+    assert res.status_code == 502
+    # Stream aborted early right after exceeding 256 bytes instead of reading all 50 chunks!
+    assert chunks_yielded <= 4
 
 
 def test_sec09_enforces_global_rate_limit_and_concurrency_guard(
