@@ -2609,6 +2609,8 @@ summary:focus-visible {
 .document-file, .document-topic { display: grid; gap: 5px; margin: 12px 0; color: #344263; font-weight: 600; }
 .document-file input, .document-topic input { width: 100%; padding: 9px; border: 1px solid #c9d0df; border-radius: 8px; }
 .document-action, .document-extracted button { border: 0; border-radius: 10px; color: white; background: #6756dc; padding: 11px 15px; font-weight: 700; cursor: pointer; }
+.document-action.secondary { background: #f2f1fe; color: #4c3cb7; border: 1px solid #d5cef9; }
+.document-action.secondary:hover { background: #e8e4fd; }
 .document-preview img { display: block; width: 100%; border: 1px solid #d9dcef; border-radius: 12px; }
 .document-preview small { display: block; margin-top: 6px; color: #657088; }
 .document-extracted { margin-top: 18px; padding: 16px; background: #f5f3ff; border-radius: 12px; }
@@ -2929,6 +2931,9 @@ summary:focus-visible {
 }
 
 .document-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 10px 0 14px;
 }
 
@@ -5606,6 +5611,54 @@ summary:focus-visible {
   color: #34415e;
 }
 
+.ws-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #34415e;
+  cursor: pointer;
+}
+
+.ws-inline-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.pre-submit-warning.stacked {
+  justify-content: flex-start;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+.pre-submit-warning.stacked > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.pre-submit-warning.stacked .warning-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.pre-submit-warning.stacked .warning-copy p {
+  margin: 4px 0 0;
+  line-height: 1.5;
+}
+
+.recovery-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
 .plan-checklist {
   margin: 0;
   padding: 0;
@@ -5815,6 +5868,24 @@ summary:focus-visible {
     flex-direction: column;
     align-items: flex-start;
     gap: 12px;
+  }
+
+  .surface-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 10px;
+  }
+
+  .surface-head > div {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  .surface-head .badge {
+    white-space: normal;
+    max-width: 100%;
+    height: auto;
+    line-height: 1.35;
   }
 
   .learn-tabs button {
