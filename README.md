@@ -1,5 +1,17 @@
 # Explain-It · Knowledge Lab
 
+## v3.5 Local AI & RAG Learning Coach (Phase 0~11)
+
+- **Phase 0 선행 보안·데이터 무결성 안정화 (`FIX-01~06`)**: `request.stream()` 기반 실제 스트리밍 요청/응답 바이트 상한(일반 32KB / 색인 4MB -> 즉시 413/502), `SlidingWindowRateLimiter`의 `max_buckets` fail-closed 차단, 브라우저 **Web Locks API(`navigator.locks`) 멀티탭 직렬화**, 6단계 자료 작업 저널(`PENDING~ROLLED_BACK/FAILED`) 및 다중 자료 과목 삭제 Forward Recovery, IndexedDB 근거 조회 5상태(`usableForAiEvaluation`), `SelfCheck` 기준 `(conceptId, questionId, rubricScope, criterionId, criterionVersion)` 스코프 격리를 구현했습니다.
+- **로컬 AI 평가 코치 (Ollama · 외부 유료 API 0원)**: `127.0.0.1:11434` loopback 전용 `OllamaProvider`(`OLLAMA_NO_CLOUD=1`, `follow_redirects=False`, `trust_env=False`, `temperature: 0`, **per-criterion GBNF 키드 JSON 스키마** + OWASP XML 데이터 격리)를 도입했습니다. 기본 모드는 여전히 무비용 체험 모드(`mock`)이며, 로컬 AI 실패 시 외부 Gemini/OpenAI API로 절대 자동 폴백하지 않고 초안을 보존합니다(`AI-09`).
+- **로컬 RAG 파이프라인 (SQLite + BM25 + 벡터 + 선택형 CPU Reranker)**: 사용자가 등록한 PDF/텍스트 강의자료를 127.0.0.1 로컬 SQLite(`LocalDocumentStore`)에 저장하고, 다국어 BM25(한국어 조사 제거·CJK 2-gram·코드 식별자 분할) + Ollama `/api/embed`(`truncate: false`, 차원/NaN/영벡터 검증) + NumPy 코사인 유사도 + RRF(`k=60`) + 선택형 CPU CrossEncoder Reranker(`BAAI/bge-reranker-v2-m3`, `local_files_only=True`, 미설치 시 `hybrid_only` 정직 표기)를 결합했습니다.
+- **사용자 자료 기반 평가 계약 워크플로우 & 투명 실행 추적**: 로컬 AI로 생성한 평가 기준은 반드시 `draft_unapproved` 상태로 시작하며, 사용자가 질문·기준·가중치(합계 100)·필수 항목·연결 청크를 검토·수정한 뒤 확정(`user_reviewed_material` · 공식/교수자 승인 아님)해야만 로컬 AI 평가에 사용됩니다. 13단계 실제 백엔드 `WorkflowEvent`(취소 `asyncio.Task` 실측 보고 포함)와 Opt-in GPU·VRAM 실측 모니터(`nvidia-smi` `shell=False` + Ollama `/api/ps`)를 제공합니다.
+- **RTX 5060 8GB 실측 벤치마크**: 70건 held-out 평가셋 + 20개 다국어 검색 질의에서 `qwen2.5:3b` / `qwen3:4b-instruct-2507-q4_K_M` / `qwen2.5:7b` 및 A/B/C/D 4모드 검색을 실측 검증했습니다(`qwen3:4b` 스키마 `70/70 (100%)`, 판정 일치 `64/70 (91.4%)`, 반복성 `10/10 (100%)`, warm p50 `2.66s`, `106.5 tok/s`, 100% GPU 적재).
+- 자세한 설계·설치·실측 결과는 아래 문서를 참고하세요:
+  - [v3.5 Local AI & RAG 아키텍처 명세 (Mermaid 8종 포함)](docs/13_V3_5_LOCAL_AI_RAG.md)
+  - [v3.5 로컬 AI & RAG 설치·실행 가이드 (RTX 5060 기준)](docs/14_LOCAL_AI_SETUP.md)
+  - [v3.5 로컬 모델 품질·성능 실측 벤치마크 보고서](docs/15_MODEL_BENCHMARK.md)
+
 ## v3.1 보안 · 데이터 무결성 · 아키텍처 안정화 (Task 01~15)
 
 - **서버 권위 평가 계약(SSOT) & 백엔드 보안 강화**: 클라이언트가 임의 질문·루브릭·근거를 전송해 채점 기준을 변조하지 못하도록 `contracts/evaluation_contracts.v1.json`(데이터베이스 4개 개념 53개 계약)을 단일 진실 공급원으로 도입했습니다. FastAPI `/api/v1/evaluate`는 서버 보유 계약으로만 프롬프트를 구성하고, `StrictStr`/`StrictBool`·항목 집합 일치·근거 교차검증(`AND`), `TRUSTED_PROXY_CIDRS` 기반 IP 해석, IP별/전역 Rate Limit, 동시성 제한(`ConcurrencyGuard`), 본문/응답 크기 제한(413/502), 공유 `httpx.AsyncClient` lifespan을 적용합니다.
@@ -12,9 +24,9 @@
 
 | 구분 | 내용 |
 |---|---|
-| **현재 구현 완료 (v3.1)** | 무비용 기본 Mock 모드 · 4과목 32개 개념(DB 4 + AI Agent/LangGraph 22 + 프로그래밍 기초 3 + Spring/OOP 3) · 기존 8개 시연 시나리오 · 선택형 서버 프록시 Live AI(DB 4개 개념, 서버 권위 계약 검증) · 로컬 `pdfjs-dist` PDF/텍스트 추출 & IndexedDB/저널 복구 · 로컬 키워드/문단 근거 검색 · 단계별 자기점검 및 학습 계획 · 큰 글씨/STT/TTS 접근성 |
-| **현재 한계 (필수 고지)** | `PolicyEngine`과 학습 이력은 브라우저(`LocalStorage`/`IndexedDB`)에 보관되므로 **공식 성적/시험 평가 용도로 사용할 수 없습니다**. 등록 자료 근거 검색은 로컬 키워드·문단 매칭이며 의미 기반 RAG가 아닙니다. DB 시연 근거 카드는 승인된 실제 강의 PDF가 아닌 시연용 fixture이며, 교수자 리포트는 가상 29명 + 로컬 기록 합산입니다. 실제 Gemini API 실모델 Smoke Test는 키·비용 승인 부재로 `BLOCKED`입니다. |
-| **향후 계획 (Roadmap)** | 서버 측 `PolicyEngine` 이관 · PostgreSQL 영속화 · 인증/권한 분리 · 다중 인스턴스 분산 Rate Limit(Redis) · 선택형 로컬 LLM(Ollama) 어댑터 · 임베딩/벡터 Hybrid RAG · LangGraph 워크플로우 연동 · 실제 교수자 승인 원문 관리 |
+| **현재 구현 완료 (v3.5)** | 무비용 기본 Mock 모드 · 4과목 32개 개념 · 기존 8개 시연 시나리오 · **로컬 AI 코치 (Ollama loopback + GBNF 키드 스키마 + 외부 유료 API 미사용)** · **로컬 RAG (SQLite + BM25 + 로컬 임베딩 + RRF + 선택형 CPU Reranker)** · **사용자 자료 기반 평가 계약 초안·검토·확정(불변 버전)** · 13단계 실제 실행 이벤트·취소 · Opt-in GPU/VRAM 모니터 · 선택형 Gemini 프록시(DB 4개 개념) · `pdfjs-dist` PDF/텍스트 추출 · Web Locks 멀티탭 직렬화 · 자기점검·학습 계획·접근성 |
+| **현재 한계 (필수 고지)** | `PolicyEngine`과 학습 이력은 브라우저(`LocalStorage`/`IndexedDB`) 및 로컬 단일 PC SQLite에 보관되므로 **공식 성적/시험 평가 용도로 사용할 수 없습니다**. 사용자 확정 자료 계약은 `사용자 검토 기준(공식/교수자 승인 아님)`이며, 소형 로컬 모델(4B/7B)은 권한 사칭 프롬프트 인젝션 4건 중 2건에 취약함이 실측 확인되었습니다([벤치마크 보고서](docs/15_MODEL_BENCHMARK.md)). 이미지 스캔 PDF OCR, 다중 사용자 인증, PostgreSQL/LangGraph 전체 이관, 실제 Gemini API 실모델 Smoke Test(`BLOCKED`)는 범위 밖입니다. |
+| **향후 계획 (Roadmap)** | 서버 측 `PolicyEngine` 이관 · PostgreSQL 영속화 · 인증/권한 분리 · 다중 인스턴스 분산 Rate Limit(Redis) · 규칙/보조모델 기반 프롬프트 인젝션 사전 방어기 · 실제 교수자 승인 원문 관리 · LangGraph 전체 워크플로우 이관 |
 
 ## v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스 (Phase 0~7)
 
@@ -119,5 +131,8 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [v2.1 안정화 및 데이터 신뢰성 개선](docs/10_V2_1_STABILIZATION.md)
 - [v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스](docs/11_V3_PERSONAL_LEARNING.md)
 - [v3.1 보안 · 데이터 무결성 · 아키텍처 안정화 기록](docs/12_V3_1_SECURITY_AND_STABILITY.md)
+- [v3.5 Local AI & RAG 아키텍처 명세 (Mermaid 8종)](docs/13_V3_5_LOCAL_AI_RAG.md)
+- [v3.5 로컬 AI & RAG 설치·실행 가이드](docs/14_LOCAL_AI_SETUP.md)
+- [v3.5 로컬 모델 품질·성능 실측 벤치마크](docs/15_MODEL_BENCHMARK.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.

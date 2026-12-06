@@ -356,3 +356,35 @@
   - 인메모리 Rate Limiter/ConcurrencyGuard는 단일 인스턴스용(향후 다중 인스턴스 배포 시 Redis 등 공유 저장소 필요).
   - 실제 API 키 승인 시 Live AI 실모델 Smoke Test, 이후 Ollama 로컬 어댑터·임베딩 Hybrid RAG·LangGraph 연동으로 확장.
 
+### 2026-12-06 · Explain-It v3.5 Local AI & RAG Learning Coach (Phase 0~11)
+
+- 기준 커밋 / 브랜치: `f18e391ccfd48055607009a06711b04d15dc158b` / `v21_stabilization_and_content_expansion`
+- 상태: **DONE** (단, 외부 유료 Gemini API 실모델 Smoke Test는 무비용 원칙으로 `BLOCKED`, 실사용자 학습 효과 파일럿은 `SKIP`)
+- 신규 파일:
+  - 백엔드 Local AI / RAG / 계약 / 워크플로우 / 모니터링: `apps/api/app/providers/{__init__,base,gemini,ollama}.py`, `apps/api/app/retrieval/{__init__,document_store,embedding,keyword_search,vector_index,reranker,hybrid_search,context_builder}.py`, `apps/api/app/evaluation/{__init__,candidate_validator,local_contracts}.py`, `apps/api/app/workflow/{__init__,events,orchestrator}.py`, `apps/api/app/monitoring/{__init__,gpu,metrics}.py`, `apps/api/app/local_routes.py`
+  - 백엔드 테스트 및 벤치마크: `apps/api/tests/{test_ollama_provider,test_retrieval,test_local_contracts,test_workflow_and_monitoring}.py`, `apps/api/benchmarks/{eval_dataset_v35.json,retrieval_dataset_v35.json,run_benchmark.py,results_rtx5060_v35.json}`
+  - 프론트엔드 안정화·로컬 AI UI·테스트: `apps/web/src/infrastructure/crossTabLock.ts`, `apps/web/src/services/LocalAIService.ts`, `apps/web/src/features/localAi/LocalAiSettingsPanel.tsx`, `apps/web/src/v35_phase0_stability.test.ts`, `apps/web/src/v35_local_ai_ui.test.ts`, `apps/web/e2e/v35_local_ai_rag.spec.ts`
+  - 문서: `docs/13_V3_5_LOCAL_AI_RAG.md`, `docs/14_LOCAL_AI_SETUP.md`, `docs/15_MODEL_BENCHMARK.md`
+- 수정 파일:
+  - 백엔드·설정: `apps/api/app/{main,security,contracts}.py`, `apps/api/tests/test_evaluate.py`, `.env.example`, `.gitignore`
+  - 프론트엔드: `apps/web/src/{types,storage,scenarioEngine,appContext,App,theme.css}`, `apps/web/src/infrastructure/materialStore.ts`, `apps/web/src/services/{learningService,materialOperationService,workspaceService}.ts`, `apps/web/src/features/{evaluationSource,analytics,achievements,review,studyPlan}.ts`, `apps/web/src/features/evidence/SelfCheckPanel.tsx`, `apps/web/src/features/workspace/MaterialManager.tsx`, `apps/web/src/components/{Shell,EvaluationView}.tsx`, `apps/web/src/pages/{GuidePage,SessionPage,HistoryPage,AnalyticsPage}.tsx`, `apps/web/src/v31_data_integrity.test.ts`
+  - 문서: `README.md`, `tasks/{STATUS,BACKLOG}.md`
+- 주요 구현 요약:
+  - **Phase 0 (`FIX-01~06`)**: 스트리밍 요청/응답 바이트 상한(413/502), Rate Limiter `max_buckets` fail-closed, Web Locks 멀티탭 직렬화 및 미지원 환경 안전 읽기전용 폴백, 6단계 저널/다중 자료 과목 삭제 복구, IndexedDB 5상태 근거 조회, `SelfCheck` 기준 5-tuple 스코프 분리.
+  - **Phase 1~8 (백엔드 Local AI & RAG)**: Loopback 전용 `OllamaProvider`(per-criterion GBNF 키드 스키마 + OWASP XML 데이터 격리·후행 보안 리마인더), SQLite `LocalDocumentStore` + `LocalEmbeddingService` + 다국어 BM25 + NumPy 코사인 + RRF + 선택형 CPU `BAAI/bge-reranker-v2-m3`(`local_files_only=True`) + 토큰 예산 `ContextBuilder`, 사용자 자료 계약 초안(`draft_unapproved`)/검토·확정(`user_reviewed_material`, 가중치 합 100·실존 청크·불변 스냅샷), 13단계 `RunEventStore`(실제 `asyncio.Task` 취소 보고), `nvidia-smi`(`shell=False`, 2s 타임아웃, 16KB 상한) + `SystemMetricsTracker`, 14개 로컬 API 엔드포인트 등록.
+  - **Phase 11 (프론트엔드 통합)**: 3-way 모드 스위치(`체험 모드 | 로컬 AI | 실제 AI`, 기본 Mock 유지), `/guide` 로컬 AI 설정 및 Opt-in GPU 모니터, `MaterialManager` 로컬 색인 상태/실행 및 평가 계약 초안·검토·확정 UI, `SessionPage` 실행 취소·13단계 실행 과정 아코디언·오류 복구(`자기점검으로 전환`), `EvaluationView`/`HistoryPage`/`AnalyticsPage`/`review.ts`/`storage.ts`의 `local_ai_user` 출처·모델·계약 버전 완전 분리(`AI-09`, `AI-10`, `CT-07`).
+- 실제 실행 명령 및 최종 검증 결과:
+  - `apps/api` `.\.venv\Scripts\pytest.exe -v`: **PASS (76/76)**
+  - `npm run check:contracts`: **PASS** (53개 서버 권위 계약 일치)
+  - `apps/web` `npm run typecheck`: **PASS** (`tsc -b --noEmit`)
+  - `apps/web` `npm test`: **PASS (150/150)** — 25개 테스트 파일 (`v35_phase0_stability.test.ts` 10건 + `v35_local_ai_ui.test.ts` 5건 포함)
+  - `apps/web` `npm run build` & `npm run check:secrets`: **PASS** (시크릿 0건)
+  - `apps/web` `EXPLAIN_IT_E2E_PREVIEW=1 npm run test:e2e`: **PASS (74/74)** — Chromium Desktop + Mobile (실제 2탭 Chromium Web Locks 동시 자료 등록 `STB-05/06`, 자료 색인→계약 확정→로컬 AI 평가→실행 이벤트→출처 분리, Ollama 503 실패 시 초안 보존·Gemini 0회·자기점검 폴백·GPU `N/A` 포함)
+  - 5개 반응형 폭(`360·390·768·1024·1440px`) × 5라우트 + `360px` 큰 글씨 × 2라우트 = 27매트릭스 시각 QA: **전 구간 가로 넘침 `0px` PASS**, 스크린샷 4종 육안 검수(`GuidePage` 3중 렌더링 버그 및 백틱 오타 발견·즉시 수정 후 재검증).
+  - RTX 5060 8GB 실측 벤치마크 (`benchmarks/run_benchmark.py --split eval`): **PASS** (`docs/15_MODEL_BENCHMARK.md` 및 `results_rtx5060_v35.json` 저장) — `qwen3:4b-instruct-2507-q4_K_M` 스키마 `70/70 (100%)`, 판정 일치 `64/70 (91.4%)`, 반복성 `10/10 (100%)`, warm p50 `2.66s`, `106.5 tok/s`; `qwen2.5:7b` 스키마 `70/70 (100%)`, 판정 일치 `61/70 (87.1%)`, warm p50 `3.56s`, `73.5 tok/s`; `qwen2.5:3b` 스키마 `66/70 (94.3%)`, 판정 일치 `51/70 (72.9%)`, warm p50 `2.20s`, `133.5 tok/s`; 검색 Mode D(`Hybrid + CPU bge-reranker-v2-m3`) Recall@5 `1.000`, MRR `1.000`, nDCG@5 `0.9960`.
+  - 외부 유료 Gemini API 실모델 Smoke Test: **BLOCKED** (무비용 원칙 및 API 키 승인 미확보).
+- 남은 위험 및 다음 작업:
+  - 소형 로컬 모델(4B/7B)의 권한 사칭 프롬프트 인젝션(`2/4` 취약)에 대한 규칙/보조모델 기반 사전 방어기 및 오개념 세분화 재현율(`0.41~0.45`) 개선.
+  - 클라이언트 `PolicyEngine`·단일 PC SQLite/LocalStorage 한계 명시 유지 (향후 공식 성적용 서버 측 `PolicyEngine`·PostgreSQL·인증·LangGraph 이관).
+
+

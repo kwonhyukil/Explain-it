@@ -147,3 +147,18 @@
 | V31-14 | 5~6 | P1 | v3.1 단위·통합·E2E 스위트 및 `Charts.tsx` 정리·5개 뷰포트 시각 QA·문서 정비 | DONE | Vitest 135/135·E2E 68/68·시각 QA 0px PASS |
 | V31-LIVE | - | P3 | 실제 Gemini API 실모델 Smoke Test | BLOCKED | 유료 API 키·비용 승인 미확보 |
 | V31-NEXT | - | P3 | 서버 측 `PolicyEngine` 이관 · PostgreSQL 영속화 · 인증 · Redis 분산 Rate Limit · Ollama · Hybrid RAG · LangGraph | TODO | v3.1 범위 제외 (중장기 로드맵) |
+
+## v3.5 Local AI & RAG Learning Coach (2026-12-06)
+
+| ID | Phase | 우선 | 항목 | 상태 | 비고 |
+|---|---|---|---|---|---|
+| V35-P0 | 0 | P0 | v3.1 잔존 취약점 6건 해결(`FIX-01~06`: 스트리밍 본문/응답 제한, Rate Limiter fail-closed, Web Locks 멀티탭 락, 6단계 저널/과목 삭제 복구, IDB 5상태 근거, SelfCheck 스코프 분리) | DONE | `v35_phase0_stability.test.ts` 10/10 · pytest · 2탭 E2E PASS |
+| V35-P1 | 1 | P0 | Loopback 전용 `OllamaProvider`(per-criterion GBNF 키드 스키마, OWASP 데이터 격리, `OLLAMA_NO_CLOUD=1`, `temperature: 0`) | DONE | `test_ollama_provider.py` 9/9 PASS |
+| V35-P2 | 2~3 | P0 | SQLite `LocalDocumentStore` + `LocalEmbeddingService` + 다국어 BM25 + NumPy 코사인 + Hybrid RRF + 토큰 예산 `ContextBuilder` | DONE | `test_retrieval.py` 6/6 · A/B/C/D 실측 PASS |
+| V35-P3 | 4~5 | P0 | CPU CrossEncoder Reranker(`BAAI/bge-reranker-v2-m3`, `local_files_only=True`, 정직 폴백) + 사용자 자료 평가 계약 초안/검토/확정(불변 버전) | DONE | `test_local_contracts.py` · E2E PASS |
+| V35-P4 | 6~8 | P1 | 13단계 `RunEventStore`(실제 Task 취소), `nvidia-smi` GPU 모니터(`shell=False`), 14개 로컬 API 엔드포인트 | DONE | `test_workflow_and_monitoring.py` 5/5 PASS |
+| V35-P5 | 11 | P0 | 프론트엔드 3-way 모드 스위치, 로컬 AI 설정·GPU 모니터, 자료 색인·계약 확정 UI, 실행 이벤트 뷰어, 출처/모델 분리(`storage.ts` 포함) | DONE | Vitest 150/150 · E2E 74/74 · 시각 QA 0px PASS |
+| V35-P6 | 9 | P0 | RTX 5060 8GB 실측 벤치마크(70건 eval + 10건 dev + 20개 검색 질의 · 3B/4B/7B · A/B/C/D) | DONE | `results_rtx5060_v35.json` · `docs/15_MODEL_BENCHMARK.md` |
+| V35-P7 | 10 | P1 | `.env.example`, `docs/13_V3_5_LOCAL_AI_RAG.md`(Mermaid 8종), `docs/14_LOCAL_AI_SETUP.md`, `docs/15_MODEL_BENCHMARK.md`, `README`/`STATUS`/`BACKLOG` | DONE | 최종 검증 완료 |
+| V35-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test 및 실사용자 파일럿 | BLOCKED / SKIP | 무비용 원칙 · 외부 키 미사용 |
+| V35-NEXT | - | P3 | 소형 모델 프롬프트 인젝션 사전 방어기 · 오개념 재현율 개선 · 서버 측 `PolicyEngine`/PostgreSQL/인증/LangGraph 이관 | TODO | v3.5 후속 과제 |
