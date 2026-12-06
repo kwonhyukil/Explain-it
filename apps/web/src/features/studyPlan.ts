@@ -412,12 +412,108 @@ export interface TodayRecommendation {
   scenarioId: ScenarioId;
 }
 
+export interface SelfCheckCriterionStateRecord {
+  conceptId: string;
+  questionId: string;
+  rubricScope: import("../types").RubricScope;
+  criterionId: string;
+  criterionVersion: string;
+  title: string;
+  status: import("../types").SelfCheckStatus;
+  attemptId: string;
+  sessionId: string;
+  evaluationSource: "self_check";
+  submittedAt: string;
+  legacyDefaultUncertain?: boolean;
+  skipped?: boolean;
+}
+
 /**
- * Unified rule-based Today's Study Recommendation Engine (Task 12 & Task 13).
+ * FIX-06: Tracks self-check review state per criterion `(questionId, rubricScope, criterionId, criterionVersion)`
+ * instead of overwriting the entire concept with only the latest self-check attempt.
+ * Passing `quick_check` NEVER erases an unresolved `full_explanation` criterion unless an explicit mapping exists!
+ */
+export function computeSelfCheckCriterionStates(
+  sessions: LearningSession[],
+  conceptId: string,
+  explicitCriterionMapping?: Record<string, string>,
+): Map<string, SelfCheckCriterionStateRecord> {
+  const entries: {
+    session: LearningSession;
+    attempt: import("../types").Attempt;
+    order: number;
+  }[] = [];
+  let order = 0;
+
+  for (const session of sessions) {
+    if (session.origin === "sample" || session.conceptId !== conceptId) continue;
+    for (const attempt of session.attempts) {
+      if (!isSelfCheckAttempt(attempt) || !attempt.selfCheckItems?.length) {
+        continue;
+      }
+      entries.push({ session, attempt, order: order++ });
+    }
+  }
+
+  entries.sort(
+    (a, b) =>
+      a.attempt.submittedAt.localeCompare(b.attempt.submittedAt) ||
+      a.attempt.stepIndex - b.attempt.stepIndex ||
+      (a.attempt.round ?? 0) - (b.attempt.round ?? 0) ||
+      a.order - b.order,
+  );
+
+  const states = new Map<string, SelfCheckCriterionStateRecord>();
+
+  for (const { session, attempt } of entries) {
+    const questionId =
+      attempt.questionId ??
+      attempt.questionSnapshot?.questionId ??
+      `${conceptId}-${attempt.rubricScope ?? "full_explanation"}`;
+    const rubricScope =
+      attempt.rubricScope ??
+      attempt.questionSnapshot?.rubricScope ??
+      "full_explanation";
+    const defaultVersion =
+      attempt.questionSnapshot?.criteriaVersion ??
+      attempt.questionSnapshot?.rubricVersion ??
+      "v1";
+
+    for (const item of attempt.selfCheckItems ?? []) {
+      const criterionVersion = item.version ?? defaultVersion;
+      const mappedCanonical = explicitCriterionMapping?.[item.criterionId];
+      // Only unify across different question/scope IDs when an explicit mapping exists!
+      const stateKey = mappedCanonical
+        ? `mapped::${mappedCanonical}`
+        : `${questionId}::${rubricScope}::${item.criterionId}::${criterionVersion}`;
+
+      states.set(stateKey, {
+        conceptId,
+        questionId,
+        rubricScope,
+        criterionId: item.criterionId,
+        criterionVersion,
+        title: item.title.split(" — ")[0],
+        status: item.status,
+        attemptId: attempt.id,
+        sessionId: session.id,
+        evaluationSource: "self_check",
+        submittedAt: attempt.submittedAt,
+        legacyDefaultUncertain: item.legacyDefaultUncertain,
+        skipped: Boolean(attempt.selfCheckSkipped) || item.status === "unchecked",
+      });
+    }
+  }
+
+  return states;
+}
+
+/**
+ * Unified rule-based Today's Study Recommendation Engine (Task 12, Task 13 & v3.5 FIX-06).
  * Strict provenance separation:
  * - Unfinished sessions
  * - Live AI verified weaknesses & due reviews
- * - Self-check flagged `needs_review`, `partial`, legacy unverified `partial`, or explicitly skipped/incomplete checks
+ * - Per-criterion self-check flagged `needs_review`, `partial`, legacy unverified `partial`, or explicitly skipped/incomplete checks
  *   (STRICTLY labeled as self-check, NEVER AI misconception!)
  * - Active user study plan goals
  * - Mock experience reviews (separated!)
@@ -477,67 +573,41 @@ export function buildTodayStudyRecommendations(
     });
   }
 
-  // 3. Self-check based review recommendations (needs_review, partial, skipped/unchecked) — NEVER labeled as AI weakness!
-  if (filter !== "live" && filter !== "sample") {
-    const latestSelfCheckByConcept = new Map<
-      string,
-      {
-        submittedAt: string;
-        needsReviewTitles: string[];
-        partialTitles: string[];
-        legacyUncertainCount: number;
-        incompleteSkipped: boolean;
-        sessionId: string;
-      }
-    >();
+  // 3. Per-criterion Self-check review recommendations (FIX-06) — NEVER labeled as AI weakness!
+  if (filter !== "live" && filter !== "local_ai" && filter !== "sample") {
+    const selfCheckConceptIds = new Set<string>();
     for (const s of sessions) {
       if (s.origin === "sample") continue;
-      for (const a of s.attempts) {
-        if (!isSelfCheckAttempt(a) || !a.selfCheckItems?.length) continue;
-        const prev = latestSelfCheckByConcept.get(s.conceptId);
-        if (!prev || a.submittedAt.localeCompare(prev.submittedAt) > 0) {
-          const needsReviewTitles = a.selfCheckItems
-            .filter((item) => item.status === "needs_review")
-            .map((item) => item.title.split(" — ")[0]);
-          const partialTitles = a.selfCheckItems
-            .filter(
-              (item) =>
-                item.status === "partial" && !item.legacyDefaultUncertain,
-            )
-            .map((item) => item.title.split(" — ")[0]);
-          const legacyUncertainCount = a.selfCheckItems.filter(
-            (item) => item.legacyDefaultUncertain,
-          ).length;
-          const hasUnchecked = a.selfCheckItems.some(
-            (item) => item.status === "unchecked",
-          );
-          const incompleteSkipped = Boolean(a.selfCheckSkipped) || hasUnchecked;
-          latestSelfCheckByConcept.set(s.conceptId, {
-            submittedAt: a.submittedAt,
-            needsReviewTitles,
-            partialTitles,
-            legacyUncertainCount,
-            incompleteSkipped,
-            sessionId: s.id,
-          });
-        }
+      if (s.attempts.some((a) => isSelfCheckAttempt(a) && a.selfCheckItems?.length)) {
+        selfCheckConceptIds.add(s.conceptId);
       }
     }
 
-    for (const [conceptId, info] of latestSelfCheckByConcept.entries()) {
+    for (const conceptId of selfCheckConceptIds) {
+      const criterionStates = computeSelfCheckCriterionStates(sessions, conceptId);
+      const records = [...criterionStates.values()];
+      const needsReview = records.filter((r) => r.status === "needs_review");
+      const partials = records.filter(
+        (r) => r.status === "partial" && !r.legacyDefaultUncertain,
+      );
+      const incompleteSkipped = records.filter(
+        (r) => r.skipped || r.status === "unchecked",
+      );
+      const legacyUncertain = records.filter((r) => r.legacyDefaultUncertain);
+
       let reasonText = "";
       let priority = 68;
-      if (info.needsReviewTitles.length > 0) {
-        reasonText = `자기점검에서 '다시 확인 필요'로 표시한 항목(${info.needsReviewTitles[0]})이 있어요.`;
+      if (needsReview.length > 0) {
+        reasonText = `자기점검에서 '다시 확인 필요'로 표시한 항목(${needsReview[0].title}${needsReview.length > 1 ? ` 외 ${needsReview.length - 1}개` : ""})이 있어요.`;
         priority = 74;
-      } else if (info.partialTitles.length > 0) {
-        reasonText = `자기점검에서 '일부 보완 필요'로 표시한 항목(${info.partialTitles[0]})을 다시 정리해 보세요.`;
+      } else if (partials.length > 0) {
+        reasonText = `자기점검에서 '일부 보완 필요'로 표시한 항목(${partials[0].title}${partials.length > 1 ? ` 외 ${partials.length - 1}개` : ""})을 다시 정리해 보세요.`;
         priority = 70;
-      } else if (info.incompleteSkipped) {
+      } else if (incompleteSkipped.length > 0) {
         reasonText =
-          "자기점검을 건너뛰거나 미선택으로 남긴 기록이 있어요. 항목별 이해도를 직접 점검해 보세요.";
+          "자기점검을 건너뛰거나 미선택으로 남긴 항목이 있어요. 항목별 이해도를 직접 점검해 보세요.";
         priority = 66;
-      } else if (info.legacyUncertainCount > 0) {
+      } else if (legacyUncertain.length > 0) {
         reasonText =
           "이전 버전 기본값으로 저장된 자기점검 기록이 있어요. 현재 이해도를 다시 확인해 보세요.";
         priority = 64;

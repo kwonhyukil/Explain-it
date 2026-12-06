@@ -7,6 +7,10 @@ import {
 } from "../data/expandedContent";
 import { isLiveConceptSupported } from "../data/liveRubrics";
 import { generateStableId } from "../infrastructure/id";
+import {
+  assertWorkspaceWriteSafe,
+  withWorkspaceLock,
+} from "../infrastructure/crossTabLock";
 import { deleteMaterialChunks } from "../infrastructure/materialStore";
 import type {
   EvaluationCapability,
@@ -82,6 +86,8 @@ export function readWorkspaceState(): WorkspaceState {
 }
 
 export function writeWorkspaceState(state: WorkspaceState): void {
+  // FIX-03: Refuse unsafe multi-tab LocalStorage writes when Web Locks API is unavailable in a real browser.
+  assertWorkspaceWriteSafe();
   const serialized = JSON.stringify(state);
   try {
     const prev = localStorage.getItem(WORKSPACE_KEY);
@@ -573,33 +579,26 @@ export const workspaceService = {
   },
 
   async deleteSubject(subjectId: string): Promise<WorkspaceState> {
-    const ws = readWorkspaceState();
     if (defaultSubjects.some((s) => s.id === subjectId)) {
       throw new Error("기본 제공 과목은 삭제할 수 없습니다.");
     }
-    const materialsToRemove = ws.materials.filter(
-      (m) => m.subjectId === subjectId,
+    const { deleteSubjectTransaction } = await import(
+      "./materialOperationService"
     );
-    for (const m of materialsToRemove) {
-      await deleteMaterialChunks(m.id);
-    }
-    const removedConceptIds = new Set(
-      ws.customConcepts
-        .filter((c) => c.subjectId === subjectId)
-        .map((c) => c.id),
-    );
-    const next: WorkspaceState = {
-      ...ws,
-      customSubjects: ws.customSubjects.filter((s) => s.id !== subjectId),
-      customConcepts: ws.customConcepts.filter((c) => c.subjectId !== subjectId),
-      materials: ws.materials.filter((m) => m.subjectId !== subjectId),
-      customQuestions: ws.customQuestions.filter(
-        (q) => !removedConceptIds.has(q.conceptId),
-      ),
-      studyPlans: ws.studyPlans.filter((p) => p.subjectId !== subjectId),
-    };
-    writeWorkspaceState(next);
-    return next;
+    const { state } = await deleteSubjectTransaction(subjectId);
+    return state;
+  },
+
+  /** Cross-tab Web Locks serialized workspace mutation helper (FIX-03). */
+  async mutateLocked<T>(
+    mutator: (latest: WorkspaceState) => { next: WorkspaceState; result: T },
+  ): Promise<T> {
+    return withWorkspaceLock(() => {
+      const latest = readWorkspaceState();
+      const { next, result } = mutator(latest);
+      writeWorkspaceState(next);
+      return result;
+    });
   },
 
   createConcept(input: {

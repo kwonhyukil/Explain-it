@@ -14,6 +14,7 @@ import type {
 
 const VALID_SOURCES: EvaluationSource[] = [
   "live_user",
+  "local_ai_user",
   "mock_sample",
   "mock_free_ungraded",
   "self_check",
@@ -46,7 +47,7 @@ export function getAttemptSource(attempt: Attempt): EvaluationSource {
     return "legacy_unverified";
   }
 
-  if (declared === "live_user") {
+  if (declared === "live_user" || declared === "local_ai_user") {
     if (attempt.isSampleAnswer === true) return "legacy_unverified";
     if (
       attempt.verificationStatus === "ungraded_free" ||
@@ -62,7 +63,7 @@ export function getAttemptSource(attempt: Attempt): EvaluationSource {
         : null;
     if (!effectiveLive) return "legacy_unverified";
     if (legacyEval && !isLiveEvalObject(legacyEval)) return "legacy_unverified";
-    return "live_user";
+    return declared;
   }
 
   if (declared === "mock_sample") {
@@ -107,7 +108,7 @@ export function getAttemptSource(attempt: Attempt): EvaluationSource {
  */
 export function getEffectiveEvaluation(attempt: Attempt): Evaluation | null {
   const source = getAttemptSource(attempt);
-  if (source === "live_user") {
+  if (source === "live_user" || source === "local_ai_user") {
     if (isLiveEvalObject(attempt.userEvaluation)) return attempt.userEvaluation;
     if (isLiveEvalObject(attempt.evaluation)) return attempt.evaluation;
     return null;
@@ -141,8 +142,12 @@ export function getFlowEvaluation(attempt: Attempt): Evaluation | null {
 
 export function canUseForLiveAnalytics(attempt: Attempt): boolean {
   const source = getAttemptSource(attempt);
-  if (source !== "live_user") return false;
+  if (source !== "live_user" && source !== "local_ai_user") return false;
   return getEffectiveEvaluation(attempt) !== null;
+}
+
+export function isLocalAiAttempt(attempt: Attempt): boolean {
+  return getAttemptSource(attempt) === "local_ai_user";
 }
 
 export function canUseForDemoAnalytics(attempt: Attempt): boolean {
@@ -238,7 +243,23 @@ export function areAttemptsScoreComparable(
   const srcA = getAttemptSource(before);
   const srcB = getAttemptSource(after);
   if (srcA !== srcB) return false;
-  if (srcA !== "live_user" && srcA !== "mock_sample") return false;
+  if (
+    srcA !== "live_user" &&
+    srcA !== "local_ai_user" &&
+    srcA !== "mock_sample"
+  ) {
+    return false;
+  }
+
+  // CT-07 (Spec 5.2): Never directly compare scores across different models, providers, or contract versions!
+  if (srcA === "live_user" || srcA === "local_ai_user") {
+    if ((before.provider ?? "") !== (after.provider ?? "")) return false;
+    if ((before.modelName ?? "") !== (after.modelName ?? "")) return false;
+    if ((before.contractId ?? "") !== (after.contractId ?? "")) return false;
+    if ((before.contractVersion ?? 0) !== (after.contractVersion ?? 0)) {
+      return false;
+    }
+  }
 
   const evA = getEffectiveEvaluation(before);
   const evB = getEffectiveEvaluation(after);
@@ -316,7 +337,9 @@ export function compareMisconceptionsByCriterion(
   const evB = getEffectiveEvaluation(after);
   if (
     srcA !== srcB ||
-    (srcA !== "live_user" && srcA !== "mock_sample") ||
+    (srcA !== "live_user" &&
+      srcA !== "local_ai_user" &&
+      srcA !== "mock_sample") ||
     !evA ||
     !evB ||
     evA.passed === null ||
@@ -392,6 +415,7 @@ export function getSessionSourceSummary(
   if (session.attempts.length === 0) return "empty";
 
   let hasLive = false;
+  let hasLocalAi = false;
   let hasMockSample = false;
   let hasUngraded = false;
   let hasSelfCheck = false;
@@ -399,13 +423,21 @@ export function getSessionSourceSummary(
   for (const attempt of session.attempts) {
     const src = getAttemptSource(attempt);
     if (src === "live_user") hasLive = true;
+    else if (src === "local_ai_user") hasLocalAi = true;
     else if (src === "mock_sample") hasMockSample = true;
     else if (src === "self_check") hasSelfCheck = true;
     else hasUngraded = true;
   }
 
-  if (hasLive && (hasMockSample || hasUngraded || hasSelfCheck)) return "mixed";
+  const aiPools = (hasLive ? 1 : 0) + (hasLocalAi ? 1 : 0);
+  if (
+    aiPools > 1 ||
+    (aiPools === 1 && (hasMockSample || hasUngraded || hasSelfCheck))
+  ) {
+    return "mixed";
+  }
   if (hasLive) return "live_only";
+  if (hasLocalAi) return "local_ai_only";
   if (hasMockSample) return "mock_only";
   return "ungraded_only";
 }
@@ -448,7 +480,7 @@ function classifyPhaseState(
   const src = getAttemptSource(latest);
   const ev = getEffectiveEvaluation(latest);
 
-  if (src === "live_user") {
+  if (src === "live_user" || src === "local_ai_user") {
     if (!ev || ev.passed === null) return "live_hold";
     if (!isIndependentAttempt(latest)) return "live_sample_assisted";
     return ev.passed ? "live_verified" : "live_failed";
@@ -646,7 +678,9 @@ export function verificationStatusLabel(
 export function sessionSourceSummaryLabel(summary: SessionSourceSummary): string {
   switch (summary) {
     case "live_only":
-      return "실제 AI 평가";
+      return "실제 AI 평가 (Gemini)";
+    case "local_ai_only":
+      return "로컬 AI 평가 (Ollama)";
     case "mock_only":
       return "체험 평가";
     case "mixed":
@@ -663,7 +697,9 @@ export function sessionSourceSummaryLabel(summary: SessionSourceSummary): string
 export function attemptSourceLabel(source: EvaluationSource): string {
   switch (source) {
     case "live_user":
-      return "실제 AI";
+      return "실제 AI (Gemini)";
+    case "local_ai_user":
+      return "로컬 AI (Ollama)";
     case "mock_sample":
       return "체험 예시";
     case "mock_free_ungraded":
@@ -684,7 +720,9 @@ export function attemptMatchesFilter(
   if (filter === "sample") return session.origin === "sample";
   if (session.origin === "sample") return false;
   if (filter === "live") return getAttemptSource(attempt) === "live_user";
-  return getAttemptSource(attempt) !== "live_user";
+  if (filter === "local_ai") return getAttemptSource(attempt) === "local_ai_user";
+  const src = getAttemptSource(attempt);
+  return src !== "live_user" && src !== "local_ai_user";
 }
 
 export function sessionMatchesFilter(
@@ -697,7 +735,13 @@ export function sessionMatchesFilter(
   if (filter === "live") {
     return session.attempts.some((a) => getAttemptSource(a) === "live_user");
   }
+  if (filter === "local_ai") {
+    return session.attempts.some((a) => getAttemptSource(a) === "local_ai_user");
+  }
   // filter === "mock"
   if (session.attempts.length === 0) return true;
-  return session.attempts.some((a) => getAttemptSource(a) !== "live_user");
+  return session.attempts.some((a) => {
+    const src = getAttemptSource(a);
+    return src !== "live_user" && src !== "local_ai_user";
+  });
 }

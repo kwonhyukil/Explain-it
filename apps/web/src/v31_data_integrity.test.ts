@@ -312,7 +312,7 @@ describe("v3.1 Phase 2 — Browser Data Integrity & Persistence (DATA-01 ~ DATA-
     // Re-running recovery is strictly idempotent
     const secondRecovery = await recoverPendingMaterialOperations();
     expect(secondRecovery.recoveredCount).toBe(0);
-    expect(readMaterialOperations()[0].status).toBe("FAILED");
+    expect(readMaterialOperations()[0].status).toBe("ROLLED_BACK");
   });
 
   it("DATA-07: 임시 저장 자료는 영구 LocalStorage 목록에 등록되지 않고 새로고침 시 깨끗이 사라진다", async () => {

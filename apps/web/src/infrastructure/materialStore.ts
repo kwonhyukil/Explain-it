@@ -1,4 +1,5 @@
 import type {
+  EvidenceSearchStatus,
   LearningMaterial,
   MaterialChunk,
   MaterialPersistenceStatus,
@@ -430,48 +431,141 @@ export async function getMaterialChunks(
   return result.chunks;
 }
 
+export interface MaterialChunkSearchLoadResult {
+  status: EvidenceSearchStatus;
+  chunks: MaterialChunk[];
+  /** True ONLY when IndexedDB read succeeded cleanly (never true on cached_partial, idb_error, or temporary_only). */
+  usableForAiEvaluation: boolean;
+  warning?: string;
+  error?: string;
+}
+
+/**
+ * FIX-05: Explicitly separates healthy IDB retrieval, empty retrieval, IDB read errors,
+ * partial in-memory cache fallback, and session-only temporary materials.
+ * Never disguises a partial cache hit during an IDB outage as full healthy retrieval!
+ */
+export async function getAllMaterialChunksWithStatus(
+  filter?: { subjectId?: string; documentIds?: string[] },
+): Promise<MaterialChunkSearchLoadResult> {
+  const applyFilter = (list: MaterialChunk[]) =>
+    list
+      .filter((chunk) => {
+        if (filter?.subjectId && chunk.subjectId !== filter.subjectId) {
+          return false;
+        }
+        if (
+          filter?.documentIds &&
+          filter.documentIds.length > 0 &&
+          !filter.documentIds.includes(chunk.documentId)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          a.documentId.localeCompare(b.documentId) ||
+          a.pageNumber - b.pageNumber ||
+          a.paragraphIndex - b.paragraphIndex,
+      );
+
+  const tempFiltered = applyFilter([...temporaryChunks.values()].flat());
+  let idbChunks: MaterialChunk[] = [];
+  let idbFailed = false;
+  let idbErrorMsg: string | undefined;
+
+  if (forceStorageFailureForTest) {
+    idbFailed = true;
+    idbErrorMsg = "IndexedDB 저장소 조회 중 오류가 발생했습니다.";
+  } else if (!isIndexedDbAvailable()) {
+    idbFailed = true;
+    idbErrorMsg = "브라우저 IndexedDB를 사용할 수 없습니다.";
+  } else {
+    try {
+      idbChunks = applyFilter(await idbGetAllChunks());
+    } catch (err) {
+      idbFailed = true;
+      idbErrorMsg =
+        err instanceof Error
+          ? err.message
+          : "IndexedDB 원문 조회 중 오류가 발생했습니다.";
+    }
+  }
+
+  if (idbFailed) {
+    const cachedFiltered = applyFilter([...persistedCache.values()].flat());
+    const combined: MaterialChunk[] = [...cachedFiltered];
+    const seen = new Set(combined.map((c) => c.chunkId));
+    for (const c of tempFiltered) {
+      if (!seen.has(c.chunkId)) combined.push(c);
+    }
+
+    if (cachedFiltered.length > 0) {
+      return {
+        status: "cached_partial",
+        chunks: combined,
+        usableForAiEvaluation: false,
+        warning:
+          "IndexedDB 조회에 실패해 현재 세션 캐시에 남아 있는 일부 자료만 제한적으로 검색했습니다. 전체 자료 기반 AI 평가 근거로 사용할 수 없습니다.",
+        error: idbErrorMsg,
+      };
+    }
+    if (tempFiltered.length > 0) {
+      return {
+        status: "temporary_only",
+        chunks: tempFiltered,
+        usableForAiEvaluation: false,
+        warning:
+          "임시 이용 자료(세션 메모리)에서만 검색했습니다. 새로고침 시 사라지며 영구 AI 평가 근거로 사용할 수 없습니다.",
+        error: idbErrorMsg,
+      };
+    }
+    return {
+      status: "idb_error",
+      chunks: [],
+      usableForAiEvaluation: false,
+      error: idbErrorMsg ?? "IndexedDB 원문 조회에 실패했습니다.",
+    };
+  }
+
+  // IndexedDB read succeeded cleanly
+  const combined: MaterialChunk[] = [...idbChunks];
+  const seen = new Set(combined.map((c) => c.chunkId));
+  for (const c of tempFiltered) {
+    if (!seen.has(c.chunkId)) combined.push(c);
+  }
+
+  if (idbChunks.length === 0 && tempFiltered.length > 0) {
+    return {
+      status: "temporary_only",
+      chunks: tempFiltered,
+      usableForAiEvaluation: false,
+      warning:
+        "현재 검색 결과는 영구 저장 자료가 아닌 임시 이용 자료 기반입니다.",
+    };
+  }
+
+  if (combined.length === 0) {
+    return {
+      status: "empty",
+      chunks: [],
+      usableForAiEvaluation: true,
+    };
+  }
+
+  return {
+    status: "ok",
+    chunks: combined,
+    usableForAiEvaluation: true,
+  };
+}
+
 export async function getAllMaterialChunks(
   filter?: { subjectId?: string; documentIds?: string[] },
 ): Promise<MaterialChunk[]> {
-  let all: MaterialChunk[] = [];
-  if (isIndexedDbAvailable()) {
-    try {
-      all = await idbGetAllChunks();
-    } catch {
-      all = [...persistedCache.values()].flat();
-    }
-  } else {
-    all = [...persistedCache.values()].flat();
-  }
-
-  // Include active session temporary materials as searchable during the current session only
-  const seen = new Set(all.map((c) => c.chunkId));
-  for (const chunk of [...temporaryChunks.values()].flat()) {
-    if (!seen.has(chunk.chunkId)) {
-      all.push(chunk);
-    }
-  }
-
-  return all
-    .filter((chunk) => {
-      if (filter?.subjectId && chunk.subjectId !== filter.subjectId) {
-        return false;
-      }
-      if (
-        filter?.documentIds &&
-        filter.documentIds.length > 0 &&
-        !filter.documentIds.includes(chunk.documentId)
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .sort(
-      (a, b) =>
-        a.documentId.localeCompare(b.documentId) ||
-        a.pageNumber - b.pageNumber ||
-        a.paragraphIndex - b.paragraphIndex,
-    );
+  const res = await getAllMaterialChunksWithStatus(filter);
+  return res.chunks;
 }
 
 /**

@@ -12,12 +12,14 @@ export type RubricScope =
   | "targeted_review";
 export type EvaluationSource =
   | "live_user"
+  | "local_ai_user"
   | "mock_sample"
   | "mock_free_ungraded"
   | "self_check"
   | "legacy_unverified";
 export type VerificationStatus =
   | "verified_live"
+  | "verified_local_ai"
   | "demo_simulated"
   | "ungraded_free"
   | "self_checked"
@@ -44,12 +46,13 @@ export type DemoFlowStatus =
   | "REVIEW_REQUIRED";
 export type SessionSourceSummary =
   | "live_only"
+  | "local_ai_only"
   | "mock_only"
   | "mixed"
   | "ungraded_only"
   | "sample"
   | "empty";
-export type DataFilter = "all" | "live" | "mock" | "sample";
+export type DataFilter = "all" | "live" | "local_ai" | "mock" | "sample";
 export type SessionStatus =
   | "WAITING_INPUT"
   | "SHOWING_RESULT"
@@ -96,11 +99,33 @@ export type MaterialPersistenceStatus =
   | "failed"
   | "missing_content";
 
+export type OperationStatus =
+  | "PENDING"
+  | "COMMITTED"
+  | "RECOVERY_REQUIRED"
+  | "RECOVERING"
+  | "ROLLED_BACK"
+  | "FAILED";
+
+export interface MaterialOperationSteps {
+  chunksWritten?: boolean;
+  workspaceCommitted?: boolean;
+  chunksDeleted?: boolean;
+  metadataDeleted?: boolean;
+}
+
 export interface MaterialOperation {
   operationId: string;
-  type: "IMPORT" | "DELETE";
+  type: "IMPORT" | "DELETE" | "DELETE_SUBJECT";
   documentId: string;
-  status: "PENDING" | "COMMITTED" | "FAILED";
+  subjectId?: string;
+  targetMaterialIds?: string[];
+  deletedMaterialIds?: string[];
+  status: OperationStatus;
+  steps?: MaterialOperationSteps;
+  ownerTabId?: string;
+  leaseExpiresAt?: string;
+  recoveryAttempts?: number;
   createdConceptIds: string[];
   createdQuestionIds?: string[];
   createdChunkIds: string[];
@@ -108,6 +133,74 @@ export interface MaterialOperation {
   updatedAt: string;
   compensated?: boolean;
   errorMessage?: string;
+}
+
+export type EvidenceSearchStatus =
+  | "ok"
+  | "empty"
+  | "idb_error"
+  | "cached_partial"
+  | "temporary_only";
+
+export type RetrievalExecutionMode =
+  | "hybrid_reranked"
+  | "hybrid_only"
+  | "keyword_only"
+  | "local_keyword"
+  | "retrieval_failed";
+
+export type MaterialIndexStatus =
+  | "NOT_INDEXED"
+  | "INDEXING"
+  | "READY"
+  | "STALE"
+  | "FAILED"
+  | "DELETING";
+
+export interface WorkflowEvent {
+  runId: string;
+  sequence: number;
+  stage: string;
+  stageLabel?: string;
+  status:
+    | "pending"
+    | "running"
+    | "completed"
+    | "failed"
+    | "skipped"
+    | "cancelled";
+  startedAt?: string;
+  finishedAt?: string;
+  elapsedMs?: number;
+  summary?: string;
+}
+
+export interface LocalContractCriterion {
+  id: string;
+  keyword: string;
+  description: string;
+  weight: number;
+  required: boolean;
+  evidenceIds: string[];
+}
+
+export interface LocalEvaluationContract {
+  contractId: string;
+  version: number;
+  conceptId: string;
+  subjectId: string;
+  questionId: string;
+  questionText: string;
+  phase: Phase;
+  rubricId: string;
+  rubricVersion: string;
+  rubricScope: RubricScope;
+  criteria: LocalContractCriterion[];
+  evidenceSnapshotIds: string[];
+  documentVersions: { documentId: string; version: number; contentHash: string }[];
+  trustLevel: "user_reviewed_material";
+  contentHash: string;
+  createdAt: string;
 }
 
 export type MaterialSourceType =
@@ -471,6 +564,16 @@ export interface Attempt {
   submittedAt: string;
   /** Immutable snapshot of question & rubric scope/version at submission time (Task 14). */
   questionSnapshot?: AttemptQuestionSnapshot;
+  /** Provenance metadata for real AI evaluations (Gemini Live vs Ollama Local AI — v3.5 5.2). */
+  provider?: "gemini" | "ollama" | "mock" | "self_check";
+  modelName?: string;
+  modelDigest?: string;
+  contractId?: string;
+  contractVersion?: number;
+  evidenceSnapshotId?: string;
+  policyVersion?: string;
+  retrievalMode?: RetrievalExecutionMode;
+  evaluatedAt?: string;
   /** Self-check checklist results for user-authored or rubric-referenced self-check sessions (never generates AI score). */
   selfCheckItems?: SelfCheckItem[];
   selfCheckCompleted?: boolean;
@@ -492,7 +595,7 @@ export interface Attempt {
 export interface ReviewSessionOptions {
   targetCriterionIds?: string[];
   reviewQuestionId?: string;
-  basisSource?: "live" | "mock_experience";
+  basisSource?: "live" | "local_ai" | "mock_experience";
   reasonText?: string;
 }
 
@@ -525,7 +628,7 @@ export interface LearningSession {
   parentSessionId?: string;
   reviewTargetCriterionIds?: string[];
   reviewQuestionId?: string;
-  reviewBasisSource?: "live" | "mock_experience";
+  reviewBasisSource?: "live" | "local_ai" | "mock_experience";
   reviewReasonText?: string;
   stepIndex: number;
   stepRound?: number;
@@ -588,7 +691,15 @@ export interface ConceptProgress {
     | "응용 통과"
     | "체험 완료";
   verificationStatus?: LearningVerificationStatus;
-  source: "live" | "experience" | "mixed" | "sample" | "self_check" | "unverified" | "none";
+  source:
+    | "live"
+    | "local_ai"
+    | "experience"
+    | "mixed"
+    | "sample"
+    | "self_check"
+    | "unverified"
+    | "none";
   /** Full-explanation mastery percent (null when no full_explanation evaluation exists; NEVER substitutes quick_check). */
   mastery: number | null;
   liveMastery: number | null;

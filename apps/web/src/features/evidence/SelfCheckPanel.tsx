@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { Badge, Button } from "../../components/UiPrimitives";
 import { getCuratedConceptSpec } from "../../data/expandedContent";
-import { getAllMaterialChunks } from "../../infrastructure/materialStore";
+import { getAllMaterialChunksWithStatus } from "../../infrastructure/materialStore";
 import { resolveConcept } from "../../services/workspaceService";
 import type {
   Attempt,
   EvidenceRecord,
+  EvidenceSearchStatus,
   LearningSession,
   RubricScope,
   SelfCheckItem,
@@ -61,13 +62,22 @@ export function SelfCheckPanel({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchRetryTick, setSearchRetryTick] = useState(0);
   const [evidenceItems, setEvidenceItems] = useState<EvidenceRecord[]>([]);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [loadingEvidence, setLoadingEvidence] = useState(false);
-  const coordinatorRef = useRef<LatestSearchCoordinator<EvidenceRecord[]> | null>(
+  const [searchStatus, setSearchStatus] = useState<EvidenceSearchStatus>("ok");
+  const [searchStatusWarning, setSearchStatusWarning] = useState<string | null>(
     null,
   );
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [loadingEvidence, setLoadingEvidence] = useState(false);
+  const coordinatorRef = useRef<
+    LatestSearchCoordinator<{
+      items: EvidenceRecord[];
+      status: EvidenceSearchStatus;
+      warning?: string;
+      error?: string;
+    }> | null
+  >(null);
   if (!coordinatorRef.current) {
-    coordinatorRef.current = new LatestSearchCoordinator<EvidenceRecord[]>();
+    coordinatorRef.current = new LatestSearchCoordinator();
   }
 
   useEffect(() => {
@@ -99,12 +109,12 @@ export function SelfCheckPanel({
 
     void coordinator
       .run(async () => {
-        const chunks = await getAllMaterialChunks({
+        const load = await getAllMaterialChunksWithStatus({
           subjectId: effectiveSubjectId || undefined,
         });
         const res = searchLocalEvidence({
           query: effectiveQuery,
-          chunks,
+          chunks: load.chunks,
           materials: workspace.materials,
           options: {
             subjectId: effectiveSubjectId || undefined,
@@ -115,15 +125,38 @@ export function SelfCheckPanel({
             includeDemoFixtures: false,
           },
         });
-        return res.items;
+        const effectiveStatus: EvidenceSearchStatus =
+          load.status === "idb_error" && res.items.length === 0
+            ? "idb_error"
+            : load.status === "cached_partial"
+              ? "cached_partial"
+              : load.status === "temporary_only"
+                ? "temporary_only"
+                : res.items.length === 0
+                  ? "empty"
+                  : "ok";
+        return {
+          items: res.items,
+          status: effectiveStatus,
+          warning: load.warning,
+          error: load.error,
+        };
       })
       .then((outcome) => {
         if (!mounted || outcome.stale) return;
-        if (outcome.ok) {
-          setEvidenceItems(outcome.data ?? []);
-          setSearchError(null);
+        if (outcome.ok && outcome.data) {
+          setEvidenceItems(outcome.data.items);
+          setSearchStatus(outcome.data.status);
+          setSearchStatusWarning(outcome.data.warning ?? null);
+          setSearchError(
+            outcome.data.status === "idb_error"
+              ? outcome.data.error ?? "IndexedDB 원문 조회에 실패했습니다."
+              : null,
+          );
         } else {
           setEvidenceItems([]);
+          setSearchStatus("idb_error");
+          setSearchStatusWarning(null);
           setSearchError(
             outcome.error ?? "자료 근거를 검색하는 중 오류가 발생했습니다.",
           );
@@ -312,6 +345,22 @@ export function SelfCheckPanel({
           )}
         </div>
         <p className="wizard-note">{LOCAL_SEARCH_DISCLAIMER}</p>
+        {!loadingEvidence &&
+          (searchStatus === "cached_partial" ||
+            searchStatus === "temporary_only") &&
+          searchStatusWarning && (
+            <div className="pre-submit-warning stacked" role="status">
+              <Icon name="alert" size={16} />
+              <div className="warning-copy">
+                <strong>
+                  {searchStatus === "cached_partial"
+                    ? "캐시 기반 제한적 검색 (IndexedDB 조회 오류)"
+                    : "임시 자료 기반 검색 (영구 저장 아님)"}
+                </strong>
+                <p>{searchStatusWarning}</p>
+              </div>
+            </div>
+          )}
         {loadingEvidence ? (
           <p className="wizard-note">관련 원문을 찾는 중...</p>
         ) : searchError ? (
