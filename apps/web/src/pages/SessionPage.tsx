@@ -13,8 +13,10 @@ import {
   statusName,
 } from "../components/UiPrimitives";
 import { getConcept, getScenario, hintsFor } from "../data/catalog";
+import { liveRubricFor } from "../data/liveRubrics";
 import { masterySummary, sessionGrowthSummary } from "../features/achievements";
 import { buildRevisionCoach } from "../features/followUp";
+import { buildReviewRecommendations } from "../features/review";
 import {
   createKoreanRecognizer,
   speakKorean,
@@ -31,19 +33,32 @@ import {
   resolveNextTransition,
 } from "../scenarioEngine";
 import { mockService } from "../services/mockService";
-import type { Phase } from "../types";
+import type { LearningMode, Phase } from "../types";
 
 const SELF_LEVELS = [
-  { label: "전혀 모름", value: 10 },
-  { label: "잘 모름", value: 30 },
-  { label: "보통", value: 50 },
-  { label: "어느 정도", value: 70 },
-  { label: "완벽 이해", value: 90 },
+  { label: "전혀 모르겠어요", value: 10 },
+  { label: "잘 모르겠어요", value: 30 },
+  { label: "보통이에요", value: 50 },
+  { label: "어느 정도 설명 가능", value: 70 },
+  { label: "자신 있게 설명 가능", value: 90 },
+] as const;
+
+const LEARNING_MODE_LABEL: Record<LearningMode, string> = {
+  quick_check: "빠른 이해도 확인",
+  deep: "집중 학습",
+  review: "취약 개념 복습",
+};
+
+const HINT_STAGE_LABELS = [
+  "1단계 · 사고 방향",
+  "2단계 · 핵심 단서",
+  "3단계 · 구체 안내",
 ] as const;
 
 export default function SessionPage() {
   const { sessionId } = useParams();
-  const { state, aiMode, busy, action, start } = useAppContext();
+  const { state, aiMode, setAiMode, busy, error, clearError, action, start } =
+    useAppContext();
   const navigate = useAppNavigate();
   const session = state.sessions.find((s) => s.id === sessionId);
 
@@ -102,11 +117,31 @@ export default function SessionPage() {
   const step = currentStep(session);
   const attempt = latestAttemptForCurrentStep(session);
   const mastery = masterySummary(state.sessions);
+  const reviews = buildReviewRecommendations(state.sessions);
+  const nextReview =
+    reviews.find((r) => r.conceptId !== session.conceptId) ?? reviews[0];
   const growth =
     session.status === "COMPLETED" ? sessionGrowthSummary(session) : null;
   const nextConcept = getConcept(mastery.nextConceptId);
   const canSpeak = supportsSpeechSynthesis();
   const canListen = supportsSpeechRecognition();
+  const learningMode: LearningMode = session.learningMode ?? "deep";
+  const isQuickCheck = learningMode === "quick_check";
+  const totalSteps = isQuickCheck ? 1 : scenario.steps.length;
+  const completedSteps =
+    session.status === "COMPLETED"
+      ? totalSteps
+      : Math.min(
+          totalSteps,
+          session.stepIndex + (session.status === "SHOWING_RESULT" ? 1 : 0),
+        );
+  const progressPercent = Math.round(
+    (completedSteps / Math.max(1, totalSteps)) * 100,
+  );
+  const liveUnsupportedForStep =
+    aiMode === "live" &&
+    Boolean(step) &&
+    !liveRubricFor(session.conceptId, step!.phase);
 
   const previousAttempt =
     step?.phase === "REVISE" ? session.attempts.at(-1) : undefined;
@@ -257,9 +292,13 @@ export default function SessionPage() {
       </div>
 
       <Heading
-        eyebrow={`${getConcept(session.conceptId).course} · ${scenario.title}`}
+        eyebrow={`${getConcept(session.conceptId).course} · ${LEARNING_MODE_LABEL[learningMode]} · ${scenario.title}`}
         title={getConcept(session.conceptId).title}
-        detail={scenario.description}
+        detail={
+          isQuickCheck
+            ? "핵심 질문 1개로 현재 이해 수준을 빠르게 점검합니다."
+            : scenario.description
+        }
         action={
           <Badge
             tone={
@@ -276,41 +315,65 @@ export default function SessionPage() {
         }
       />
 
+      <div className="session-progress-wrap" aria-label="학습 진행률">
+        <div className="session-progress-head">
+          <span>
+            {LEARNING_MODE_LABEL[learningMode]} ·{" "}
+            {session.status === "COMPLETED"
+              ? `${totalSteps}/${totalSteps} 단계 완료`
+              : `${Math.min(session.stepIndex + 1, totalSteps)}/${totalSteps} 단계`}
+          </span>
+          <strong>{progressPercent}%</strong>
+        </div>
+        <div
+          className="mastery-mini-bar"
+          role="progressbar"
+          aria-valuenow={progressPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="세션 진행률"
+        >
+          <i style={{ width: `${progressPercent}%` }} />
+        </div>
+      </div>
+
       {storageError && (
         <div className="global-error" role="alert">
           {storageError}
         </div>
       )}
 
-      <div className="stepper">
-        {(["EXPLAIN", "REVISE", "TRANSFER"] as Phase[]).map((phase, index) => (
-          <div
-            key={phase}
-            className={
-              index === stepNo && session.status !== "COMPLETED"
-                ? "current"
-                : session.attempts.some((a) => a.phase === phase)
-                  ? "done"
-                  : "skipped"
-            }
-          >
-            <span>
-              {session.attempts.some((a) => a.phase === phase) ? (
-                <Icon name="check" size={15} />
-              ) : (
-                index + 1
-              )}
-            </span>
-            <strong>
-              {phaseName[phase]}
-              {index < stepNo &&
-              !session.attempts.some((a) => a.phase === phase)
-                ? " · 건너뜀"
-                : ""}
-            </strong>
-          </div>
-        ))}
-      </div>
+      {!isQuickCheck && (
+        <div className="stepper">
+          {(["EXPLAIN", "REVISE", "TRANSFER"] as Phase[]).map((phase, index) => (
+            <div
+              key={phase}
+              className={
+                index === stepNo && session.status !== "COMPLETED"
+                  ? "current"
+                  : session.attempts.some((a) => a.phase === phase)
+                    ? "done"
+                    : "skipped"
+              }
+            >
+              <span>
+                {session.attempts.some((a) => a.phase === phase) ? (
+                  <Icon name="check" size={15} />
+                ) : (
+                  index + 1
+                )}
+              </span>
+              <strong>
+                {phaseName[phase]}
+                {index < stepNo &&
+                !session.attempts.some((a) => a.phase === phase)
+                  ? " · 건너뜀"
+                  : ""}
+              </strong>
+            </div>
+          ))}
+        </div>
+      )}
 
       {session.status === "PAUSED" ? (
         <div className="status-screen">
@@ -329,57 +392,139 @@ export default function SessionPage() {
             <Icon name="trophy" size={32} />
           </div>
           <div className="celebration-badge">
-            <Badge tone="green">개념 여정 완주</Badge>
+            <Badge tone={growth.isQuickCheck ? "teal" : "green"}>
+              {growth.isQuickCheck
+                ? "빠른 이해도 확인 완료"
+                : `${LEARNING_MODE_LABEL[learningMode]} 완주`}
+            </Badge>
+            <Badge tone="slate">
+              {growth.isLiveEvaluated ? "실제 AI 평가" : "체험 시연 기준"}
+            </Badge>
           </div>
           <h2>학습 여정을 완료했어요</h2>
           <p>
-            <strong>{getConcept(session.conceptId).title}</strong>의 설명부터
-            응용까지 스스로 완주했습니다.
+            <strong>{getConcept(session.conceptId).title}</strong>의{" "}
+            {growth.isQuickCheck
+              ? "핵심 이해도 확인을 마쳤습니다. 응용 검증까지 원하시면 집중 학습으로 이어가 보세요."
+              : "설명부터 교정·응용까지 스스로 완주했습니다."}
           </p>
           <div className="completion-summary" aria-label="이번 학습 성과 요약">
             <div className="completion-stat">
-              <small>점수 변화</small>
+              <small>
+                {growth.sameRubricCompared
+                  ? "동일 기준 점수 변화"
+                  : "최초 설명 결과"}
+              </small>
               <strong>
-                {growth.firstScore === null || growth.finalScore === null
-                  ? "완료"
-                  : `${growth.firstScore}/10 → ${growth.finalScore}/10`}
+                {growth.sameRubricCompared &&
+                growth.firstScore !== null &&
+                growth.finalScore !== null
+                  ? `${growth.firstScore}/10 → ${growth.finalScore}/10`
+                  : growth.firstScore !== null
+                    ? `${growth.firstScore}/10`
+                    : "완료"}
               </strong>
-              {growth.delta !== null && growth.delta > 0 && (
-                <Badge tone="green">+{growth.delta}점 성장!</Badge>
+              {growth.sameRubricCompared &&
+                growth.delta !== null &&
+                growth.delta > 0 && (
+                  <Badge tone="green">+{growth.delta}점 성장!</Badge>
+                )}
+              {!growth.sameRubricCompared && (
+                <span>다른 단계 점수는 단순 합산하지 않아요</span>
               )}
             </div>
             <div className="completion-stat">
-              <small>교정한 오개념</small>
-              <strong>{growth.correctedMisconceptions}건</strong>
-              <span>
+              <small>교정 및 이해 항목</small>
+              <strong>
                 {growth.correctedMisconceptions > 0
-                  ? "스스로 바로잡았어요"
-                  : "오개념 없이 통과"}
+                  ? `오개념 ${growth.correctedMisconceptions}건 교정`
+                  : `이해 확인 ${growth.verifiedItems.length}항목`}
+              </strong>
+              <span>
+                {growth.correctedItems.length > 0
+                  ? `보완: ${growth.correctedItems.slice(0, 2).join(", ")}`
+                  : growth.remainingMisconceptions > 0
+                    ? `미해결 오개념 ${growth.remainingMisconceptions}건 · 교정 필요`
+                    : growth.correctedMisconceptions > 0
+                      ? "스스로 바로잡았어요"
+                      : "오개념 없이 통과"}
               </span>
             </div>
             <div className="completion-stat">
-              <small>응용 검증</small>
+              <small>응용 검증 여부</small>
               <strong>
-                {growth.passedTransferUnassisted ? "도움 없이 통과" : "완료"}
+                {growth.isQuickCheck
+                  ? "미검증 (빠른 확인)"
+                  : growth.passedTransferUnassisted
+                    ? "도움 없이 통과"
+                    : growth.transferPassed
+                      ? "통과"
+                      : "미검증"}
               </strong>
               <span>
-                전체 개념 정복 {mastery.masteredCount}/{mastery.totalConcepts}
+                전체 응용 정복 {mastery.masteredCount}/{mastery.totalConcepts}
               </span>
             </div>
           </div>
+          {!growth.isLiveEvaluated && (
+            <p className="completion-disclaimer">
+              체험 모드에서는 시연 기준 완료 단계와 흐름을 기록하며, 실제 학습
+              성과로 과장하지 않습니다.
+            </p>
+          )}
           <div className="completion-actions">
-            <Button onClick={() => navigate("/analytics")}>
-              학습 분석 보기 <Icon name="arrow" size={16} />
-            </Button>
+            {growth.isQuickCheck ? (
+              <Button
+                onClick={() =>
+                  void start(
+                    session.scenarioId,
+                    session.conceptId,
+                    session.mode,
+                    "deep",
+                  )
+                }
+              >
+                집중 학습으로 이어가기 <Icon name="arrow" size={16} />
+              </Button>
+            ) : nextReview && nextReview.isDue ? (
+              <Button
+                onClick={() =>
+                  void start(
+                    nextReview.scenarioId,
+                    nextReview.conceptId,
+                    "guided",
+                    "review",
+                    nextReview.parentSessionId,
+                  )
+                }
+              >
+                추천 복습: {getConcept(nextReview.conceptId).title}{" "}
+                <Icon name="arrow" size={16} />
+              </Button>
+            ) : (
+              <Button onClick={() => navigate("/analytics")}>
+                학습 분석 보기 <Icon name="arrow" size={16} />
+              </Button>
+            )}
             {mastery.nextConceptId !== session.conceptId && (
               <Button
                 kind="secondary"
-                onClick={() => void start(mastery.nextScenarioId)}
+                onClick={() =>
+                  void start(
+                    mastery.nextScenarioId,
+                    mastery.nextConceptId,
+                    "guided",
+                    "deep",
+                  )
+                }
               >
                 다음 개념 도전: {nextConcept.title}{" "}
                 <Icon name="arrow" size={16} />
               </Button>
             )}
+            <Button kind="ghost" onClick={() => navigate("/analytics")}>
+              학습 분석 보기
+            </Button>
           </div>
           <div className="completed-attempts">
             {session.attempts.map((a, index) => (
@@ -508,12 +653,70 @@ export default function SessionPage() {
                         .map((h, i) => (
                           <div key={h} className="shown">
                             <b>{i + 1}</b>
-                            <span>{h}</span>
+                            <span>
+                              <em className="hint-stage-tag">
+                                {HINT_STAGE_LABELS[i] ?? `${i + 1}단계`}
+                              </em>{" "}
+                              {h}
+                            </span>
                           </div>
                         ))}
                     </div>
                   )}
                 </section>
+              )}
+
+              {liveUnsupportedForStep && (
+                <div className="pre-submit-warning" role="alert">
+                  <Icon name="alert" size={17} />
+                  <div>
+                    <strong>이 개념은 현재 실제 AI 평가를 지원하지 않아요</strong>
+                    <p>
+                      현재 실제 AI는 ACID 트랜잭션과 데이터베이스 인덱스를
+                      지원합니다. 체험 모드로 전환해 시연 흐름을 이어가 보세요.
+                    </p>
+                  </div>
+                  <Button
+                    kind="secondary"
+                    onClick={() => {
+                      setAiMode("mock");
+                      clearError();
+                    }}
+                  >
+                    체험 모드로 전환
+                  </Button>
+                </div>
+              )}
+
+              {error && (
+                <div className="recovery-bar" role="status">
+                  <div>
+                    <strong>
+                      작성한 답변({draft.trim().length}자)은 안전하게 보관 중이에요
+                    </strong>
+                    <small>
+                      오류를 확인한 뒤 다시 시도하거나 체험 모드로 전환할 수
+                      있습니다.
+                    </small>
+                  </div>
+                  <div className="recovery-actions">
+                    <Button
+                      kind="secondary"
+                      disabled={busy || !draft.trim()}
+                      onClick={handleSubmit}
+                    >
+                      다시 시도하기
+                    </Button>
+                    <Button
+                      kind="ghost"
+                      onClick={() =>
+                        void action(session.id, "pause", draft, score)
+                      }
+                    >
+                      저장 후 종료
+                    </Button>
+                  </div>
+                </div>
               )}
 
               <section className="surface editor">
@@ -545,6 +748,12 @@ export default function SessionPage() {
                     <i /> 듣고 있어요. 친구에게 말하듯 천천히 설명해 주세요.
                     {interimVoice && <span> “{interimVoice}”</span>}
                   </div>
+                )}
+                {canListen && !listening && (
+                  <p className="voice-note">
+                    음성 입력은 브라우저 음성 인식 기능을 사용하며 환경에 따라
+                    네트워크 연결이 필요할 수 있습니다.
+                  </p>
                 )}
                 {voiceError && (
                   <div className="char-guide" role="alert">
@@ -750,14 +959,35 @@ export default function SessionPage() {
                           : "진단을 확인했다면 다음 단계로 이동하세요."}
                       </p>
                     </span>
-                    <Button onClick={() => void action(session.id, "continue")}>
-                      {nextTransition?.kind === "RETRY_SAME_STEP"
-                        ? "다시 설명하기"
-                        : nextTransition?.kind === "ADVANCE"
-                          ? "다음 단계로"
-                          : "여정 마치기"}{" "}
-                      <Icon name="arrow" size={16} />
-                    </Button>
+                    <div className="next-bar-actions">
+                      {isQuickCheck && (
+                        <Button
+                          kind="secondary"
+                          onClick={() =>
+                            void start(
+                              session.scenarioId,
+                              session.conceptId,
+                              session.mode,
+                              "deep",
+                            )
+                          }
+                        >
+                          집중 학습으로 이어가기
+                        </Button>
+                      )}
+                      <Button
+                        onClick={() => void action(session.id, "continue")}
+                      >
+                        {isQuickCheck
+                          ? "빠른 진단 마치기"
+                          : nextTransition?.kind === "RETRY_SAME_STEP"
+                            ? "다시 설명하기"
+                            : nextTransition?.kind === "ADVANCE"
+                              ? "다음 단계로"
+                              : "여정 마치기"}{" "}
+                        <Icon name="arrow" size={16} />
+                      </Button>
+                    </div>
                   </div>
                 )}
               </>
