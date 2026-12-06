@@ -156,6 +156,11 @@ class EvaluationContractRegistry:
         bundle = EvaluationContractBundle.model_validate(raw)
         return cls(bundle)
 
+    def get_by_key(
+        self, concept_id: str, question_id: str, phase: str
+    ) -> EvaluationContract | None:
+        return self._by_key.get((concept_id, question_id, phase))
+
     def resolve(
         self,
         *,

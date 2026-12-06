@@ -17,3 +17,4 @@ debug.log
 .qa/
 .git-local/
 apps/web/public/pdfjs/
+apps/api/data/
