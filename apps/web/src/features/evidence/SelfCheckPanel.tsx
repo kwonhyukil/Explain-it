@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { Badge, Button } from "../../components/UiPrimitives";
 import { getCuratedConceptSpec } from "../../data/expandedContent";
@@ -8,20 +8,29 @@ import type {
   Attempt,
   EvidenceRecord,
   LearningSession,
+  RubricScope,
+  SelfCheckItem,
+  SelfCheckStatus,
   WorkspaceState,
 } from "../../types";
+import { LatestSearchCoordinator } from "./latestSearchCoordinator";
 import {
   LOCAL_SEARCH_DISCLAIMER,
   searchLocalEvidence,
 } from "./localEvidenceSearch";
 
-type CheckStatus = "understood" | "partial" | "needs_review";
-
-const STATUS_OPTIONS: { value: CheckStatus; label: string }[] = [
+const STATUS_OPTIONS: { value: Exclude<SelfCheckStatus, "unchecked">; label: string }[] = [
   { value: "understood", label: "충분히 설명함" },
-  { value: "partial", label: "일부 보완" },
+  { value: "partial", label: "일부 보완 필요" },
   { value: "needs_review", label: "다시 확인 필요" },
 ];
+
+const SCOPE_LABELS: Record<RubricScope, string> = {
+  quick_check: "빠른 확인 기준",
+  full_explanation: "전체 설명 기준",
+  transfer: "응용 질문 기준",
+  targeted_review: "맞춤 복습 기준",
+};
 
 export function SelfCheckPanel({
   session,
@@ -50,8 +59,16 @@ export function SelfCheckPanel({
   const [note, setNote] = useState(attempt.selfCheckNote ?? "");
   const [savedNotice, setSavedNotice] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchRetryTick, setSearchRetryTick] = useState(0);
   const [evidenceItems, setEvidenceItems] = useState<EvidenceRecord[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [loadingEvidence, setLoadingEvidence] = useState(false);
+  const coordinatorRef = useRef<LatestSearchCoordinator<EvidenceRecord[]> | null>(
+    null,
+  );
+  if (!coordinatorRef.current) {
+    coordinatorRef.current = new LatestSearchCoordinator<EvidenceRecord[]>();
+  }
 
   useEffect(() => {
     setItems(attempt.selfCheckItems ?? []);
@@ -59,45 +76,86 @@ export function SelfCheckPanel({
     setSavedNotice("");
   }, [attempt.id]);
 
+  // Stable scalar signatures covering all 7 search dependencies without object-reference loops (Task 11)
+  const effectiveSubjectId = session.subjectId ?? concept.subjectId ?? "";
+  const materialsSignature = workspace.materials
+    .map((m) => `${m.id}:${m.version}:${m.updatedAt}:${m.chunkCount}`)
+    .join("|");
+  const documentIdsKey = (
+    session.materialId ? [session.materialId] : concept.linkedMaterialIds ?? []
+  ).join("|");
+  const linkedChunkIdsKey = (concept.linkedChunkIds ?? []).join("|");
+  const effectiveQuery =
+    searchQuery.trim() || `${concept.title} ${attempt.answer.slice(0, 120)}`;
+
   useEffect(() => {
-    let active = true;
-    const runSearch = async () => {
-      setLoadingEvidence(true);
-      try {
+    let mounted = true;
+    const coordinator = coordinatorRef.current!;
+    setLoadingEvidence(true);
+    setSearchError(null);
+
+    const docIds = documentIdsKey ? documentIdsKey.split("|") : undefined;
+    const chunkIds = linkedChunkIdsKey ? linkedChunkIdsKey.split("|") : undefined;
+
+    void coordinator
+      .run(async () => {
         const chunks = await getAllMaterialChunks({
-          subjectId: session.subjectId ?? concept.subjectId,
+          subjectId: effectiveSubjectId || undefined,
         });
-        const query =
-          searchQuery.trim() || `${concept.title} ${attempt.answer.slice(0, 120)}`;
         const res = searchLocalEvidence({
-          query,
+          query: effectiveQuery,
           chunks,
           materials: workspace.materials,
           options: {
-            subjectId: session.subjectId ?? concept.subjectId,
+            subjectId: effectiveSubjectId || undefined,
             conceptId: session.conceptId,
-            documentIds: session.materialId
-              ? [session.materialId]
-              : concept.linkedMaterialIds,
-            linkedChunkIds: concept.linkedChunkIds,
+            documentIds: docIds,
+            linkedChunkIds: chunkIds,
             limit: 5,
             includeDemoFixtures: false,
           },
         });
-        if (active) setEvidenceItems(res.items);
-      } finally {
-        if (active) setLoadingEvidence(false);
-      }
-    };
-    void runSearch();
-    return () => {
-      active = false;
-    };
-  }, [attempt.id, searchQuery, session.materialId, session.conceptId]);
+        return res.items;
+      })
+      .then((outcome) => {
+        if (!mounted || outcome.stale) return;
+        if (outcome.ok) {
+          setEvidenceItems(outcome.data ?? []);
+          setSearchError(null);
+        } else {
+          setEvidenceItems([]);
+          setSearchError(
+            outcome.error ?? "자료 근거를 검색하는 중 오류가 발생했습니다.",
+          );
+        }
+        setLoadingEvidence(false);
+      });
 
-  const setItemStatus = (criterionId: string, status: CheckStatus) => {
-    const next = items.map((item) =>
-      item.criterionId === criterionId ? { ...item, status } : item,
+    return () => {
+      mounted = false;
+      coordinator.invalidate();
+    };
+  }, [
+    attempt.id,
+    attempt.answer,
+    effectiveQuery,
+    materialsSignature,
+    effectiveSubjectId,
+    session.conceptId,
+    concept.title,
+    documentIdsKey,
+    linkedChunkIdsKey,
+    searchRetryTick,
+  ]);
+
+  const setItemStatus = (
+    criterionId: string,
+    status: Exclude<SelfCheckStatus, "unchecked">,
+  ) => {
+    const next: SelfCheckItem[] = items.map((item) =>
+      item.criterionId === criterionId
+        ? { ...item, status, legacyDefaultUncertain: false }
+        : item,
     );
     setItems(next);
     setSavedNotice("");
@@ -107,9 +165,15 @@ export function SelfCheckPanel({
   };
 
   const understoodCount = items.filter((i) => i.status === "understood").length;
+  const partialCount = items.filter((i) => i.status === "partial").length;
   const needsReviewCount = items.filter(
     (i) => i.status === "needs_review",
   ).length;
+  const uncheckedRequiredCount = items.filter(
+    (i) => i.required !== false && i.status === "unchecked",
+  ).length;
+  const hasLegacyUncertain = items.some((i) => Boolean(i.legacyDefaultUncertain));
+  const scopeLabel = SCOPE_LABELS[attempt.rubricScope ?? "full_explanation"];
 
   return (
     <div className="evaluation self-check-view">
@@ -136,17 +200,55 @@ export function SelfCheckPanel({
       <section className="surface ws-card" aria-label="자기점검 체크리스트">
         <div className="surface-head">
           <div>
-            <span className="eyebrow">직접 이해도 점검</span>
+            <span className="eyebrow">
+              직접 이해도 점검 · {scopeLabel} (실제 AI 판정 아님)
+            </span>
             <h2>자기점검 체크리스트</h2>
           </div>
-          <Badge tone="slate">
-            충분함 {understoodCount} · 다시 확인 {needsReviewCount}
+          <Badge tone={uncheckedRequiredCount > 0 ? "amber" : "slate"}>
+            {uncheckedRequiredCount > 0
+              ? `필수 미선택 ${uncheckedRequiredCount}개 · `
+              : ""}
+            충분함 {understoodCount} · 보완 {partialCount} · 다시 확인{" "}
+            {needsReviewCount}
           </Badge>
         </div>
+        {uncheckedRequiredCount > 0 && (
+          <p className="topic-feedback warning" role="status">
+            필수 자기점검 항목 {uncheckedRequiredCount}개가 아직 미선택
+            상태입니다. 항목을 직접 선택해야 교정 필요 여부를 정확히 안내할 수
+            있으며, 미선택 항목은 이해 완료로 처리되지 않습니다.
+          </p>
+        )}
+        {hasLegacyUncertain && (
+          <p className="topic-feedback" role="status">
+            이전 버전 기본값으로 저장된 자기점검 항목이 포함되어 있습니다. 실제
+            이해도에 맞게 다시 선택해 주세요.
+          </p>
+        )}
+        {attempt.selfCheckSkipped && (
+          <p className="topic-feedback warning" role="status">
+            이 답변은 자기점검을 건너뛰어 미완료 상태로 기록되었습니다. 언제든
+            아래 항목을 선택해 점검을 마칠 수 있습니다.
+          </p>
+        )}
         <div className="self-check-list">
           {items.map((item) => (
             <div className="self-check-row" key={item.criterionId}>
-              <p>{item.title}</p>
+              <div>
+                <div className="review-rec-head">
+                  <Badge tone={item.required === false ? "slate" : "violet"}>
+                    {item.required === false ? "선택" : "필수"}
+                  </Badge>
+                  {item.status === "unchecked" && (
+                    <Badge tone="amber">미선택</Badge>
+                  )}
+                  {item.legacyDefaultUncertain && (
+                    <Badge tone="slate">기존 기록 · 재확인 권장</Badge>
+                  )}
+                </div>
+                <p>{item.title}</p>
+              </div>
               <div
                 className="self-check-btns"
                 role="group"
@@ -212,6 +314,20 @@ export function SelfCheckPanel({
         <p className="wizard-note">{LOCAL_SEARCH_DISCLAIMER}</p>
         {loadingEvidence ? (
           <p className="wizard-note">관련 원문을 찾는 중...</p>
+        ) : searchError ? (
+          <div className="pre-submit-warning" role="alert">
+            <Icon name="alert" size={16} />
+            <div>
+              <strong>자료 근거 검색 중 오류가 발생했습니다</strong>
+              <p>{searchError}</p>
+            </div>
+            <Button
+              kind="secondary"
+              onClick={() => setSearchRetryTick((n) => n + 1)}
+            >
+              다시 검색
+            </Button>
+          </div>
         ) : evidenceItems.length > 0 ? (
           <div className="evidence-search-list">
             {evidenceItems.map((ev) => (

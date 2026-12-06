@@ -12,12 +12,16 @@ export function BeforeAfter({
   before,
   after,
   revisionCount,
-  conceptId = "",
+  conceptId,
+  beforeConceptId,
+  afterConceptId,
 }: {
   before: Attempt;
   after: Attempt;
   revisionCount: number;
-  conceptId?: string;
+  conceptId: string;
+  beforeConceptId?: string;
+  afterConceptId?: string;
 }) {
   const beforeUngraded = isUngradedAttempt(before);
   const afterUngraded = isUngradedAttempt(after);
@@ -32,12 +36,16 @@ export function BeforeAfter({
     return null;
   }
 
+  const resolvedBeforeConcept =
+    beforeConceptId ?? before.conceptId ?? conceptId;
+  const resolvedAfterConcept =
+    afterConceptId ?? after.conceptId ?? conceptId;
   const sameSource = getAttemptSource(before) === getAttemptSource(after);
   const comparable = areAttemptsScoreComparable(
     before,
     after,
-    conceptId,
-    conceptId,
+    resolvedBeforeConcept,
+    resolvedAfterConcept,
   );
   const change =
     comparable && beforeEval.total !== null && afterEval.total !== null

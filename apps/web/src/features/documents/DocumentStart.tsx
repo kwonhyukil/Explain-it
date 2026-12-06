@@ -1,13 +1,19 @@
 import { useState } from "react";
 import { sampleDocuments } from "../../data/documents";
+import { useAppNavigate } from "../../navigation";
 
 export function DocumentStart({
   onConcept,
   onStart,
+  selectedSubjectId,
+  onOpenWorkspaceMaterials,
 }: {
   onConcept: (id: string) => void;
   onStart: (id: string) => void;
+  selectedSubjectId?: string;
+  onOpenWorkspaceMaterials?: () => void;
 }) {
+  const navigate = useAppNavigate();
   const [documentId, setDocumentId] = useState<string>(sampleDocuments[0].id);
   const [topic, setTopic] = useState("");
   const [extracted, setExtracted] = useState(false);
@@ -110,9 +116,25 @@ export function DocumentStart({
             >
               샘플 개념 추출 시뮬레이션
             </button>
+            <button
+              type="button"
+              className="document-action secondary"
+              onClick={() => {
+                if (onOpenWorkspaceMaterials) {
+                  onOpenWorkspaceMaterials();
+                } else {
+                  const query = selectedSubjectId
+                    ? `?tab=materials&subject=${encodeURIComponent(selectedSubjectId)}`
+                    : "?tab=materials";
+                  navigate(`/workspace${query}`);
+                }
+              }}
+            >
+              내 강의자료로 학습하기
+            </button>
           </div>
           <label className="document-file">
-            내 PDF 선택 (현재 데모는 샘플 자료만 지원)
+            샘플 영역 파일 확인 (실제 PDF 추출은 위 ‘내 강의자료로 학습하기’ 이용)
             <input
               type="file"
               accept=".pdf,application/pdf"
@@ -124,8 +146,9 @@ export function DocumentStart({
           </label>
           {unsupported && (
             <p className="topic-feedback warning" role="status">
-              {unsupported}: 현재 데모에서는 등록된 샘플 강의자료만 분석 결과를
-              제공합니다.
+              {unsupported}: 이 영역에서는 등록된 샘플 강의자료만 분석 결과를
+              시연합니다. 실제 PDF 텍스트 추출과 등록은 ‘내 강의자료로
+              학습하기’(`/workspace?tab=materials`)에서 바로 진행할 수 있습니다.
             </p>
           )}
         </div>

@@ -7,6 +7,7 @@ import {
   getEvaluationScorePercent,
   isUngradedAttempt,
 } from "../features/evaluationSource";
+import { buildHighlightSegments } from "../features/highlightSegments";
 import {
   speakKorean,
   stopSpeaking,
@@ -24,10 +25,12 @@ const highlightMarker: Record<Verdict, string> = {
 };
 
 export function EvaluationView({
+  conceptId,
   attempt,
   before,
   revisionCount = 1,
 }: {
+  conceptId: string;
   attempt: Attempt;
   before?: Attempt;
   revisionCount?: number;
@@ -324,6 +327,7 @@ export function EvaluationView({
 
       {before && attempt.phase === "REVISE" && (
         <BeforeAfter
+          conceptId={conceptId}
           before={before}
           after={attempt}
           revisionCount={revisionCount}
@@ -352,45 +356,32 @@ export function EvaluationView({
             </Badge>
           </div>
           <p className="answer-copy">
-            {(() => {
-              const marked = e.judgments
-                .filter((j) => j.highlightRange)
-                .sort(
-                  (a, b) => a.highlightRange!.start - b.highlightRange!.start,
+            {buildHighlightSegments(displayAnswerSource, e.judgments).map(
+              (seg) => {
+                if (seg.judgments.length === 0 || !seg.primaryVerdict) {
+                  return <span key={`plain-${seg.start}-${seg.end}`}>{seg.text}</span>;
+                }
+                const primary = seg.judgments[0];
+                const allTitles = seg.judgments.map((j) => j.title).join(", ");
+                const isOverlapped = seg.judgments.length > 1;
+                return (
+                  <button
+                    key={`hl-${seg.start}-${seg.end}-${seg.judgments.map((j) => j.code).join("-")}`}
+                    type="button"
+                    className={`sentence-highlight ${seg.primaryVerdict.toLowerCase()}`}
+                    title={allTitles}
+                    onClick={() => setOpen(primary.code)}
+                    aria-label={`${allTitles} 근거 보기`}
+                  >
+                    <em className="highlight-tag" aria-hidden="true">
+                      {highlightMarker[seg.primaryVerdict]}
+                      {isOverlapped ? `(${seg.judgments.length}) ` : ""}
+                    </em>
+                    {seg.text}
+                  </button>
                 );
-              if (!marked.length) return displayAnswerSource;
-              let cursor = 0;
-              return (
-                <>
-                  {marked.map((j) => {
-                    const range = j.highlightRange!;
-                    if (range.start < cursor) return null;
-                    const beforeText = displayAnswerSource.slice(
-                      cursor,
-                      range.start,
-                    );
-                    cursor = range.end;
-                    return (
-                      <span key={j.code}>
-                        {beforeText}
-                        <button
-                          type="button"
-                          className={`sentence-highlight ${j.verdict.toLowerCase()}`}
-                          onClick={() => setOpen(j.code)}
-                          aria-label={`${j.title} 근거 보기`}
-                        >
-                          <em className="highlight-tag" aria-hidden="true">
-                            {highlightMarker[j.verdict]}
-                          </em>
-                          {displayAnswerSource.slice(range.start, range.end)}
-                        </button>
-                      </span>
-                    );
-                  })}
-                  {displayAnswerSource.slice(cursor)}
-                </>
-              );
-            })()}
+              },
+            )}
           </p>
           {missingItems.map((j) => (
             <div className="missing-note" key={j.code}>

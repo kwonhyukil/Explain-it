@@ -1,3 +1,4 @@
+import { getRubricById } from "../data/rubrics";
 import type {
   Attempt,
   DataFilter,
@@ -219,7 +220,8 @@ export function getEffectiveRubricId(attempt: Attempt): string {
 
 /**
  * Checks whether two attempts can have their scores validly compared as growth (Before -> After).
- * Enforces identical concept, evaluation source, rubricId, rubricVersion, rubricScope, criteria set, and non-null valid scores.
+ * Enforces non-empty identical concept (checked across caller, attempt snapshot, and rubric registry),
+ * evaluation source, rubricId, rubricVersion, rubricScope, criteria set, and non-null valid scores.
  */
 export function areAttemptsScoreComparable(
   before: Attempt,
@@ -227,7 +229,12 @@ export function areAttemptsScoreComparable(
   beforeConceptId: string,
   afterConceptId: string,
 ): boolean {
-  if (beforeConceptId !== afterConceptId) return false;
+  const normBefore = beforeConceptId.trim();
+  const normAfter = afterConceptId.trim();
+  if (!normBefore || !normAfter || normBefore !== normAfter) return false;
+  if (before.conceptId && before.conceptId !== normBefore) return false;
+  if (after.conceptId && after.conceptId !== normAfter) return false;
+
   const srcA = getAttemptSource(before);
   const srcB = getAttemptSource(after);
   if (srcA !== srcB) return false;
@@ -236,10 +243,25 @@ export function areAttemptsScoreComparable(
   const evA = getEffectiveEvaluation(before);
   const evB = getEffectiveEvaluation(after);
   if (!evA || !evB) return false;
-  if (evA.total === null || evB.total === null) return false;
+  if (
+    evA.total === null ||
+    evB.total === null ||
+    !Number.isFinite(evA.total) ||
+    !Number.isFinite(evB.total)
+  ) {
+    return false;
+  }
 
+  const rubricIdA = getEffectiveRubricId(before);
+  const rubricIdB = getEffectiveRubricId(after);
+  if (rubricIdA !== rubricIdB) return false;
   if (evA.rubricVersion !== evB.rubricVersion) return false;
-  if (getEffectiveRubricId(before) !== getEffectiveRubricId(after)) return false;
+
+  // Cross-check rubric registry concept ownership whenever the rubric is registered
+  const defA = getRubricById(rubricIdA);
+  const defB = getRubricById(rubricIdB);
+  if (defA && defA.conceptId !== normBefore) return false;
+  if (defB && defB.conceptId !== normAfter) return false;
 
   const scopeA = getRubricScope(before);
   const scopeB = getRubricScope(after);

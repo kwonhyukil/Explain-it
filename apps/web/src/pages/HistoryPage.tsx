@@ -219,6 +219,7 @@ export default function HistoryPage() {
                     />
                   ) : (
                     <EvaluationView
+                      conceptId={s.conceptId}
                       attempt={selectedEntry.attempt}
                       before={s.attempts.find((item) => item.phase === "EXPLAIN")}
                       revisionCount={

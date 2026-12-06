@@ -115,7 +115,7 @@ export default function LearnPage() {
         title="어떻게 공부해 볼까요?"
         detail={
           aiMode === "live"
-            ? "실제 AI 모드에서는 작성한 ACID·인덱스 설명을 서버 AI가 평가합니다."
+            ? "실제 AI 모드에서는 데이터베이스 기본 4개 개념(ACID · 격리성 · COMMIT/ROLLBACK · 인덱스)의 설명을 서버 AI가 평가합니다."
             : "학습 목적과 개념을 고르면 복잡한 설정 없이 바로 시작할 수 있어요."
         }
       />
@@ -151,11 +151,23 @@ export default function LearnPage() {
                 직접 추출해 개인 학습 자료로 등록할 수 있어요.
               </p>
             </div>
-            <Button onClick={() => navigate("/workspace?tab=materials")}>
-              <Icon name="upload" size={15} /> 내 PDF · 텍스트 등록하기
+            <Button
+              onClick={() =>
+                navigate(
+                  `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
+                )
+              }
+            >
+              <Icon name="upload" size={15} /> 내 강의자료로 학습하기
             </Button>
           </div>
           <DocumentStart
+            selectedSubjectId={activeSubjectId}
+            onOpenWorkspaceMaterials={() =>
+              navigate(
+                `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
+              )
+            }
             onConcept={(id) => void chooseConcept(id)}
             onStart={(conceptId) =>
               void start(

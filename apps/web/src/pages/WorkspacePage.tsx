@@ -85,6 +85,9 @@ export default function WorkspacePage() {
   const [editingConceptId, setEditingConceptId] = useState<string | null>(null);
   const [editConceptTitle, setEditConceptTitle] = useState("");
   const [editConceptQuestion, setEditConceptQuestion] = useState("");
+  const [editCriteriaDraft, setEditCriteriaDraft] = useState<
+    { id?: string; title: string; description: string; required: boolean }[]
+  >([]);
 
   const [wsError, setWsError] = useState("");
 
@@ -102,9 +105,10 @@ export default function WorkspacePage() {
   const switchTab = (next: WorkspaceTab) => {
     setTab(next);
     setWsError("");
-    setSearchParams(next === "subjects" ? {} : { tab: next }, {
-      replace: true,
-    });
+    const nextParams: Record<string, string> = {};
+    if (next !== "subjects") nextParams.tab = next;
+    if (selectedSubjectId) nextParams.subject = selectedSubjectId;
+    setSearchParams(nextParams, { replace: true });
   };
 
   const progress = progressFor(state.sessions, "all", allConcepts);
@@ -231,7 +235,26 @@ export default function WorkspacePage() {
         title: editConceptTitle,
         explainQuestion: editConceptQuestion,
       });
+      const existingCustomQ = workspace.customQuestions.find(
+        (q) =>
+          q.conceptId === editingConceptId && q.scope === "full_explanation",
+      );
+      const validCriteria = editCriteriaDraft.filter((c) => c.title.trim());
+      if (existingCustomQ) {
+        workspaceService.updateCustomQuestion(existingCustomQ.id, {
+          question: editConceptQuestion,
+          criteria: validCriteria.length > 0 ? validCriteria : undefined,
+        });
+      } else if (editConceptQuestion.trim() || validCriteria.length > 0) {
+        workspaceService.createCustomQuestion({
+          conceptId: editingConceptId,
+          scope: "full_explanation",
+          question: editConceptQuestion.trim() || editConceptTitle,
+          criteria: validCriteria,
+        });
+      }
       setEditingConceptId(null);
+      setEditCriteriaDraft([]);
       refreshWorkspace();
     } catch (err) {
       setWsError(err instanceof Error ? err.message : "개념 수정 실패");
@@ -241,7 +264,7 @@ export default function WorkspacePage() {
   return (
     <div className="workspace-page">
       <Heading
-        eyebrow="개인 학습 공간 · v3.0"
+        eyebrow="개인 학습 공간"
         title="나의 학습 공간"
         detail="과목·강의자료·학습 단원·개념과 개인 학습 계획을 한곳에서 관리하고 바로 역설명 학습을 시작할 수 있어요."
         action={
@@ -681,27 +704,102 @@ export default function WorkspacePage() {
                                 <p>{c.description}</p>
                                 {isEditing && (
                                   <div className="ws-inline-edit-box compact">
-                                    <input
-                                      value={editConceptTitle}
-                                      onChange={(e) =>
-                                        setEditConceptTitle(e.target.value)
-                                      }
-                                      aria-label="개념 이름 수정"
-                                    />
-                                    <textarea
-                                      rows={2}
-                                      value={editConceptQuestion}
-                                      onChange={(e) =>
-                                        setEditConceptQuestion(e.target.value)
-                                      }
-                                      aria-label="개념 질문 수정"
-                                    />
-                                    <div className="wizard-actions">
+                                    <label className="ws-field">
+                                      <span>개념 이름</span>
+                                      <input
+                                        value={editConceptTitle}
+                                        onChange={(e) =>
+                                          setEditConceptTitle(e.target.value)
+                                        }
+                                        aria-label="개념 이름 수정"
+                                      />
+                                    </label>
+                                    <label className="ws-field">
+                                      <span>자기설명 질문</span>
+                                      <textarea
+                                        rows={2}
+                                        value={editConceptQuestion}
+                                        onChange={(e) =>
+                                          setEditConceptQuestion(e.target.value)
+                                        }
+                                        aria-label="개념 질문 수정"
+                                      />
+                                    </label>
+                                    <div className="ws-field">
+                                      <span>
+                                        질문별 자기점검 기준 (직접 수정 가능 · AI
+                                        생성 아님)
+                                      </span>
+                                      {editCriteriaDraft.map((crit, idx) => (
+                                        <div
+                                          className="inline-add-row"
+                                          key={crit.id ?? idx}
+                                        >
+                                          <input
+                                            value={crit.title}
+                                            aria-label={`자기점검 기준 ${idx + 1}`}
+                                            placeholder="점검 기준 제목"
+                                            onChange={(e) =>
+                                              setEditCriteriaDraft((prev) =>
+                                                prev.map((item, i) =>
+                                                  i === idx
+                                                    ? {
+                                                        ...item,
+                                                        title: e.target.value,
+                                                        description:
+                                                          e.target.value,
+                                                      }
+                                                    : item,
+                                                ),
+                                              )
+                                            }
+                                          />
+                                          <label className="ws-inline-number">
+                                            <input
+                                              type="checkbox"
+                                              checked={crit.required}
+                                              onChange={(e) =>
+                                                setEditCriteriaDraft((prev) =>
+                                                  prev.map((item, i) =>
+                                                    i === idx
+                                                      ? {
+                                                          ...item,
+                                                          required:
+                                                            e.target.checked,
+                                                        }
+                                                      : item,
+                                                  ),
+                                                )
+                                              }
+                                            />
+                                            <span>필수</span>
+                                          </label>
+                                        </div>
+                                      ))}
                                       <Button
                                         kind="ghost"
                                         onClick={() =>
-                                          setEditingConceptId(null)
+                                          setEditCriteriaDraft((prev) => [
+                                            ...prev,
+                                            {
+                                              title: "",
+                                              description: "",
+                                              required: true,
+                                            },
+                                          ])
                                         }
+                                      >
+                                        <Icon name="plus" size={14} /> 자기점검
+                                        기준 항목 추가
+                                      </Button>
+                                    </div>
+                                    <div className="wizard-actions">
+                                      <Button
+                                        kind="ghost"
+                                        onClick={() => {
+                                          setEditingConceptId(null);
+                                          setEditCriteriaDraft([]);
+                                        }}
                                       >
                                         취소
                                       </Button>
@@ -728,6 +826,19 @@ export default function WorkspacePage() {
                                         setEditConceptTitle(c.title);
                                         setEditConceptQuestion(
                                           c.explainQuestion ?? "",
+                                        );
+                                        const cq = workspace.customQuestions.find(
+                                          (q) =>
+                                            q.conceptId === c.id &&
+                                            q.scope === "full_explanation",
+                                        );
+                                        setEditCriteriaDraft(
+                                          cq?.selfCheckCriteria?.map((sc) => ({
+                                            id: sc.id,
+                                            title: sc.title,
+                                            description: sc.description,
+                                            required: sc.required,
+                                          })) ?? [],
                                         );
                                       }}
                                     >

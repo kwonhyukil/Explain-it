@@ -698,6 +698,7 @@ export default function SessionPage() {
                     />
                   ) : (
                     <EvaluationView
+                      conceptId={session.conceptId}
                       attempt={a}
                       before={session.attempts.find(
                         (item) => item.phase === "EXPLAIN",
@@ -922,8 +923,9 @@ export default function SessionPage() {
                   <div>
                     <strong>이 개념은 현재 실제 AI 평가를 지원하지 않아요</strong>
                     <p>
-                      현재 실제 AI는 ACID 트랜잭션과 데이터베이스 인덱스를
-                      지원합니다. 체험 모드로 전환해 시연 흐름을 이어가 보세요.
+                      현재 실제 AI는 데이터베이스 기본 4개 개념(ACID · 격리성 ·
+                      COMMIT/ROLLBACK · 인덱스)을 지원합니다. 체험 모드로 전환해
+                      시연 흐름을 이어가 보세요.
                     </p>
                   </div>
                   <Button
@@ -1191,7 +1193,7 @@ export default function SessionPage() {
                     : selfCheckMode
                       ? "자기설명 저장 · 제출 후 자료 근거와 자기점검 진행 (실제 AI 점수 미생성)"
                       : aiMode === "live"
-                        ? "실제 AI 평가 · ACID/인덱스 지원"
+                        ? "실제 AI 평가 · 데이터베이스 4개 개념 지원"
                         : "체험 모드 · 예시 진단 시뮬레이션"}
                 </span>
                 <Button disabled={busy || !draft.trim()} onClick={handleSubmit}>
@@ -1231,6 +1233,7 @@ export default function SessionPage() {
                   />
                 ) : (
                   <EvaluationView
+                    conceptId={session.conceptId}
                     attempt={attempt}
                     before={session.attempts.find((a) => a.phase === "EXPLAIN")}
                     revisionCount={
@@ -1251,17 +1254,21 @@ export default function SessionPage() {
                     <span>
                       <small>다음 단계</small>
                       <strong>
-                        {nextTransition?.kind === "RETRY_SAME_STEP"
-                          ? `${phaseName[step?.phase ?? "REVISE"]} 재도전`
-                          : nextTransition?.kind === "ADVANCE" &&
-                              nextTransition.nextPhase
-                            ? phaseName[nextTransition.nextPhase]
-                            : "학습 마무리"}
+                        {nextTransition?.kind === "AWAIT_SELF_CHECK"
+                          ? "필수 자기점검 선택 필요"
+                          : nextTransition?.kind === "RETRY_SAME_STEP"
+                            ? `${phaseName[step?.phase ?? "REVISE"]} 재도전`
+                            : nextTransition?.kind === "ADVANCE" &&
+                                nextTransition.nextPhase
+                              ? phaseName[nextTransition.nextPhase]
+                              : "학습 마무리"}
                       </strong>
                       <p>
-                        {nextTransition?.kind === "RETRY_SAME_STEP"
-                          ? "누락·오개념을 보완해 같은 단계를 다시 설명해 보세요."
-                          : "진단을 확인했다면 다음 단계로 이동하세요."}
+                        {nextTransition?.kind === "AWAIT_SELF_CHECK"
+                          ? `필수 자기점검 항목 ${nextTransition.uncheckedRequiredCount ?? 1}개를 선택해 주세요. '일부 보완 필요' 또는 '다시 확인 필요' 항목이 있으면 교정 단계로 이어집니다.`
+                          : nextTransition?.kind === "RETRY_SAME_STEP"
+                            ? "누락·오개념을 보완해 같은 단계를 다시 설명해 보세요."
+                            : "진단을 확인했다면 다음 단계로 이동하세요."}
                       </p>
                     </span>
                     <div className="next-bar-actions">
@@ -1280,21 +1287,33 @@ export default function SessionPage() {
                           집중 학습으로 이어가기
                         </Button>
                       )}
-                      <Button
-                        onClick={() => void action(session.id, "continue")}
-                      >
-                        {isQuickCheck
-                          ? "빠른 진단 마치기"
-                          : isTargetedReview &&
-                              nextTransition?.kind === "COMPLETE"
-                            ? "맞춤형 복습 마치기"
-                            : nextTransition?.kind === "RETRY_SAME_STEP"
-                              ? "다시 설명하기"
-                              : nextTransition?.kind === "ADVANCE"
-                                ? "다음 단계로"
-                                : "여정 마치기"}{" "}
-                        <Icon name="arrow" size={16} />
-                      </Button>
+                      {nextTransition?.kind === "AWAIT_SELF_CHECK" ? (
+                        <Button
+                          kind="secondary"
+                          onClick={() =>
+                            void action(session.id, "continue_skip_self_check")
+                          }
+                        >
+                          점검 건너뛰고 미완료로 기록{" "}
+                          <Icon name="arrow" size={16} />
+                        </Button>
+                      ) : (
+                        <Button
+                          onClick={() => void action(session.id, "continue")}
+                        >
+                          {isQuickCheck
+                            ? "빠른 진단 마치기"
+                            : isTargetedReview &&
+                                nextTransition?.kind === "COMPLETE"
+                              ? "맞춤형 복습 마치기"
+                              : nextTransition?.kind === "RETRY_SAME_STEP"
+                                ? "다시 설명하기"
+                                : nextTransition?.kind === "ADVANCE"
+                                  ? "다음 단계로"
+                                  : "여정 마치기"}{" "}
+                          <Icon name="arrow" size={16} />
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )}
