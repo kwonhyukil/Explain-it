@@ -219,3 +219,26 @@
   - `npm run build` & `npm run check:secrets`: PASS (`DashboardPage` 9.97 kB → 5.33 kB, 홈 차트 초기 로딩 제거)
   - Playwright E2E (`EXPLAIN_IT_E2E_PREVIEW=1`): PASS 40/40 (Desktop + Mobile 360px)
   - 시각 QA 스크린샷 점검 완료 및 원본 저장소(`C:\Users\YJU\Desktop\Explain-It`) 동기화 완료.
+
+### 2026-12-05 · 포용적 접근성·음성 입출력·쉬운 한글·맞춤형 꼬리 질문 UX 개선 (`inclusive_ux_plan.md`)
+
+- 변경 파일:
+  - 신규 유틸리티·단위 테스트: `apps/web/src/features/accessibility.ts`, `apps/web/src/features/speech.ts`, `apps/web/src/features/speech.test.ts`, `apps/web/src/features/followUp.ts`, `apps/web/src/features/followUp.test.ts`
+  - 전역 셸·UI·페이지: `apps/web/src/App.tsx`, `apps/web/src/components/Icon.tsx`, `apps/web/src/components/Shell.tsx`, `apps/web/src/components/UiPrimitives.tsx`, `apps/web/src/components/EvaluationView.tsx`, `apps/web/src/features/correction/BeforeAfter.tsx`, `apps/web/src/features/documents/DocumentStart.tsx`, `apps/web/src/pages/{DashboardPage,LearnPage,SessionPage,HistoryPage,AnalyticsPage,DemoPage,InstructorDashboard}.tsx`
+  - 스타일·E2E: `apps/web/src/theme.css`, `apps/web/e2e/demo.spec.ts`, `apps/web/e2e/instructor.spec.ts`
+- 구현 요약:
+  - 원클릭 **큰 글씨 모드**(`큰 글씨` / `보통 글씨`, `localStorage` 영속화, `data-text-scale="large"`)와 기본 44px 이상 터치 타깃 적용.
+  - 전 화면의 영어 아이브로우·개발자 용어를 쉬운 한글(`체험 모드 / 실제 AI`, `예시로 익히기 / 직접 써보기`, `채점 기준`, `시연 예시`)로 전면 전환.
+  - 브라우저 내장 0원 한국어 **음성 입력(`말로 입력`, Web Speech API)** 및 **음성 읽기(`문제 듣기`·`질문 듣기`·`진단 결과 듣기`, SpeechSynthesis API)** 추가(미지원 브라우저 자동 숨김).
+  - 자기 교정(`REVISE`) 단계에 직전 오개념/누락 요약과 파인만식 **맞춤형 꼬리 질문** 코치 카드(`buildRevisionCoach`) 신설.
+  - 5단계 큰 자기평가 버튼(기존 슬라이더는 접이식 미세 조절로 분리), 문장 하이라이트 문자 기호(`✓`/`✕`/`?`) 병기, 명시적 `근거 보기`/`닫기` 아코디언 라벨, 홈 성취 칩 탭 상세 배너, 모바일 `≡ 메뉴` 텍스트 버튼 및 하단 4탭 고정 바(`<=680px`), 비활성 제출 버튼 안내 문구 추가.
+- 실제 실행 명령 및 결과:
+  - `npm run typecheck`: PASS (`speech.test.ts` narrowing 오류 1건 수정 후 최종 PASS)
+  - `npm test`: PASS 59/59 (9개 테스트 파일, `speech.test.ts` 2건 + `followUp.test.ts` 3건 포함)
+  - `npm run build` & `npm run check:secrets`: PASS (`index` 401.13 kB, `Charts` 443.76 kB, Vite 500 kB 경고 없음, 번들 시크릿 0건)
+  - Playwright E2E (`EXPLAIN_IT_E2E_PREVIEW=1`): PASS 42/42 (Chromium Desktop + Mobile 360px, 신규 큰 글씨 360px 가로 넘침 0px 검사·성취 배너·맞춤형 꼬리 질문 검증 포함)
+  - 시각 QA 스크린샷 점검: 데스크톱(큰 글씨 홈·진단 결과·교정 코치) 및 모바일 360px(큰 글씨 홈·교정 세션) 5장 육안 점검 후 `중단하고 저장` 줄바꿈, 쉴드 아이콘 축소, 모바일 5단계 버튼 마지막 줄 균형, `keep-all` 한글 줄바꿈 보정 완료(`homeOverflow: 0`, `sessionOverflow: 0`).
+- 미검증 / 남은 위험:
+  - 실제 마이크 환경의 브라우저별 Web Speech API 인식 정확도 및 OS별 한국어 TTS 음성은 실제 단말·브라우저 수동 시험이 필요하다(현재 자동 검증은 API 부재 폴백 및 mocked recognizer 계약 테스트).
+  - 실제 `GEMINI_API_KEY` 기반 실모델 Smoke Test는 키 및 비용 승인 부재로 계속 `BLOCKED`.
+- 다음 작업: 원본 저장소(`C:\Users\YJU\Desktop\Explain-It`) 동기화·검증 완료 후 사용자 요청 시 GitHub 커밋/푸시 진행.
