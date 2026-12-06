@@ -11,6 +11,7 @@ const LearnPage = lazy(() => import("./pages/LearnPage"));
 const HistoryPage = lazy(() => import("./pages/HistoryPage"));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
 const DemoPage = lazy(() => import("./pages/DemoPage"));
+const GuidePage = lazy(() => import("./pages/GuidePage"));
 const InstructorPage = lazy(() => import("./pages/InstructorPage"));
 const SessionPage = lazy(() => import("./pages/SessionPage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
@@ -30,6 +31,7 @@ const router = createBrowserRouter([
       { path: "history", element: <HistoryPage /> },
       { path: "analytics", element: <AnalyticsPage /> },
       { path: "demo", element: <DemoPage /> },
+      { path: "guide", element: <GuidePage /> },
       { path: "instructor", element: <InstructorPage /> },
       { path: "session/:sessionId", element: <SessionPage /> },
       { path: "*", element: <NotFoundPage /> },

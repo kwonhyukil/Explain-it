@@ -1,20 +1,48 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
 import { Badge, Button, Heading } from "../components/UiPrimitives";
 import { getConcept } from "../data/catalog";
 import { rubrics } from "../data/rubrics";
-import { gapData, progressFor, summaryMetrics } from "../features/analytics";
+import {
+  filterSessionsBySource,
+  gapData,
+  progressFor,
+  recurringWeaknesses,
+  summaryMetrics,
+} from "../features/analytics";
+import { buildReviewRecommendations } from "../features/review";
 import { useAppNavigate } from "../navigation";
-import type { Attempt, Phase } from "../types";
+import type { Attempt, DataFilter, Phase, ScenarioId } from "../types";
 
 const Charts = lazy(() => import("../components/Charts"));
 
+const FILTER_TABS: { id: DataFilter; label: string }[] = [
+  { id: "all", label: "전체" },
+  { id: "live", label: "실제 AI" },
+  { id: "mock", label: "체험 기록" },
+  { id: "sample", label: "샘플 이력" },
+];
+
+const SCENARIO_BY_CONCEPT: Record<string, ScenarioId> = {
+  acid: "misconception",
+  isolation: "hold",
+  rollback: "missing",
+  index: "weak_concept",
+};
+
 export default function AnalyticsPage() {
-  const { state, chooseConcept } = useAppContext();
+  const { state, chooseConcept, start } = useAppContext();
   const navigate = useAppNavigate();
-  const progress = progressFor(state.sessions);
-  const metrics = summaryMetrics(state.sessions);
+  const [filter, setFilter] = useState<DataFilter>("all");
+
+  const filteredSessions = filterSessionsBySource(state.sessions, filter);
+  const progress = progressFor(state.sessions, filter);
+  const metrics = summaryMetrics(state.sessions, filter);
+  const reviews = buildReviewRecommendations(state.sessions);
+  const weaknesses = recurringWeaknesses(state.sessions, filter);
+
+  const hasAnyRecord = filteredSessions.some((s) => s.attempts.length > 0);
   const priority = (p: (typeof progress)[number]) =>
     p.status === "판정 보류"
       ? -1
@@ -29,7 +57,8 @@ export default function AnalyticsPage() {
         (p.status === "교정 필요" ? 5 : 0) +
         (p.status === "미시작" ? 1 : 0);
   const weak = [...progress].sort((a, b) => priority(b) - priority(a))[0];
-  const gaps = gapData(state.sessions)
+
+  const gaps = gapData(state.sessions, filter)
     .filter((v) => v.evaluated !== null && v.self !== null)
     .slice(-6)
     .map((v, i) => ({
@@ -37,7 +66,8 @@ export default function AnalyticsPage() {
       self: v.self,
       evaluated: v.evaluated,
     }));
-  const acidAttempts = state.sessions
+
+  const acidAttempts = filteredSessions
     .filter((s) => s.conceptId === "acid")
     .flatMap((s) => s.attempts);
   const lastAcid = (phase: Phase) =>
@@ -56,16 +86,47 @@ export default function AnalyticsPage() {
           : "해당 없음";
   };
 
+  const countBy = (f: DataFilter) =>
+    filterSessionsBySource(state.sessions, f).length;
+
+  const intervalLabel = (days: number) =>
+    days === 0 ? "당일 재학습 권장" : `${days}일 뒤 복습 권장`;
+
   return (
     <>
       <Heading
         eyebrow="학습 분석"
         title="나의 학습 분석"
-        detail="내가 예상한 이해도와 진단 점수의 차이를 살펴보고 집중할 개념을 찾아보세요."
+        detail="실제 AI 평가와 체험·샘플 기록을 구분해 살펴보고, 다음에 복습할 개념을 바로 시작할 수 있어요."
       />
-      <div className="caution">
-        <Icon name="info" size={18} /> 체험 모드의 점수는 시연 예시 기준이며, 샘플 이력과 내 체험 기록은 아래에서 구분해 보여줍니다.
+
+      <div
+        className="filter-pills"
+        role="tablist"
+        aria-label="분석 데이터 출처 필터"
+      >
+        {FILTER_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={filter === tab.id}
+            className={filter === tab.id ? "active" : ""}
+            onClick={() => setFilter(tab.id)}
+          >
+            {tab.label} <b>{countBy(tab.id)}</b>
+          </button>
+        ))}
       </div>
+
+      <div className="caution">
+        <Icon name="info" size={18} /> 실제 AI 평가 점수(
+        {metrics.liveAvg === null ? "기록 없음" : `평균 ${metrics.liveAvg}%`})와
+        체험 시연 점수는 서로 합산하지 않고 분리해 표시합니다.
+        {metrics.ungradedFreeCount > 0 &&
+          ` 미평가 자유 입력 ${metrics.ungradedFreeCount}건은 이해도 통계에서 제외됩니다.`}
+      </div>
+
       <div className="analytics-feature-grid">
         <div className="surface analytics-feature">
           <span className="eyebrow">집중 추천</span>
@@ -73,18 +134,29 @@ export default function AnalyticsPage() {
             <Icon name="target" size={25} />
           </span>
           <h2>지금 집중할 개념</h2>
-          <strong>{getConcept(weak.conceptId).title}</strong>
+          <strong>
+            {hasAnyRecord
+              ? getConcept(weak.conceptId).title
+              : "아직 학습 기록이 없어요"}
+          </strong>
           <p>
-            {weak.status === "판정 보류"
-              ? "근거 검토가 필요합니다."
-              : `오개념 ${weak.misconceptionCount}건 · 핵심 누락 ${weak.missingCoreCount}건을 기준으로 추천합니다.`}
+            {!hasAnyRecord
+              ? "첫 설명을 진행하면 실제 오개념과 누락 항목을 분석해 취약 개념을 추천해 드립니다."
+              : weak.status === "판정 보류"
+                ? "근거 검토가 필요합니다."
+                : `오개념 ${weak.misconceptionCount}건 · 핵심 누락 ${weak.missingCoreCount}건을 기준으로 추천합니다.`}
           </p>
           <Button
             onClick={() => {
+              if (!hasAnyRecord) {
+                navigate("/learn");
+                return;
+              }
               void chooseConcept(weak.conceptId).then(() => navigate("/learn"));
             }}
           >
-            학습하러 가기 <Icon name="arrow" size={16} />
+            {hasAnyRecord ? "이 개념 학습하기" : "학습 시작하기"}{" "}
+            <Icon name="arrow" size={16} />
           </Button>
         </div>
         <div className="surface analytics-feature">
@@ -95,14 +167,112 @@ export default function AnalyticsPage() {
           <h2>나의 학습 활동</h2>
           <strong>{metrics.totalAttempts}개 답변 기록</strong>
           <p>
-            {metrics.completed}개 여정 완료 · {metrics.active}개 진행 중. 이
-            기기에 저장된 기록 기준입니다.
+            {metrics.completed}개 여정 완료 · {metrics.active}개 진행 중 · 실제
+            AI 채점 {metrics.liveAttemptCount}건
           </p>
           <Button kind="secondary" onClick={() => navigate("/history")}>
             기록 살펴보기 <Icon name="arrow" size={16} />
           </Button>
         </div>
       </div>
+
+      <section className="surface review-schedule-card" aria-label="복습 권장 일정">
+        <div className="surface-head">
+          <div>
+            <span className="eyebrow">규칙 기반 복습 추천 · MVP</span>
+            <h2>다음 복습 권장 개념</h2>
+          </div>
+          <Badge tone="slate">당일 · 1일 · 3일 · 7일 규칙</Badge>
+        </div>
+        {reviews.length > 0 ? (
+          <div className="review-rec-list">
+            {reviews.map((rec) => (
+              <div className="review-rec-row" key={rec.conceptId}>
+                <div>
+                  <div className="review-rec-head">
+                    <strong>{getConcept(rec.conceptId).title}</strong>
+                    <Badge tone={rec.basis === "live" ? "green" : "amber"}>
+                      {rec.basis === "live" ? "실제 AI 기준" : "체험용 복습"}
+                    </Badge>
+                    <Badge tone={rec.isDue ? "violet" : "slate"}>
+                      {intervalLabel(rec.intervalDays)}
+                    </Badge>
+                  </div>
+                  <p>{rec.reasonText}</p>
+                </div>
+                <Button
+                  kind="secondary"
+                  onClick={() =>
+                    void start(
+                      rec.scenarioId,
+                      rec.conceptId,
+                      "guided",
+                      "review",
+                      rec.parentSessionId,
+                    )
+                  }
+                >
+                  복습하기 <Icon name="arrow" size={14} />
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="review-empty-inline">
+            사용자 체험 기록이 쌓이면 미해결 오개념·핵심 누락·권장 복습일 순으로
+            복습 일정을 안내해 드립니다. (샘플 이력은 자동 제외)
+          </p>
+        )}
+      </section>
+
+      {weaknesses.length > 0 && (
+        <section className="surface weakness-section" aria-label="반복 오개념과 누락 항목">
+          <div className="surface-head">
+            <div>
+              <span className="eyebrow">보완 포인트</span>
+              <h2>반복 발생한 오개념 · 누락 개념</h2>
+            </div>
+            <Badge tone="amber">{weaknesses.length}개 항목</Badge>
+          </div>
+          <div className="weakness-list">
+            {weaknesses.slice(0, 5).map((item) => (
+              <div
+                className="weakness-row"
+                key={`${item.conceptId}-${item.code}-${item.verdict}`}
+              >
+                <div>
+                  <div className="review-rec-head">
+                    <Badge
+                      tone={item.verdict === "MISCONCEPTION" ? "amber" : "slate"}
+                    >
+                      {item.verdict === "MISCONCEPTION" ? "오개념" : "누락"} ·{" "}
+                      {item.count}회
+                    </Badge>
+                    <strong>
+                      {getConcept(item.conceptId).title} — {item.title}
+                    </strong>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() =>
+                    void start(
+                      SCENARIO_BY_CONCEPT[item.conceptId] ?? "misconception",
+                      item.conceptId,
+                      "guided",
+                      "review",
+                    )
+                  }
+                >
+                  해당 개념 복습하기 <Icon name="arrow" size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className="analytics-charts">
         <section className="surface">
           <div className="surface-head">
@@ -110,7 +280,11 @@ export default function AnalyticsPage() {
               <span className="eyebrow">개념별 이해도</span>
               <h2>최초 독립 설명 점수</h2>
             </div>
-            <Badge tone="slate">시연 예시 · 미학습 제외</Badge>
+            <Badge tone="slate">
+              {filter === "live"
+                ? "실제 AI 기준 · 미학습 제외"
+                : "미학습 · 보류 제외"}
+            </Badge>
           </div>
           <div className="chart bar">
             <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}>
@@ -118,7 +292,7 @@ export default function AnalyticsPage() {
                 kind="concept"
                 data={progress.map((p) => ({
                   name: getConcept(p.conceptId).title,
-                  value: p.mastery,
+                  value: filter === "live" ? p.liveMastery : p.mastery,
                 }))}
               />
             </Suspense>
@@ -163,41 +337,65 @@ export default function AnalyticsPage() {
         </div>
       </div>
       <div className="progress-grid">
-        {progress.map((p) => (
-          <div className="progress-card" key={p.conceptId}>
-            <span className={`concept-icon ${getConcept(p.conceptId).accent}`}>
-              {getConcept(p.conceptId).code}
-            </span>
-            <Badge
-              tone={
-                p.status === "응용 통과"
-                  ? "green"
-                  : p.status === "판정 보류"
-                    ? "slate"
-                    : p.status === "교정 필요"
-                      ? "amber"
-                      : "violet"
-              }
-            >
-              {p.status}
-            </Badge>
-            <strong>{getConcept(p.conceptId).title}</strong>
-            <small>
-              {p.source === "sample"
-                ? "샘플 이력"
-                : p.source === "experience"
-                  ? "체험 기록"
-                  : "기록 없음"}
-            </small>
-            <div className="progress-track">
-              <i style={{ width: `${p.mastery ?? 0}%` }} />
+        {progress.map((p) => {
+          const scoreShown = filter === "live" ? p.liveMastery : p.mastery;
+          const matchingRec = reviews.find((r) => r.conceptId === p.conceptId);
+          return (
+            <div className="progress-card" key={p.conceptId}>
+              <span className={`concept-icon ${getConcept(p.conceptId).accent}`}>
+                {getConcept(p.conceptId).code}
+              </span>
+              <Badge
+                tone={
+                  p.status === "응용 통과"
+                    ? "green"
+                    : p.status === "판정 보류"
+                      ? "slate"
+                      : p.status === "교정 필요"
+                        ? "amber"
+                        : "violet"
+                }
+              >
+                {p.status}
+              </Badge>
+              <strong>{getConcept(p.conceptId).title}</strong>
+              <small>
+                {p.source === "live"
+                  ? "실제 AI 평가"
+                  : p.source === "sample"
+                    ? "샘플 이력"
+                    : p.source === "experience"
+                      ? "체험 기록"
+                      : "미학습"}
+              </small>
+              <div className="progress-track">
+                <i style={{ width: `${scoreShown ?? 0}%` }} />
+              </div>
+              <small>
+                {scoreShown === null
+                  ? "미검증"
+                  : `최초 설명 ${scoreShown}%`}{" "}
+                · 답변 {p.attempts}회
+              </small>
+              <button
+                type="button"
+                className="progress-card-cta"
+                onClick={() =>
+                  void start(
+                    SCENARIO_BY_CONCEPT[p.conceptId] ?? "misconception",
+                    p.conceptId,
+                    "guided",
+                    p.attempts > 0 ? "review" : "deep",
+                    matchingRec?.parentSessionId,
+                  )
+                }
+              >
+                {p.attempts > 0 ? "이 개념 복습하기" : "학습 시작하기"}{" "}
+                <Icon name="arrow" size={14} />
+              </button>
             </div>
-            <small>
-              {p.mastery === null ? "미검증" : `최초 설명 ${p.mastery}%`} ·
-              답변 {p.attempts}회
-            </small>
-          </div>
-        ))}
+          );
+        })}
       </div>
       <section className="surface matrix-section">
         <div className="surface-head">

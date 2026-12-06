@@ -23,8 +23,14 @@ const studentLinks: NavItem[] = [
 
 const toolLinks: NavItem[] = [
   {
+    href: "/guide",
+    name: "이용 방법 · 설정",
+    shortName: "설정",
+    icon: "info",
+  },
+  {
     href: "/demo",
-    name: "시연 시나리오",
+    name: "시연 도구",
     shortName: "시연",
     icon: "spark",
     badge: "8",
