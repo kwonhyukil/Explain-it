@@ -13,7 +13,7 @@ import {
 import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
 import { mockService } from "./services/mockService";
-import type { ScenarioId } from "./types";
+import type { LearningMode, ScenarioId } from "./types";
 
 export default function App() {
   const path = usePath();
@@ -26,12 +26,26 @@ export default function App() {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [aiMode, setAiMode] = useState<AiMode>("mock");
+  const [aiMode, setAiModeState] = useState<AiMode>("mock");
+  const [modeSwitchNotice, setModeSwitchNotice] = useState("");
   const [textScale, setTextScale] = useState<TextScale>(() => readTextScale());
 
   useEffect(() => {
     applyTextScale(textScale);
   }, [textScale]);
+
+  const setAiMode = (next: AiMode) => {
+    setAiModeState((prev) => {
+      if (prev !== next && path.startsWith("/session/")) {
+        setModeSwitchNotice(
+          next === "live"
+            ? "진행 중인 학습에서 '실제 AI' 모드로 전환했어요. 이전 체험 모드 기록과 실제 AI 평가 점수는 같은 성장 지표로 합산하지 않습니다."
+            : "진행 중인 학습에서 '체험 모드'로 전환했어요. 이후 제출은 시연용 예시 진단으로 안내되며 실제 이해도 통계에는 포함되지 않습니다.",
+        );
+      }
+      return next;
+    });
+  };
 
   const toggleTextScale = () => {
     setTextScale((prev) => {
@@ -51,13 +65,23 @@ export default function App() {
     id: ScenarioId,
     conceptId?: string,
     mode: "guided" | "free" = "guided",
+    learningMode: LearningMode = "deep",
+    parentSessionId?: string,
   ) => {
     try {
-      const s = await mockService.startSession(id, conceptId, mode);
+      setError("");
+      setModeSwitchNotice("");
+      const s = await mockService.startSession(
+        id,
+        conceptId,
+        mode,
+        learningMode,
+        parentSessionId,
+      );
       await refresh();
       navigate(`/session/${s.id}`);
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -73,6 +97,8 @@ export default function App() {
 
   const reset = async () => {
     await mockService.reset();
+    setError("");
+    setModeSwitchNotice("");
     await refresh();
     navigate("/");
   };
@@ -141,7 +167,13 @@ export default function App() {
     state,
     aiMode,
     setAiMode,
+    textScale,
+    toggleTextScale,
     busy,
+    error,
+    clearError: () => setError(""),
+    modeSwitchNotice,
+    clearModeSwitchNotice: () => setModeSwitchNotice(""),
     start,
     chooseScenario,
     chooseConcept,
@@ -164,6 +196,19 @@ export default function App() {
         <div className="live-notice" role="status">
           실제 AI 모드: 작성한 답변이 서버를 통해 AI로 전달됩니다. 개인정보는
           입력하지 마세요.
+        </div>
+      )}
+      {modeSwitchNotice && (
+        <div className="mode-switch-banner" role="status">
+          <Icon name="info" size={16} />
+          <span>{modeSwitchNotice}</span>
+          <button
+            type="button"
+            onClick={() => setModeSwitchNotice("")}
+            aria-label="안내 닫기"
+          >
+            <Icon name="close" size={14} />
+          </button>
         </div>
       )}
       {error && (

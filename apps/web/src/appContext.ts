@@ -1,16 +1,25 @@
 import { useOutletContext } from "react-router";
+import type { TextScale } from "./features/accessibility";
 import type { AiMode } from "./services/learningService";
-import type { DemoState, ScenarioId } from "./types";
+import type { DemoState, LearningMode, ScenarioId } from "./types";
 
 export interface AppOutletContext {
   state: DemoState;
   aiMode: AiMode;
   setAiMode: (mode: AiMode) => void;
+  textScale: TextScale;
+  toggleTextScale: () => void;
   busy: boolean;
+  error: string;
+  clearError: () => void;
+  modeSwitchNotice: string;
+  clearModeSwitchNotice: () => void;
   start: (
     id: ScenarioId,
     conceptId?: string,
     mode?: "guided" | "free",
+    learningMode?: LearningMode,
+    parentSessionId?: string,
   ) => Promise<void>;
   chooseScenario: (id: ScenarioId) => Promise<void>;
   chooseConcept: (id: string) => Promise<void>;

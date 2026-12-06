@@ -9,7 +9,8 @@ import {
 } from "../components/UiPrimitives";
 import { concepts, getConcept, getScenario, scenarios } from "../data/catalog";
 import { masterySummary } from "../features/achievements";
-import { progressFor } from "../features/analytics";
+import { progressFor, sessionSourceKind } from "../features/analytics";
+import { buildReviewRecommendations } from "../features/review";
 import { useAppNavigate } from "../navigation";
 import type { ScenarioId } from "../types";
 
@@ -36,8 +37,17 @@ export default function DashboardPage() {
   );
   const progress = progressFor(state.sessions);
   const mastery = masterySummary(state.sessions);
+  const reviewList = buildReviewRecommendations(state.sessions);
+  const topReview = reviewList[0] ?? null;
+  const weakConcepts = reviewList.filter(
+    (r) =>
+      r.reasonKind === "MISCONCEPTION" ||
+      r.reasonKind === "MISSING_CORE" ||
+      r.reasonKind === "TRANSFER_FAILED",
+  );
   const active = state.sessions.find((s) => s.id === state.activeSessionId);
-  const isFirstVisit = mastery.experiencedCount === 0;
+  const userSessions = state.sessions.filter((s) => s.origin !== "sample");
+  const isFirstVisit = userSessions.length === 0;
   const masteryPercent = Math.round(
     (mastery.masteredCount / mastery.totalConcepts) * 100,
   );
@@ -45,68 +55,259 @@ export default function DashboardPage() {
     (m) => m.id === selectedMilestoneId,
   );
 
+  const sourceLabel = (s: (typeof state.sessions)[number]) => {
+    const kind = sessionSourceKind(s);
+    return kind === "live"
+      ? "실제 AI"
+      : kind === "sample"
+        ? "샘플"
+        : "체험 기록";
+  };
+
   return (
     <div className="home-stack">
-      <section className="hero hero-compact">
-        <div className="hero-copy">
-          <Badge tone="light">
-            {isFirstVisit ? "✦ 3분 역설명 학습" : "✦ 오늘의 추천 학습"}
-          </Badge>
-          <h1>
-            AI에게 답을 묻기 전에, <em>내 말로 설명해 보세요.</em>
-          </h1>
-          <div className="hero-flow" aria-label="3단계 학습 순서">
-            <span>
-              <b>1</b> 내 말로 설명
-            </span>
-            <Icon name="chevron" size={14} />
-            <span>
-              <b>2</b> 근거 진단·교정
-            </span>
-            <Icon name="chevron" size={14} />
-            <span>
-              <b>3</b> 새 상황 응용
-            </span>
-          </div>
-          <div className="hero-actions">
-            <Button
-              onClick={() =>
-                active
-                  ? navigate(`/session/${active.id}`)
-                  : void start(
-                      isFirstVisit ? "misconception" : mastery.nextScenarioId,
-                    )
-              }
-            >
-              {active
-                ? "이어서 학습하기"
-                : isFirstVisit
-                  ? "학습 시작하기"
-                  : `${getConcept(mastery.nextConceptId).title} 도전하기`}{" "}
-              <Icon name="arrow" size={17} />
-            </Button>
-            <button
-              type="button"
-              className="hero-secondary"
-              onClick={() => navigate("/learn?tab=document")}
-            >
-              강의자료로 시작
-            </button>
-          </div>
-        </div>
-      </section>
+      {isFirstVisit ? (
+        <>
+          <section className="hero hero-compact">
+            <div className="hero-copy">
+              <Badge tone="light">✦ 역설명 개념 검증</Badge>
+              <h1>
+                이해했다고 생각한 개념, <em>정말 설명할 수 있나요?</em>
+              </h1>
+              <p className="hero-sub">
+                내 말로 설명하고, 부족한 개념을 찾아 교정해 보세요.
+              </p>
+              <div className="hero-flow" aria-label="3단계 학습 순서">
+                <span>
+                  <b>1</b> 내 말로 설명
+                </span>
+                <Icon name="chevron" size={14} />
+                <span>
+                  <b>2</b> 진단·교정
+                </span>
+                <Icon name="chevron" size={14} />
+                <span>
+                  <b>3</b> 새 상황 응용
+                </span>
+              </div>
+              <div className="hero-actions">
+                <Button
+                  onClick={() =>
+                    void start("misconception", "acid", "guided", "deep")
+                  }
+                >
+                  학습 시작하기 <Icon name="arrow" size={17} />
+                </Button>
+                <button
+                  type="button"
+                  className="hero-secondary"
+                  onClick={() =>
+                    void start("misconception", "acid", "guided", "quick_check")
+                  }
+                >
+                  예시로 체험하기
+                </button>
+              </div>
+            </div>
+          </section>
 
-      <section className="growth-strip" aria-label="나의 학습 성장">
+          <section aria-label="학습 방식 선택">
+            <div className="section-heading tight">
+              <div>
+                <span className="eyebrow">목적별 학습</span>
+                <h2>지금 상황에 맞는 방식을 고르세요</h2>
+              </div>
+            </div>
+            <div className="mode-card-grid">
+              <button
+                type="button"
+                className="mode-choice-card"
+                onClick={() =>
+                  void start("misconception", "acid", "guided", "quick_check")
+                }
+              >
+                <span className="mode-choice-head">
+                  <Badge tone="teal">1분 빠른 확인</Badge>
+                  <Icon name="arrow" size={15} />
+                </span>
+                <strong>빠른 이해도 확인</strong>
+                <p>핵심 상황 질문 1개로 내 설명의 빈틈을 빠르게 점검해요.</p>
+              </button>
+              <button
+                type="button"
+                className="mode-choice-card"
+                onClick={() =>
+                  void start("misconception", "acid", "guided", "deep")
+                }
+              >
+                <span className="mode-choice-head">
+                  <Badge tone="violet">3분 전체 완주</Badge>
+                  <Icon name="arrow" size={15} />
+                </span>
+                <strong>집중 학습</strong>
+                <p>최초 설명 → 진단·교정 → 새 상황 응용까지 스스로 완주해요.</p>
+              </button>
+              <button
+                type="button"
+                className="mode-choice-card"
+                onClick={() => navigate("/learn?mode=review")}
+              >
+                <span className="mode-choice-head">
+                  <Badge tone="slate">기록 기반</Badge>
+                  <Icon name="arrow" size={15} />
+                </span>
+                <strong>취약 개념 복습</strong>
+                <p>
+                  학습 기록이 쌓이면 오개념·누락 개념을 모아 복습을 추천해요.
+                </p>
+              </button>
+            </div>
+          </section>
+        </>
+      ) : (
+        <>
+          {active && (
+            <section className="resume-priority-card" aria-label="진행 중인 학습">
+              <div>
+                <Badge tone="violet">이어서 학습</Badge>
+                <h2>
+                  {getConcept(active.conceptId).title} ·{" "}
+                  {statusName[active.status]}
+                </h2>
+                <p>
+                  작성하던 설명과 단계가 이 브라우저에 저장되어 있어요.
+                  {active.draft.trim()
+                    ? ` (초안 ${active.draft.trim().length}자 보관 중)`
+                    : ""}
+                </p>
+              </div>
+              <Button onClick={() => navigate(`/session/${active.id}`)}>
+                이어서 학습하기 <Icon name="arrow" size={16} />
+              </Button>
+            </section>
+          )}
+
+          <section className="returning-grid" aria-label="오늘의 복습과 취약 개념">
+            <div className="surface returning-card">
+              <div className="surface-head">
+                <div>
+                  <span className="eyebrow">오늘 복습할 개념</span>
+                  <h2>
+                    {topReview
+                      ? getConcept(topReview.conceptId).title
+                      : "아직 완료된 평가 기록이 없어요"}
+                  </h2>
+                </div>
+                {topReview && (
+                  <Badge
+                    tone={topReview.basis === "live" ? "green" : "amber"}
+                  >
+                    {topReview.basis === "live" ? "실제 AI 기준" : "체험용 복습"}
+                  </Badge>
+                )}
+              </div>
+              <p className="returning-copy">
+                {topReview
+                  ? topReview.reasonText
+                  : "첫 설명을 제출하면 규칙 기반 복습 일정을 추천해 드려요."}
+              </p>
+              {topReview ? (
+                <div className="returning-actions">
+                  <Button
+                    onClick={() =>
+                      void start(
+                        topReview.scenarioId,
+                        topReview.conceptId,
+                        "guided",
+                        "review",
+                        topReview.parentSessionId,
+                      )
+                    }
+                  >
+                    이 개념 복습하기 <Icon name="arrow" size={15} />
+                  </Button>
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => navigate("/analytics")}
+                  >
+                    전체 분석 보기
+                  </button>
+                </div>
+              ) : (
+                <div className="returning-actions">
+                  <Button onClick={() => navigate("/learn")}>
+                    새 학습 시작 <Icon name="arrow" size={15} />
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="surface returning-card">
+              <div className="surface-head">
+                <div>
+                  <span className="eyebrow">최근 부족했던 개념</span>
+                  <h2>보완이 필요한 항목</h2>
+                </div>
+                <Badge tone="slate">{weakConcepts.length}개</Badge>
+              </div>
+              {weakConcepts.length > 0 ? (
+                <ul className="weak-inline-list">
+                  {weakConcepts.slice(0, 2).map((item) => (
+                    <li key={item.conceptId}>
+                      <div>
+                        <strong>{getConcept(item.conceptId).title}</strong>
+                        <small>
+                          {item.weakItems.length
+                            ? item.weakItems.join(", ")
+                            : item.reasonText}
+                        </small>
+                      </div>
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() =>
+                          void start(
+                            item.scenarioId,
+                            item.conceptId,
+                            "guided",
+                            "review",
+                            item.parentSessionId,
+                          )
+                        }
+                      >
+                        복습 <Icon name="arrow" size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="returning-copy">
+                  현재 확인된 미해결 오개념이나 누락 개념이 없어요. 새 개념에
+                  도전해 보세요!
+                </p>
+              )}
+            </div>
+          </section>
+        </>
+      )}
+
+      <section className="growth-strip" aria-label="나의 학습 성취">
         <div className="growth-strip-row">
           <div className="growth-meter">
             <div className="growth-meter-head">
               <strong>
-                <Icon name="trophy" size={16} /> 개념 정복{" "}
+                <Icon name="trophy" size={16} /> 응용 정복{" "}
                 <span>
                   {mastery.masteredCount}/{mastery.totalConcepts}
                 </span>
               </strong>
-              <small>{masteryPercent}%</small>
+              <small>
+                {mastery.liveMasteredCount > 0
+                  ? `실제 AI ${mastery.liveMasteredCount} · `
+                  : ""}
+                {masteryPercent}%
+              </small>
             </div>
             <div
               className="mastery-mini-bar"
@@ -114,7 +315,7 @@ export default function DashboardPage() {
               aria-valuenow={masteryPercent}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label="개념 정복률"
+              aria-label="응용 정복률"
             >
               <i style={{ width: `${masteryPercent}%` }} />
             </div>
@@ -154,18 +355,22 @@ export default function DashboardPage() {
         )}
       </section>
 
-      <section aria-label="개념 바로 시작">
+      <section aria-label="지원 개념 바로 시작">
         <div className="section-heading tight">
           <div>
-            <span className="eyebrow">빠른 시작</span>
-            <h2>바로 시작할 개념을 고르세요</h2>
+            <span className="eyebrow">지원 개념 · 데이터베이스</span>
+            <h2>
+              {isFirstVisit
+                ? "바로 시작할 개념을 고르세요"
+                : "새로운 학습 시작"}
+            </h2>
           </div>
           <button
             type="button"
             className="text-link"
             onClick={() => navigate("/learn")}
           >
-            세부 설정·자료 선택 <Icon name="arrow" size={15} />
+            학습 방식·자료 선택 <Icon name="arrow" size={15} />
           </button>
         </div>
         <div className="home-concept-grid">
@@ -178,7 +383,7 @@ export default function DashboardPage() {
                 type="button"
                 className={`home-concept-card ${mastered ? "mastered" : ""}`}
                 key={c.id}
-                onClick={() => void start(targetScenario, c.id, "guided")}
+                onClick={() => void start(targetScenario, c.id, "guided", "deep")}
               >
                 <div className="home-concept-top">
                   <span className={`concept-icon ${c.accent}`}>{c.code}</span>
@@ -193,17 +398,21 @@ export default function DashboardPage() {
                             : "violet"
                     }
                   >
-                    {mastered ? "정복 완료" : p.status}
+                    {mastered ? "응용 정복" : p.status}
                   </Badge>
                 </div>
                 <strong>{c.title}</strong>
                 <p>{c.description}</p>
                 <div className="home-concept-foot">
                   <small>
-                    {p.mastery === null ? c.course : `최초 설명 ${p.mastery}%`}
+                    {p.liveMastery !== null
+                      ? `실제 AI ${p.liveMastery}%`
+                      : p.mastery !== null
+                        ? `체험 기록 ${p.mastery}%`
+                        : `${c.course} · ${c.unit ?? "기본"}`}
                   </small>
                   <span>
-                    {mastered ? "다시 복습" : "바로 시작"}{" "}
+                    {mastered ? "다시 복습" : "집중 학습"}{" "}
                     <Icon name="arrow" size={14} />
                   </span>
                 </div>
@@ -217,7 +426,7 @@ export default function DashboardPage() {
         <section aria-label="최근 학습 기록">
           <div className="section-heading tight">
             <div>
-              <span className="eyebrow">최근 기록</span>
+              <span className="eyebrow">최근 성과</span>
               <h2>최근 학습 기록</h2>
             </div>
             <button
@@ -241,7 +450,7 @@ export default function DashboardPage() {
                 <span>
                   <strong>{getConcept(s.conceptId).title}</strong>
                   <small>
-                    {getScenario(s.scenarioId).title} ·{" "}
+                    {sourceLabel(s)} · {getScenario(s.scenarioId).title} ·{" "}
                     {formatDate(s.updatedAt)}
                   </small>
                 </span>
