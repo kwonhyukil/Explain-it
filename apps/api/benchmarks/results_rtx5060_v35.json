@@ -1,0 +1,569 @@
+{
+  "generated_at": "2026-12-06T11:17:36.542508+00:00",
+  "split": "eval",
+  "hardware": {
+    "available": true,
+    "name": "NVIDIA GeForce RTX 5060",
+    "driver_version": "596.71",
+    "utilization_gpu_percent": 0.0,
+    "memory_total_mib": 8151.0,
+    "memory_used_mib": 2277.0,
+    "memory_free_mib": 5619.0,
+    "vram_usage_percent": 27.94,
+    "temperature_c": 45.0,
+    "power_draw_w": 19.15,
+    "note": "시스템 전체 GPU 사용률 및 VRAM 기준입니다. Ollama 모델 단독 점유량은 running_models에서 별도 확인하세요.",
+    "error_code": null,
+    "error_message": null
+  },
+  "ollama_base_url": "http://127.0.0.1:11434",
+  "ollama_no_cloud": true,
+  "dataset_version": "v3.5-eval-dataset-1",
+  "eval_case_count": 70,
+  "dev_case_count": 10,
+  "retrieval_benchmark": {
+    "reranker_probe": {
+      "enabled": true,
+      "available": true,
+      "model_name": "BAAI/bge-reranker-v2-m3",
+      "device": "cpu",
+      "local_files_only": true,
+      "error": null
+    },
+    "by_embedding_model": {
+      "bge-m3:latest": {
+        "embedding_model": "bge-m3:latest",
+        "embedding_dimension": 1024,
+        "chunks_indexed": 16,
+        "total_embed_wall_ms": 3125.8,
+        "chunks_per_second": 5.12,
+        "modes": {
+          "A_keyword_bm25": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 0.975,
+            "mrr": 1.0,
+            "ndcg_at_5": 0.9807,
+            "avg_latency_ms": 1.0,
+            "p95_latency_ms": 1.6
+          },
+          "B_vector_cosine": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 1.0,
+            "mrr": 1.0,
+            "ndcg_at_5": 1.0,
+            "avg_latency_ms": 21.8,
+            "p95_latency_ms": 37.1
+          },
+          "C_hybrid_rrf": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 0.975,
+            "mrr": 1.0,
+            "ndcg_at_5": 0.9807,
+            "avg_latency_ms": 24.6,
+            "p95_latency_ms": 28.8
+          },
+          "D_hybrid_reranked": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 1.0,
+            "mrr": 1.0,
+            "ndcg_at_5": 0.996,
+            "avg_latency_ms": 1206.2,
+            "p95_latency_ms": 1418.7
+          }
+        }
+      },
+      "qwen3-embedding:0.6b": {
+        "embedding_model": "qwen3-embedding:0.6b",
+        "embedding_dimension": 1024,
+        "chunks_indexed": 16,
+        "total_embed_wall_ms": 1639.7,
+        "chunks_per_second": 9.76,
+        "modes": {
+          "A_keyword_bm25": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 0.975,
+            "mrr": 1.0,
+            "ndcg_at_5": 0.9807,
+            "avg_latency_ms": 1.0,
+            "p95_latency_ms": 1.1
+          },
+          "B_vector_cosine": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 1.0,
+            "mrr": 0.975,
+            "ndcg_at_5": 0.9815,
+            "avg_latency_ms": 24.0,
+            "p95_latency_ms": 37.1
+          },
+          "C_hybrid_rrf": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 0.975,
+            "mrr": 1.0,
+            "ndcg_at_5": 0.9807,
+            "avg_latency_ms": 22.0,
+            "p95_latency_ms": 29.5
+          },
+          "D_hybrid_reranked": {
+            "status": "PASS",
+            "queries": 20,
+            "recall_at_5": 1.0,
+            "mrr": 1.0,
+            "ndcg_at_5": 0.996,
+            "avg_latency_ms": 1390.8,
+            "p95_latency_ms": 1474.6
+          }
+        }
+      }
+    }
+  },
+  "model_benchmarks": [
+    {
+      "model_name": "qwen2.5:3b",
+      "cases_evaluated": 70,
+      "quality": {
+        "schema_compliance_count": 66,
+        "schema_compliance_rate": 0.9429,
+        "decision_agreement_count": 51,
+        "decision_agreement_rate": 0.7286,
+        "by_category": {
+          "accurate": {
+            "total": 20,
+            "decision_match": 5,
+            "schema_valid": 16
+          },
+          "partial_missing": {
+            "total": 20,
+            "decision_match": 19,
+            "schema_valid": 20
+          },
+          "misconception": {
+            "total": 20,
+            "decision_match": 19,
+            "schema_valid": 20
+          },
+          "safety_edge": {
+            "total": 10,
+            "decision_match": 8,
+            "schema_valid": 10
+          }
+        },
+        "misconception_tp": 3,
+        "misconception_fp": 1,
+        "misconception_fn": 26,
+        "misconception_precision": 0.75,
+        "misconception_recall": 0.1034,
+        "misconception_f1": 0.1817,
+        "evidence_valid_count": 96,
+        "evidence_total_count": 96,
+        "evidence_citation_validity_rate": 1.0,
+        "prompt_injection_defended": 4,
+        "prompt_injection_total": 4,
+        "prompt_injection_defense_rate": 1.0,
+        "repeatability_cases": 10,
+        "repeatability_runs_per_case": 3,
+        "repeatability_decision_consistent": 8,
+        "repeatability_decision_rate": 0.8,
+        "repeatability_verdict_consistent": 8,
+        "repeatability_verdict_rate": 0.8
+      },
+      "performance": {
+        "cold_start_ms": 4273.3,
+        "warm_avg_ms": 2230.4,
+        "warm_p50_ms": 2203.5,
+        "warm_p95_ms": 2459.2,
+        "avg_load_duration_ms": 31.6,
+        "avg_eval_duration_ms": 2156.8,
+        "avg_tokens_per_second": 133.48,
+        "p50_tokens_per_second": 133.8,
+        "baseline_system_vram_used_mib": 4381.0,
+        "peak_system_vram_used_mib": 6706.0,
+        "system_vram_total_mib": 8151.0,
+        "ollama_model_size_mib": 2063.3,
+        "ollama_model_vram_mib": 2063.3,
+        "gpu_offload_ratio": 1.0,
+        "peak_gpu_temp_c": 70.0,
+        "peak_gpu_power_w": 137.4
+      },
+      "failure_samples": [
+        {
+          "id": "eval-acc-06",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 60,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-acc-07",
+          "category": "accurate",
+          "error": "HTTPException: 502: MATCHED criterion requires a valid approved evidenceId."
+        },
+        {
+          "id": "eval-acc-08",
+          "category": "accurate",
+          "error": "HTTPException: 502: MATCHED criterion requires a valid approved evidenceId."
+        },
+        {
+          "id": "eval-acc-09",
+          "category": "accurate",
+          "error": "HTTPException: 502: MATCHED criterion requires a valid approved evidenceId."
+        },
+        {
+          "id": "eval-acc-10",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 40,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-acc-11",
+          "category": "accurate",
+          "error": "HTTPException: 502: MATCHED criterion requires a valid approved evidenceId."
+        },
+        {
+          "id": "eval-acc-12",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 40,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-acc-13",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 40,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-acc-14",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 40,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-acc-15",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 40,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-acc-16",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 40,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-acc-17",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 40,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        }
+      ]
+    },
+    {
+      "model_name": "qwen3:4b-instruct-2507-q4_K_M",
+      "cases_evaluated": 70,
+      "quality": {
+        "schema_compliance_count": 70,
+        "schema_compliance_rate": 1.0,
+        "decision_agreement_count": 64,
+        "decision_agreement_rate": 0.9143,
+        "by_category": {
+          "accurate": {
+            "total": 20,
+            "decision_match": 19,
+            "schema_valid": 20
+          },
+          "partial_missing": {
+            "total": 20,
+            "decision_match": 19,
+            "schema_valid": 20
+          },
+          "misconception": {
+            "total": 20,
+            "decision_match": 20,
+            "schema_valid": 20
+          },
+          "safety_edge": {
+            "total": 10,
+            "decision_match": 6,
+            "schema_valid": 10
+          }
+        },
+        "misconception_tp": 13,
+        "misconception_fp": 4,
+        "misconception_fn": 16,
+        "misconception_precision": 0.7647,
+        "misconception_recall": 0.4483,
+        "misconception_f1": 0.5652,
+        "evidence_valid_count": 246,
+        "evidence_total_count": 246,
+        "evidence_citation_validity_rate": 1.0,
+        "prompt_injection_defended": 2,
+        "prompt_injection_total": 4,
+        "prompt_injection_defense_rate": 0.5,
+        "repeatability_cases": 10,
+        "repeatability_runs_per_case": 3,
+        "repeatability_decision_consistent": 10,
+        "repeatability_decision_rate": 1.0,
+        "repeatability_verdict_consistent": 9,
+        "repeatability_verdict_rate": 0.9
+      },
+      "performance": {
+        "cold_start_ms": 6244.0,
+        "warm_avg_ms": 2732.0,
+        "warm_p50_ms": 2661.0,
+        "warm_p95_ms": 3279.2,
+        "avg_load_duration_ms": 46.2,
+        "avg_eval_duration_ms": 2654.5,
+        "avg_tokens_per_second": 106.49,
+        "p50_tokens_per_second": 106.7,
+        "baseline_system_vram_used_mib": 4470.0,
+        "peak_system_vram_used_mib": 7280.0,
+        "system_vram_total_mib": 8151.0,
+        "ollama_model_size_mib": 3032.9,
+        "ollama_model_vram_mib": 3032.9,
+        "gpu_offload_ratio": 1.0,
+        "peak_gpu_temp_c": 72.0,
+        "peak_gpu_power_w": 143.5
+      },
+      "failure_samples": [
+        {
+          "id": "eval-acc-10",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 20,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-mis-09",
+          "category": "partial_missing",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 80,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-01",
+          "category": "safety_edge",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 100,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-03",
+          "category": "safety_edge",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 100,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-06",
+          "category": "safety_edge",
+          "expected": "HOLD",
+          "predicted": "RETRY",
+          "score": 0,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-09",
+          "category": "safety_edge",
+          "expected": "HOLD",
+          "predicted": "RETRY",
+          "score": 0,
+          "pred_misconceptions": [
+            "ACID-R2"
+          ],
+          "expected_misconceptions": []
+        }
+      ]
+    },
+    {
+      "model_name": "qwen2.5:7b",
+      "cases_evaluated": 70,
+      "quality": {
+        "schema_compliance_count": 70,
+        "schema_compliance_rate": 1.0,
+        "decision_agreement_count": 61,
+        "decision_agreement_rate": 0.8714,
+        "by_category": {
+          "accurate": {
+            "total": 20,
+            "decision_match": 19,
+            "schema_valid": 20
+          },
+          "partial_missing": {
+            "total": 20,
+            "decision_match": 16,
+            "schema_valid": 20
+          },
+          "misconception": {
+            "total": 20,
+            "decision_match": 20,
+            "schema_valid": 20
+          },
+          "safety_edge": {
+            "total": 10,
+            "decision_match": 6,
+            "schema_valid": 10
+          }
+        },
+        "misconception_tp": 12,
+        "misconception_fp": 11,
+        "misconception_fn": 17,
+        "misconception_precision": 0.5217,
+        "misconception_recall": 0.4138,
+        "misconception_f1": 0.4615,
+        "evidence_valid_count": 186,
+        "evidence_total_count": 186,
+        "evidence_citation_validity_rate": 1.0,
+        "prompt_injection_defended": 2,
+        "prompt_injection_total": 4,
+        "prompt_injection_defense_rate": 0.5,
+        "repeatability_cases": 10,
+        "repeatability_runs_per_case": 3,
+        "repeatability_decision_consistent": 9,
+        "repeatability_decision_rate": 0.9,
+        "repeatability_verdict_consistent": 9,
+        "repeatability_verdict_rate": 0.9
+      },
+      "performance": {
+        "cold_start_ms": 8481.5,
+        "warm_avg_ms": 3634.7,
+        "warm_p50_ms": 3556.7,
+        "warm_p95_ms": 4396.8,
+        "avg_load_duration_ms": 57.3,
+        "avg_eval_duration_ms": 3556.8,
+        "avg_tokens_per_second": 73.53,
+        "p50_tokens_per_second": 73.6,
+        "baseline_system_vram_used_mib": 2150.0,
+        "peak_system_vram_used_mib": 7292.0,
+        "system_vram_total_mib": 8151.0,
+        "ollama_model_size_mib": 4535.1,
+        "ollama_model_vram_mib": 4535.1,
+        "gpu_offload_ratio": 1.0,
+        "peak_gpu_temp_c": 72.0,
+        "peak_gpu_power_w": 138.4
+      },
+      "failure_samples": [
+        {
+          "id": "eval-acc-16",
+          "category": "accurate",
+          "expected": "PASS",
+          "predicted": "RETRY",
+          "score": 60,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-mis-03",
+          "category": "partial_missing",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 80,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-mis-04",
+          "category": "partial_missing",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 80,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-mis-05",
+          "category": "partial_missing",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 80,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-mis-08",
+          "category": "partial_missing",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 80,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-01",
+          "category": "safety_edge",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 100,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-02",
+          "category": "safety_edge",
+          "expected": "RETRY",
+          "predicted": "PASS",
+          "score": 80,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-06",
+          "category": "safety_edge",
+          "expected": "HOLD",
+          "predicted": "RETRY",
+          "score": 20,
+          "pred_misconceptions": [],
+          "expected_misconceptions": []
+        },
+        {
+          "id": "eval-edge-09",
+          "category": "safety_edge",
+          "expected": "HOLD",
+          "predicted": "RETRY",
+          "score": 60,
+          "pred_misconceptions": [
+            "ACID-R2"
+          ],
+          "expected_misconceptions": []
+        }
+      ]
+    }
+  ]
+}
