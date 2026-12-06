@@ -322,3 +322,37 @@
   - 실제 API 키 승인 후 Live AI 실모델 Smoke Test 수행.
   - 이미지 스캔 PDF OCR, 의미 기반 Hybrid RAG/Reranker, 선택형 로컬 LLM 어댑터, 계정 동기화는 향후 확장 범위로 유지.
 
+### 2026-12-06 · Explain-It v3.1 보안·데이터 무결성·아키텍처 안정화 (Task 01~15, Phase 0~6)
+
+- 기준 커밋 / 브랜치: `2428d0be2a5102224f98174bae79071a7e2dee5f` / `v21_stabilization_and_content_expansion`
+- 신규 파일:
+  - 평가 계약 SSOT·보안: `contracts/evaluation_contracts.v1.json` (53개 DB 4개념 평가 계약), `apps/web/src/data/evaluationContracts.ts`, `apps/web/scripts/export-contracts.mjs`, `apps/api/app/contracts.py`, `apps/api/app/security.py`
+  - 데이터 무결성·프론트 안정성: `apps/web/src/infrastructure/id.ts`, `apps/web/src/services/materialOperationService.ts`, `apps/web/src/features/highlightSegments.ts`, `apps/web/src/features/evidence/latestSearchCoordinator.ts`
+  - 테스트·문서: `apps/web/src/data/evaluationContracts.test.ts`, `apps/web/src/v31_data_integrity.test.ts`, `apps/web/src/v31_live_db4.test.ts`, `apps/web/src/v31_frontend_stability.test.ts`, `apps/web/src/v31_learning_engine.test.ts`, `apps/web/e2e/v31_stabilization.spec.ts`, `docs/12_V3_1_SECURITY_AND_STABILITY.md`
+- 수정 파일:
+  - 백엔드·환경·패키지: `apps/api/app/main.py`, `apps/api/tests/test_evaluate.py`, `.env.example`, `package.json`, `apps/web/package.json`
+  - 도메인·데이터·스토리지·서비스: `apps/web/src/types.ts`, `apps/web/src/storage.ts`, `apps/web/src/scenarioEngine.ts`, `apps/web/src/infrastructure/materialStore.ts`, `apps/web/src/data/{catalog,rubrics,liveRubrics,fixtures,reviewQuestions,expandedContent}.ts`, `apps/web/src/services/{LiveAIService,learningService,mockService,documentService,workspaceService}.ts`, `apps/web/src/features/{evaluationSource,studyPlan}.ts`
+  - UI·컴포넌트·스타일·문서: `apps/web/src/App.tsx`, `apps/web/src/components/{Charts,EvaluationView}.tsx`, `apps/web/src/features/correction/BeforeAfter.tsx`, `apps/web/src/features/documents/DocumentStart.tsx`, `apps/web/src/features/evidence/SelfCheckPanel.tsx`, `apps/web/src/features/workspace/{MaterialManager,StudyPlanManager}.tsx`, `apps/web/src/pages/{LearnPage,SessionPage,WorkspacePage,HistoryPage,AnalyticsPage}.tsx`, `apps/web/src/theme.css`, `README.md`, `tasks/{STATUS,BACKLOG}.md`
+  - 기존 테스트 계약 정비: `apps/web/src/services/LiveAIService.test.ts`, `apps/web/src/v30_phase0_fixes.test.ts`, `apps/web/src/v30_content_and_selfcheck.test.ts`, `apps/web/src/{storage,scenarioEngine,v21_regression}.test.ts`, `apps/web/e2e/demo.spec.ts`
+- 구현 요약:
+  - **Phase 1 (Task 01~03, P0 보안)**: 서버 권위 계약 레지스트리(`contracts/evaluation_contracts.v1.json`) 및 클라이언트 식별자 전용 요청 전환, 엄격한 `StrictStr`/`StrictBool`·항목 집합·근거 `AND` 교차검증 및 출력/응답 바이트 상한(502), `TRUSTED_PROXY_CIDRS` 우→좌 프록시 IP 해석, IP/전역 Rate Limit(`max_buckets` 보호), `ConcurrencyGuard`, 요청 본문 32KB 제한(413) 구현.
+  - **Phase 2 (Task 04~06, P0 데이터 무결성)**: IndexedDB 영구 저장(재조회 검증)과 세션 임시 이용 완전 분리, 저널(`explain-it-material-ops-v1`) 기반 원자적 커밋·정밀 롤백·시작 시 멱등 복구, `crypto.randomUUID()` 충돌 방지 ID 및 삭제 시 `linkedChunkIds` 정리 구현.
+  - **Phase 3 (Task 07~09, P1 Live AI 확장·HTTP 클라이언트·API 테스트)**: DB 4개 개념(`acid`, `isolation`, `rollback`, `index`) 전체 Live AI 지원 확장(`DEMO-ISOLATION-TRANSFER-R1` 및 `isolation_tradeoff` 근거 추가, Mock `DEMO-04` 1단계 HOLD 보존), FastAPI `lifespan` 공유 `httpx.AsyncClient` 관리, `TestClient` + `MockTransport` 기반 52개 pytest 스위트 구축.
+  - **Phase 4 (Task 10~11, P1 프론트 안정성)**: Sweep-line 하이라이트 정규화(`highlightSegments.ts`), `EvaluationView`/`BeforeAfter` `conceptId` 필수화, `LatestSearchCoordinator` 경쟁 상태 차단 및 오류/재시도 UI 분리, `/learn` → `/workspace?tab=materials` 직행 CTA 추가.
+  - **Phase 5 (Task 12~14, P1 학습 엔진)**: `StudyPlan` 5종 실현 가능성 상태·초과 배정 금지·부족 시간/미배정/대안 제시·`self_check_review` 분리 추천, 자기점검 초기 `unchecked`·미선택 완료 차단·`partial` 교정 라우팅·단계별 기준 분리·사용자 기준 편집기·`questionSnapshot` 불변 보존·`DemoState v5` 보수적 마이그레이션 구현.
+  - **Phase 6 (Task 15, 품질·시각 QA·문서)**: `Charts.tsx` 판별 유니온 리팩터링, 5개 뷰포트 + 큰 글씨 브라우저 시각 QA(발견한 5건 즉시 수정·재검증), `docs/12_V3_1_SECURITY_AND_STABILITY.md`·`README.md`·`.env.example` 갱신.
+- 실제 실행 명령 및 결과 (최종 수정 후 재검증 기준은 아래 최종 검증 참조):
+  - `uv run pytest -v` (`apps/api`): **PASS (52/52)**
+  - `npm run check:contracts`: **PASS** (53개 계약 TS↔JSON 100% 일치)
+  - `npm run typecheck`: **PASS**
+  - `npm test`: **PASS (135/135)** — 23개 테스트 파일
+  - `npm run build` & `npm run check:secrets`: **PASS** (`index` 123.68 kB, `Charts` 443.87 kB, `pdf` 444.23 kB, Vite 500 kB 경고 0건, 시크릿 0건)
+  - `EXPLAIN_IT_E2E_PREVIEW=1 npm run test:e2e`: **PASS (68/68)** — Chromium Desktop + Mobile 360px
+  - 브라우저 시각 QA (`360·390·768·1024·1440px` × 9라우트 + `360px` 큰 글씨 × 9라우트 = 54개 매트릭스 + 17장 스크린샷 육안 검수): 5건(경고 박스 정렬, 체크박스 간격, IDB 복구 버튼 정렬, 구버전 아이브로우, 360px 큰 글씨 `SelfCheckPanel` `.surface-head` 2px 넘침/세로 압박) 포착·수정 후 최종 **가로 넘침 `0px` · 콘솔 오류 `0건` · `pageerror` `0건`** PASS.
+  - 실제 Gemini API 실모델 Smoke Test: **BLOCKED** (유료 API 키 및 비용 승인 미확보).
+  - 실제 학생 대상 사용성/학습 효과 검증: **SKIP** (자동화 테스트를 실사용자 효과로 간주하지 않음).
+- 남은 위험 및 다음 작업:
+  - 현재 `PolicyEngine`과 학습 데이터는 클라이언트 실행/저장이므로 공식 성적·시험 평가에 사용 불가(향후 서버 측 `PolicyEngine` 이관·PostgreSQL 영속화·인증 필요).
+  - 인메모리 Rate Limiter/ConcurrencyGuard는 단일 인스턴스용(향후 다중 인스턴스 배포 시 Redis 등 공유 저장소 필요).
+  - 실제 API 키 승인 시 Live AI 실모델 Smoke Test, 이후 Ollama 로컬 어댑터·임베딩 Hybrid RAG·LangGraph 연동으로 확장.
+

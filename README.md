@@ -1,5 +1,21 @@
 # Explain-It · Knowledge Lab
 
+## v3.1 보안 · 데이터 무결성 · 아키텍처 안정화 (Task 01~15)
+
+- **서버 권위 평가 계약(SSOT) & 백엔드 보안 강화**: 클라이언트가 임의 질문·루브릭·근거를 전송해 채점 기준을 변조하지 못하도록 `contracts/evaluation_contracts.v1.json`(데이터베이스 4개 개념 53개 계약)을 단일 진실 공급원으로 도입했습니다. FastAPI `/api/v1/evaluate`는 서버 보유 계약으로만 프롬프트를 구성하고, `StrictStr`/`StrictBool`·항목 집합 일치·근거 교차검증(`AND`), `TRUSTED_PROXY_CIDRS` 기반 IP 해석, IP별/전역 Rate Limit, 동시성 제한(`ConcurrencyGuard`), 본문/응답 크기 제한(413/502), 공유 `httpx.AsyncClient` lifespan을 적용합니다.
+- **브라우저 이중 저장소 무결성 & 복구**: IndexedDB 영구 저장과 세션 한정 `임시 이용(새로고침 시 사라짐)`을 엄격히 분리하고, 저널(`explain-it-material-ops-v1`) 기반 원자적 커밋·정밀 롤백·앱 시작 시 멱등 복구·`crypto.randomUUID()` 기반 충돌 없는 ID 체계를 구현했습니다.
+- **실제 AI 평가 범위 확장 (DB 4개 개념 전체)**: `ACID 트랜잭션`, `트랜잭션 격리`(전용 응용 루브릭 포함), `COMMIT과 ROLLBACK`, `데이터베이스 인덱스` 4개 개념 모두에서 서버 프록시 기반 선택형 Live AI를 지원합니다(기존 Mock `DEMO-04` 1단계 HOLD 시연은 그대로 유지).
+- **프론트엔드·학습 엔진 신뢰성 강화**: Sweep-line 하이라이트 구간 정규화기, `conceptId` 필수 기반 동일 기준 비교, 비동기 근거 검색 경쟁 상태 차단(`LatestSearchCoordinator`), `/learn` → `/workspace?tab=materials` 직행 CTA, 목표일·일일 시간 한도를 넘기지 않는 실현 가능성 중심 `StudyPlan`(부족 시간·미배정 개념·대안 제시), 초기 `unchecked` 자기점검·`partial` 교정 라우팅·단계별 기준 분리·`DemoState v5` 마이그레이션을 적용했습니다.
+- 자세한 설계·환경 변수·검증 결과는 [v3.1 보안·데이터 무결성·아키텍처 안정화 기록](docs/12_V3_1_SECURITY_AND_STABILITY.md)을 참고하세요.
+
+### 현재 구현 상태 vs 향후 계획 (정직한 범위 구분)
+
+| 구분 | 내용 |
+|---|---|
+| **현재 구현 완료 (v3.1)** | 무비용 기본 Mock 모드 · 4과목 32개 개념(DB 4 + AI Agent/LangGraph 22 + 프로그래밍 기초 3 + Spring/OOP 3) · 기존 8개 시연 시나리오 · 선택형 서버 프록시 Live AI(DB 4개 개념, 서버 권위 계약 검증) · 로컬 `pdfjs-dist` PDF/텍스트 추출 & IndexedDB/저널 복구 · 로컬 키워드/문단 근거 검색 · 단계별 자기점검 및 학습 계획 · 큰 글씨/STT/TTS 접근성 |
+| **현재 한계 (필수 고지)** | `PolicyEngine`과 학습 이력은 브라우저(`LocalStorage`/`IndexedDB`)에 보관되므로 **공식 성적/시험 평가 용도로 사용할 수 없습니다**. 등록 자료 근거 검색은 로컬 키워드·문단 매칭이며 의미 기반 RAG가 아닙니다. DB 시연 근거 카드는 승인된 실제 강의 PDF가 아닌 시연용 fixture이며, 교수자 리포트는 가상 29명 + 로컬 기록 합산입니다. 실제 Gemini API 실모델 Smoke Test는 키·비용 승인 부재로 `BLOCKED`입니다. |
+| **향후 계획 (Roadmap)** | 서버 측 `PolicyEngine` 이관 · PostgreSQL 영속화 · 인증/권한 분리 · 다중 인스턴스 분산 Rate Limit(Redis) · 선택형 로컬 LLM(Ollama) 어댑터 · 임베딩/벡터 Hybrid RAG · LangGraph 워크플로우 연동 · 실제 교수자 승인 원문 관리 |
+
 ## v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스 (Phase 0~7)
 
 - **Phase 0 v2.1 잔여 문제 안정화 (`FIX-01~05`)**: Live AI 독립 평가에서 예시 답변 자동 입력을 제한하고 초안 예시 사용 이력(`draftUsedSampleAnswer`/`usedSampleAnswer`)을 평가 출처와 분리해 독립 성취 승격을 차단했습니다. 혼합 세션 검증 상태를 8종 이상(미학습·미평가·자기점검·부분 검증·전체 설명 검증·응용 검증·전체 학습 여정 검증·판정 보류·체험 완료)으로 세분화하고, 실제 AI 기반 복습의 Mock 모드 불일치 안내, 빠른 확인·전체 설명·항목 복습·응용 점수 분리, 동적 실제 AI 지원 범위 분모(`실제 AI 응용 검증 N/M · 전체 T개 중 M개 지원`)를 적용했습니다.
@@ -26,7 +42,7 @@
 
 ## 선택형 Live AI 시연 (서버 프록시 방식)
 
-기본 모드는 Mock이며 외부 호출이 없습니다. 로컬에서 Live AI를 시험하려면 백엔드 서버 환경 변수에 `GEMINI_API_KEY=...`를 설정한 뒤 FastAPI 서버(`apps/api`, `uvicorn app.main:app --port 8000`)와 웹 개발 서버(`npm run dev`)를 함께 실행하고 상단 `Live AI`를 선택합니다. 브라우저는 `/api/v1/evaluate` 프록시로만 통신하며 API 키는 브라우저 번들에 포함되지 않습니다. ACID와 인덱스의 설명·교정·응용에서 실제 입력을 서버를 통해 Gemini로 전송하고, LLM의 항목별 후보를 로컬 TypeScript 정책 엔진(Mock과 동일한 80점/8점·핵심 항목 충족·오개념 0건 기준)이 점수와 분기로 변환합니다. 서버가 꺼져 있거나 키가 없으면 화면의 `Mock 모드로 전환`으로 돌아갈 수 있습니다.
+기본 모드는 Mock이며 외부 호출이 없습니다. 로컬에서 Live AI를 시험하려면 백엔드 서버 환경 변수에 `GEMINI_API_KEY=...`를 설정한 뒤 FastAPI 서버(`apps/api`, `uv run uvicorn app.main:app --port 8000`)와 웹 개발 서버(`npm run dev`)를 함께 실행하고 상단 `실제 AI`를 선택합니다. 브라우저는 `/api/v1/evaluate` 프록시로만 통신하며 API 키는 브라우저 번들에 포함되지 않습니다. **데이터베이스 4개 개념(`ACID 트랜잭션`, `트랜잭션 격리`, `COMMIT과 ROLLBACK`, `데이터베이스 인덱스`)**의 빠른 확인·설명·교정·응용·항목 복습에서 서버 권위 계약(`contracts/evaluation_contracts.v1.json`)을 바탕으로 Gemini 후보를 수신하고, 결정론적 `PolicyEngine`(80점/8점 · 핵심 항목 충족 · 오개념 0건 기준)이 점수와 분기를 결정합니다. Rate Limit·신뢰 프록시·본문/응답 크기 제한 환경 변수는 [`.env.example`](.env.example)을 참고하세요. 서버가 꺼져 있거나 키가 없으면 화면의 `체험 모드로 전환`으로 돌아갈 수 있습니다.
 
 화면의 강의자료 근거는 실제 승인 PDF 인용이 아니라 시연용 로컬 개념 카드 fixture입니다. 교수자 리포트는 가상 29명과 현재 브라우저의 로컬 기록만 합산합니다. 실제 학생 개인정보 입력에는 사용하지 마세요.
 
@@ -48,9 +64,14 @@ npm run dev
 개발 서버가 5174 등 다른 포트를 표시하면 이전 5173 서버가 남아 있을 수 있습니다. 이전 서버를 실행한 터미널에서 `Ctrl+C`로 종료한 뒤 `npm run dev`를 다시 실행하고, 터미널에 표시된 주소를 엽니다. `tsc` 또는 `vite` 명령을 찾지 못하면 루트 폴더에서 `npm install`을 다시 실행한 뒤 `npm ls --depth=0`으로 의존성을 확인합니다.
 
 ```powershell
-npm run build
+npm run check:contracts   # TS 평가 정의 ↔ contracts/evaluation_contracts.v1.json 동기화 검증
+npm run typecheck
 npm test
+npm run build
+npm run check:secrets
 npm run test:e2e
+# 백엔드 테스트 (apps/api)
+uv run pytest -v
 ```
 
 실행 명령과 최신 pass/fail/skip 결과는 [tasks/STATUS.md](tasks/STATUS.md)에 기록합니다. 설치 후 로컬 서버와 정적 자산만으로 주요 시연 경로를 실행할 수 있습니다.
@@ -97,5 +118,6 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [v1.1 Zero-Cost Demo First 개선](docs/09_DEMO_ENHANCEMENT.md)
 - [v2.1 안정화 및 데이터 신뢰성 개선](docs/10_V2_1_STABILIZATION.md)
 - [v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스](docs/11_V3_PERSONAL_LEARNING.md)
+- [v3.1 보안 · 데이터 무결성 · 아키텍처 안정화 기록](docs/12_V3_1_SECURITY_AND_STABILITY.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.

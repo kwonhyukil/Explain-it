@@ -126,3 +126,24 @@
 | V3-P6 | 6 | P1 | 개인 학습 계획(`StudyPlan`), 규칙 기반 일정 산정, 출처 분리 오늘의 추천, 0/1/3/7 복습 유지 | DONE | `studyPlan.test.ts`·Persona B E2E PASS |
 | V3-P7 | 7 | P0 | Persona A~F 자동 검증, 5개 반응형 폭·큰 글씨·시각 QA, 문서 갱신 | DONE | 단위 107/107·E2E 58/58·API 9/9·시각 QA 8장 PASS |
 | V3-LIVE | - | P3 | 실제 Gemini API 실모델 Smoke Test 및 실사용자 파일럿 | BLOCKED / SKIP | API 키 승인·실제 학습자 모집 필요 |
+
+## v3.1 보안·데이터 무결성·아키텍처 안정화 (2026-12-06)
+
+| ID | Phase | 우선 | 항목 | 상태 | 비고 |
+|---|---|---|---|---|---|
+| V31-01 | 1 | P0 | 서버 권위 평가 계약 SSOT(`contracts/evaluation_contracts.v1.json`) 및 클라이언트 식별자 전용 요청 | DONE | `check:contracts`·pytest 52/52 PASS |
+| V31-02 | 1 | P0 | LLM 출력 엄격 교차검증(`StrictStr`/`StrictBool`, 항목 집합 일치, 근거 AND, 출력/바이트 상한) | DONE | `SEC-01~06` pytest PASS |
+| V31-03 | 1 | P0 | `TRUSTED_PROXY_CIDRS` IP 해석, IP/전역 Rate Limit(`max_buckets`), `ConcurrencyGuard`, 32KB 제한(413) | DONE | `SEC-07~10` pytest PASS |
+| V31-04 | 2 | P0 | IndexedDB 영구 저장 검증 vs 세션 임시 이용 완전 분리 및 복구 UI(`재시도/임시/취소`) | DONE | `v31_data_integrity.test.ts`·E2E PASS |
+| V31-05 | 2 | P0 | 이중 저장소 저널(`explain-it-material-ops-v1`) 원자적 커밋·정밀 롤백·시작 시 멱등 복구 | DONE | `DATA-01~08` 단위 PASS |
+| V31-06 | 2 | P0 | `crypto.randomUUID()` 충돌 방지 ID 및 삭제 시 `linkedChunkIds` 참조 정리 | DONE | `DATA-09~12` 단위 PASS |
+| V31-07 | 3 | P1 | DB 4개 개념(`acid`, `isolation`, `rollback`, `index`) 전체 Live AI 지원 확장 | DONE | 53개 계약·`v31_live_db4.test.ts` PASS |
+| V31-08 | 3 | P1 | FastAPI `lifespan` 공유 `httpx.AsyncClient` 관리 | DONE | `test_evaluate.py` lifespan 검증 PASS |
+| V31-09 | 3 | P1 | `TestClient` + `httpx.MockTransport` 기반 백엔드 통합/보안 테스트 스위트 | DONE | pytest 52/52 PASS |
+| V31-10 | 4 | P1 | Sweep-line 하이라이트, `BeforeAfter` `conceptId` 필수화, `LatestSearchCoordinator` 경쟁 상태 차단 | DONE | `v31_frontend_stability.test.ts` PASS |
+| V31-11 | 4 | P1 | `/learn` → `/workspace?tab=materials` 직행 CTA 및 과목 선택 유지 | DONE | `UI-01~03` E2E PASS |
+| V31-12 | 5 | P1 | `StudyPlan` 5종 실현 가능성·초과 배정 차단·부족/미배정/대안·`self_check_review` 통합 | DONE | `v31_learning_engine.test.ts`·E2E PASS |
+| V31-13 | 5 | P1 | 자기점검 초기 `unchecked`·미선택 완료 차단·`partial` 교정 라우팅·단계별 기준·`v5` 마이그레이션 | DONE | `LEARN-07~12` 단위·E2E PASS |
+| V31-14 | 5~6 | P1 | v3.1 단위·통합·E2E 스위트 및 `Charts.tsx` 정리·5개 뷰포트 시각 QA·문서 정비 | DONE | Vitest 135/135·E2E 68/68·시각 QA 0px PASS |
+| V31-LIVE | - | P3 | 실제 Gemini API 실모델 Smoke Test | BLOCKED | 유료 API 키·비용 승인 미확보 |
+| V31-NEXT | - | P3 | 서버 측 `PolicyEngine` 이관 · PostgreSQL 영속화 · 인증 · Redis 분산 Rate Limit · Ollama · Hybrid RAG · LangGraph | TODO | v3.1 범위 제외 (중장기 로드맵) |
