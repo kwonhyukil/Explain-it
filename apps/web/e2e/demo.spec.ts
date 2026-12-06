@@ -42,7 +42,7 @@ test("HOLD는 총점과 통과를 보류한다", async ({ page }) => {
   await page.getByRole("textbox", { name: "나의 설명" }).fill("두 사용자가 같은 좌석을 예약할 수 있습니다.");
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByRole("heading", { name: "판정을 보류합니다" })).toBeVisible();
-  await expect(page.getByText("점수 보류")).toBeVisible();
+  await expect(page.getByText("점수 보류", { exact: true })).toBeVisible();
   await expect(page.getByText("사람의 검토가 필요한 상태")).toBeVisible();
 });
 
@@ -139,10 +139,10 @@ test("임의 PDF에는 가상 분석 결과를 생성하지 않는다", async ({
 test("자유 입력은 보존하고 샘플 진단 대상과 구분한다", async ({ page }) => {
   await page.goto("/learn");
   await page.locator(".advanced-settings summary").click();
-  await page.getByRole("button", { name: /Free Experience/ }).click();
+  await page.getByRole("button", { name: /직접 써보기/ }).click();
   await page.getByRole("button", { name: /이 여정 시작하기/ }).click();
   await page.getByRole("textbox", { name: "나의 설명" }).fill("내가 직접 쓴 자유 답변입니다.");
-  await expect(page.getByRole("slider", { name: "자기평가 점수" })).toBeDisabled();
+  await expect(page.locator(".confidence-score")).toHaveText("미입력");
   await page.reload();
   await expect(page.getByRole("textbox", { name: "나의 설명" })).toHaveValue("내가 직접 쓴 자유 답변입니다.");
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
@@ -191,18 +191,22 @@ test("외부 네트워크를 차단해도 샘플 학습 흐름이 동작한다",
   expect(blocked).toBe(0);
 });
 
-test("초보자 온보딩, 빠른 자기평가, 완료 성과 요약 및 마일스톤 해금 흐름", async ({ page }) => {
+test("초보자 온보딩, 빠른 자기평가, 맞춤형 꼬리 질문, 완료 성과 요약 및 마일스톤 해금 흐름", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("내 말로 설명")).toBeVisible();
+  await expect(page.locator(".hero-flow").getByText("내 말로 설명")).toBeVisible();
   await expect(page.getByText("성취 0/5")).toBeVisible();
+  await page.getByRole("button", { name: "첫 목소리" }).click();
+  await expect(page.locator(".milestone-detail")).toContainText("첫 설명을 제출");
   await page.getByRole("button", { name: /ACID 트랜잭션/ }).click();
-  await page.getByRole("button", { name: "어느 정도 · 70%" }).click();
-  await expect(page.getByRole("slider", { name: "자기평가 점수" })).toBeEnabled();
+  await page.getByRole("button", { name: /어느 정도/ }).click();
+  await expect(page.locator(".confidence-score")).toContainText("70%");
   await page.getByRole("textbox", { name: "나의 설명" }).fill("원자성과 격리성을 처음 설명해 봅니다.");
   await page.getByRole("textbox", { name: "나의 설명" }).press("Control+Enter");
   await expect(page.getByText("다시 설명해 볼까요?")).toBeVisible();
   await expect(page.getByText(/데모용 근거 예시/).first()).toBeVisible();
   await page.getByRole("button", { name: /다음 단계로/ }).click();
+  await expect(page.locator(".revision-coach")).toContainText("맞춤형 꼬리 질문");
+  await expect(page.locator(".revision-coach")).toContainText("격리성");
   await page.getByRole("textbox", { name: "나의 설명" }).fill("원자성과 격리성의 차이를 근거와 함께 수정했습니다.");
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByText("+6점 성장")).toBeVisible();
@@ -216,4 +220,19 @@ test("초보자 온보딩, 빠른 자기평가, 완료 성과 요약 및 마일�
   await expect(page.getByText("성취 3/5")).toBeVisible();
   await expect(page.locator(".milestone-chip.achieved")).toHaveCount(3);
   await expect(page.getByText("최근 학습 기록")).toBeVisible();
+});
+
+test("큰 글씨 모드가 유지되고 360px 모바일에서도 가로 넘침이 없다", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/");
+  await page.getByRole("button", { name: /큰 글씨/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
+  for (const path of ["/", "/learn", "/history", "/analytics"]) {
+    await page.goto(path);
+    await expect(page.locator("main")).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow, `large-text horizontal overflow on ${path}`).toBe(false);
+  }
 });
