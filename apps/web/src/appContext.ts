@@ -8,6 +8,7 @@ import type {
   ReviewSessionOptions,
   ScenarioId,
   SessionStartContext,
+  WorkflowEvent,
   WorkspaceState,
 } from "./types";
 
@@ -17,6 +18,9 @@ export interface AppOutletContext {
   refreshWorkspace: () => void;
   aiMode: AiMode;
   setAiMode: (mode: AiMode) => void;
+  activeRunId: string | null;
+  workflowEvents: WorkflowEvent[];
+  cancelActiveEvaluation: () => Promise<void>;
   textScale: TextScale;
   toggleTextScale: () => void;
   busy: boolean;

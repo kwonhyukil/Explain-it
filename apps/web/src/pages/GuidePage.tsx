@@ -1,6 +1,7 @@
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
 import { Badge, Button, Heading } from "../components/UiPrimitives";
+import { LocalAiSettingsPanel } from "../features/localAi/LocalAiSettingsPanel";
 import {
   supportsSpeechRecognition,
   supportsSpeechSynthesis,
@@ -81,8 +82,10 @@ export default function GuidePage() {
                 <small>
                   현재 상태:{" "}
                   {aiMode === "live"
-                    ? "실제 AI (서버 연결 필요)"
-                    : "체험 모드 (무비용 · API 키 불필요)"}
+                    ? "실제 AI (Gemini · 서버 연결 필요)"
+                    : aiMode === "local_ai"
+                      ? "로컬 AI (Ollama · 내 PC 실행)"
+                      : "체험 모드 (무비용 · API 키 불필요)"}
                 </small>
               </div>
               <Button
@@ -107,6 +110,8 @@ export default function GuidePage() {
           </div>
         </section>
       </div>
+
+      <LocalAiSettingsPanel aiMode={aiMode} setAiMode={setAiMode} />
 
       <section className="surface guide-card">
         <div className="surface-head">
@@ -134,6 +139,11 @@ export default function GuidePage() {
                 <th>체험 모드 (자유 입력)</th>
                 <td>입력 원문을 안전하게 보관 (실제 AI 채점 미실행)</td>
                 <td>제외 (미검증 답변으로 저장)</td>
+              </tr>
+              <tr>
+                <th>로컬 AI (Ollama)</th>
+                <td>내 PC Ollama + 로컬 RAG 계약 검증 (외부 유료 API 미사용)</td>
+                <td>반영 가능 (Gemini·체험 기록과 별도 출처로 분리)</td>
               </tr>
               <tr>
                 <th>실제 AI (Live)</th>

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet } from "react-router";
 import type { AppOutletContext } from "./appContext";
@@ -12,6 +12,7 @@ import {
 } from "./features/accessibility";
 import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
+import { cancelWorkflowRun } from "./services/LocalAIService";
 import { recoverPendingMaterialOperations } from "./services/materialOperationService";
 import { mockService } from "./services/mockService";
 import { readWorkspaceState } from "./services/workspaceService";
@@ -21,6 +22,7 @@ import type {
   ReviewSessionOptions,
   ScenarioId,
   SessionStartContext,
+  WorkflowEvent,
   WorkspaceState,
 } from "./types";
 
@@ -37,6 +39,10 @@ export default function App() {
   const [error, setError] = useState("");
   const [aiMode, setAiModeState] = useState<AiMode>("mock");
   const [modeSwitchNotice, setModeSwitchNotice] = useState("");
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
   const [textScale, setTextScale] = useState<TextScale>(() => readTextScale());
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
     readWorkspaceState(),
@@ -64,8 +70,10 @@ export default function App() {
       if (prev !== next && path.startsWith("/session/")) {
         setModeSwitchNotice(
           next === "live"
-            ? "진행 중인 학습에서 '실제 AI' 모드로 전환했어요. 이전 체험 모드 기록과 실제 AI 평가 점수는 같은 성장 지표로 합산하지 않습니다."
-            : "진행 중인 학습에서 '체험 모드'로 전환했어요. 이후 제출은 시연용 예시 진단으로 안내되며 실제 이해도 통계에는 포함되지 않습니다.",
+            ? "진행 중인 학습에서 '실제 AI (Gemini)' 모드로 전환했어요. 이전 체험·로컬 AI 기록과 다른 평가 출처 점수는 합산하거나 직접 비교하지 않습니다."
+            : next === "local_ai"
+              ? "진행 중인 학습에서 '로컬 AI (Ollama)' 모드로 전환했어요. 내 PC 로컬 모델과 확정된 자료 근거로 분석하며, 다른 모델·출처 점수와 합산하지 않습니다."
+              : "진행 중인 학습에서 '체험 모드'로 전환했어요. 이후 제출은 시연용 예시 진단으로 안내되며 실제 이해도 통계에는 포함되지 않습니다.",
         );
       }
       return next;
@@ -81,9 +89,43 @@ export default function App() {
   };
 
   const learningService = useMemo(
-    () => createLearningService(() => aiMode),
+    () =>
+      createLearningService(() => aiMode, {
+        onRunStarted: (runId, controller) => {
+          activeRunIdRef.current = runId;
+          abortControllerRef.current = controller;
+          setActiveRunId(runId);
+          setWorkflowEvents([]);
+        },
+        onEventsUpdated: (runId, incoming) => {
+          if (activeRunIdRef.current && activeRunIdRef.current !== runId) {
+            return;
+          }
+          setWorkflowEvents((prev) => {
+            const bySeq = new Map<number, WorkflowEvent>();
+            for (const ev of prev) bySeq.set(ev.sequence, ev);
+            for (const ev of incoming) bySeq.set(ev.sequence, ev);
+            return [...bySeq.values()].sort((a, b) => a.sequence - b.sequence);
+          });
+        },
+        onRunFinished: (runId) => {
+          if (activeRunIdRef.current === runId) {
+            activeRunIdRef.current = null;
+            abortControllerRef.current = null;
+            setActiveRunId(null);
+          }
+        },
+      }),
     [aiMode],
   );
+
+  const cancelActiveEvaluation = async () => {
+    const runId = activeRunIdRef.current;
+    abortControllerRef.current?.abort();
+    if (runId) {
+      await cancelWorkflowRun(runId);
+    }
+  };
   const refresh = () => client.invalidateQueries({ queryKey: ["demo"] });
 
   const start = async (
@@ -166,8 +208,16 @@ export default function App() {
     setError("");
     try {
       if (kind === "submit") {
-        await new Promise((r) => setTimeout(r, 550));
+        if (aiMode === "mock") {
+          await new Promise((r) => setTimeout(r, 550));
+        }
         await learningService.submitAnswer(
+          sessionId,
+          answer ?? "",
+          score === undefined ? null : score,
+        );
+      } else if (kind === "submit_self_check") {
+        await mockService.submitAnswer(
           sessionId,
           answer ?? "",
           score === undefined ? null : score,
@@ -217,6 +267,9 @@ export default function App() {
     textScale,
     toggleTextScale,
     busy,
+    activeRunId,
+    workflowEvents,
+    cancelActiveEvaluation,
     error,
     clearError: () => setError(""),
     modeSwitchNotice,
@@ -242,8 +295,14 @@ export default function App() {
     >
       {aiMode === "live" && (
         <div className="live-notice" role="status">
-          실제 AI 모드: 작성한 답변이 서버를 통해 AI로 전달됩니다. 개인정보는
-          입력하지 마세요.
+          실제 AI 모드 (Gemini): 작성한 답변이 서버를 통해 외부 AI로 전달됩니다.
+          개인정보는 입력하지 마세요.
+        </div>
+      )}
+      {aiMode === "local_ai" && (
+        <div className="local-ai-notice" role="status">
+          로컬 AI 모드 (Ollama): 작성한 답변과 색인된 자료 근거가 내 PC 로컬
+          서버(127.0.0.1)에서만 처리되며 외부 유료 AI API를 호출하지 않습니다.
         </div>
       )}
       {modeSwitchNotice && (
@@ -262,7 +321,7 @@ export default function App() {
       {error && (
         <div className="global-error" role="alert">
           <Icon name="alert" size={17} /> {error}
-          {aiMode === "live" && (
+          {(aiMode === "live" || aiMode === "local_ai") && (
             <button
               type="button"
               className="fallback-button"
@@ -272,6 +331,18 @@ export default function App() {
               }}
             >
               체험 모드로 전환
+            </button>
+          )}
+          {aiMode === "local_ai" && (
+            <button
+              type="button"
+              className="fallback-button"
+              onClick={() => {
+                setError("");
+                navigate("/guide");
+              }}
+            >
+              로컬 AI 설정
             </button>
           )}
           <button

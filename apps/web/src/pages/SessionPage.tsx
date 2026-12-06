@@ -48,11 +48,19 @@ import {
 } from "../scenarioEngine";
 import { mockService } from "../services/mockService";
 import {
+  listLocalContracts,
+  readLocalAiSettings,
+} from "../services/LocalAIService";
+import {
   getAllConcepts,
   getConceptEvaluationCapability,
   resolveConcept,
 } from "../services/workspaceService";
-import type { LearningMode, Phase } from "../types";
+import type {
+  LearningMode,
+  LocalEvaluationContract,
+  Phase,
+} from "../types";
 
 const SELF_LEVELS = [
   { label: "전혀 모르겠어요", value: 10 },
@@ -82,6 +90,9 @@ export default function SessionPage() {
     aiMode,
     setAiMode,
     busy,
+    activeRunId,
+    workflowEvents,
+    cancelActiveEvaluation,
     error,
     clearError,
     action,
@@ -99,6 +110,10 @@ export default function SessionPage() {
   const [storageError, setStorageError] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
   const [autoSaved, setAutoSaved] = useState(false);
+  const [confirmedLocalContracts, setConfirmedLocalContracts] = useState<
+    LocalEvaluationContract[]
+  >([]);
+  const localSettings = readLocalAiSettings();
 
   const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
@@ -136,6 +151,20 @@ export default function SessionPage() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    if (aiMode !== "local_ai" || !session?.conceptId) {
+      setConfirmedLocalContracts([]);
+      return;
+    }
+    void listLocalContracts({ conceptId: session.conceptId }).then((list) => {
+      if (active) setConfirmedLocalContracts(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [aiMode, session?.conceptId]);
+
   if (!session) {
     return (
       <Empty
@@ -162,9 +191,11 @@ export default function SessionPage() {
   const reviewFilter =
     sessionSource === "live_only"
       ? ("live" as const)
-      : sessionSource === "mock_only"
-        ? ("mock" as const)
-        : ("all" as const);
+      : sessionSource === "local_ai_only"
+        ? ("local_ai" as const)
+        : sessionSource === "mock_only"
+          ? ("mock" as const)
+          : ("all" as const);
   const reviews = buildReviewRecommendations(
     state.sessions,
     new Date(),
@@ -216,6 +247,22 @@ export default function SessionPage() {
       rubricId: step!.rubricId,
       scope: step!.rubricScope,
     });
+  const hasStaticLocalSupport =
+    Boolean(step) &&
+    Boolean(
+      liveRubricFor(session.conceptId, step!.phase, {
+        rubricId: step!.rubricId,
+        scope: step!.rubricScope,
+      }),
+    );
+  const activeLocalContract = confirmedLocalContracts[0] ?? null;
+  const localAiSupportedForStep =
+    aiMode === "local_ai" &&
+    (hasStaticLocalSupport || Boolean(activeLocalContract));
+  const localAiMissingContract =
+    aiMode === "local_ai" && !hasStaticLocalSupport && !activeLocalContract;
+  const localAiMissingModel =
+    aiMode === "local_ai" && !localSettings.selectedChatModel.trim();
   const capabilityLabel =
     capability === "live_and_demo"
       ? "실제 AI · 시연 지원"
@@ -324,7 +371,10 @@ export default function SessionPage() {
   const stepNo =
     step?.phase === "EXPLAIN" ? 0 : step?.phase === "REVISE" ? 1 : 2;
   const trimmedLen = draft.trim().length;
-  const liveTooShort = aiMode === "live" && trimmedLen > 0 && trimmedLen < 15;
+  const liveTooShort =
+    (aiMode === "live" || aiMode === "local_ai") &&
+    trimmedLen > 0 &&
+    trimmedLen < 15;
 
   const nextTransition =
     session.status === "SHOWING_RESULT"
@@ -917,6 +967,47 @@ export default function SessionPage() {
                 </section>
               )}
 
+              {aiMode === "local_ai" && (
+                <div className="local-ai-session-strip" role="status">
+                  <div className="local-ai-session-badges">
+                    <Badge tone="teal">
+                      로컬 AI ·{" "}
+                      {localSettings.selectedChatModel || "모델 미선택"}
+                    </Badge>
+                    {hasStaticLocalSupport ? (
+                      <Badge tone="green">기본 DB 승인 평가 계약</Badge>
+                    ) : activeLocalContract ? (
+                      <Badge tone="violet">
+                        사용자 검토 자료 계약 v{activeLocalContract.version} ·
+                        공식/교수자 승인 아님
+                      </Badge>
+                    ) : (
+                      <Badge tone="amber">확정된 평가 계약 없음</Badge>
+                    )}
+                  </div>
+                  {(localAiMissingModel || localAiMissingContract) && (
+                    <div className="local-ai-session-actions">
+                      {localAiMissingModel && (
+                        <Button
+                          kind="secondary"
+                          onClick={() => navigate("/guide")}
+                        >
+                          로컬 모델 선택하기
+                        </Button>
+                      )}
+                      {localAiMissingContract && (
+                        <Button
+                          kind="secondary"
+                          onClick={() => navigate("/workspace")}
+                        >
+                          자료 색인 · 평가 계약 확정
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {liveUnsupportedForStep && (
                 <div className="pre-submit-warning" role="alert">
                   <Icon name="alert" size={17} />
@@ -959,6 +1050,34 @@ export default function SessionPage() {
                     >
                       다시 시도하기
                     </Button>
+                    {aiMode === "local_ai" && selfCheckMode && (
+                      <Button
+                        kind="secondary"
+                        disabled={busy || !draft.trim()}
+                        onClick={() => {
+                          clearError();
+                          void action(
+                            session.id,
+                            "submit_self_check",
+                            draft,
+                            score,
+                          );
+                        }}
+                      >
+                        자기점검으로 전환
+                      </Button>
+                    )}
+                    {aiMode === "local_ai" && (
+                      <Button
+                        kind="secondary"
+                        onClick={() => {
+                          setAiMode("mock");
+                          clearError();
+                        }}
+                      >
+                        체험 모드로 전환
+                      </Button>
+                    )}
                     <Button
                       kind="ghost"
                       onClick={() =>
@@ -1092,7 +1211,12 @@ export default function SessionPage() {
                         이 단계의 예시 답변 자동 입력
                       </Button>
                     )}
-                  {selfCheckMode ? (
+                  {localAiSupportedForStep ? (
+                    <small className="editor-live-note">
+                      로컬 AI 모드에서는 내 PC Ollama 모델과 확정된 근거로 의미를
+                      분석하며 외부 유료 API를 호출하지 않습니다.
+                    </small>
+                  ) : selfCheckMode ? (
                     <small className="editor-live-note">
                       제출 후 연결된 자료 원문 근거와 자기점검 체크리스트를
                       확인할 수 있어요.
@@ -1190,11 +1314,15 @@ export default function SessionPage() {
                   <Icon name="shield" size={16} />{" "}
                   {!draft.trim()
                     ? "위 입력창에 설명을 한 줄 이상 적으면 제출할 수 있어요."
-                    : selfCheckMode
-                      ? "자기설명 저장 · 제출 후 자료 근거와 자기점검 진행 (실제 AI 점수 미생성)"
-                      : aiMode === "live"
-                        ? "실제 AI 평가 · 데이터베이스 4개 개념 지원"
-                        : "체험 모드 · 예시 진단 시뮬레이션"}
+                    : aiMode === "local_ai"
+                      ? localAiSupportedForStep
+                        ? `로컬 AI (Ollama · ${localSettings.selectedChatModel || "모델 미선택"}) · 로컬 RAG + 결정론적 PolicyEngine 평가`
+                        : "로컬 AI 평가 계약 미확정 · '나의 학습'에서 계약 확정 또는 자기점검 이용"
+                      : selfCheckMode
+                        ? "자기설명 저장 · 제출 후 자료 근거와 자기점검 진행 (실제 AI 점수 미생성)"
+                        : aiMode === "live"
+                          ? "실제 AI 평가 · 데이터베이스 4개 개념 지원"
+                          : "체험 모드 · 예시 진단 시뮬레이션"}
                 </span>
                 <Button disabled={busy || !draft.trim()} onClick={handleSubmit}>
                   {busy ? "결과 준비 중..." : "설명 제출하기"}{" "}
@@ -1209,13 +1337,72 @@ export default function SessionPage() {
               <i />
               <h3>진단 결과를 준비하고 있어요</h3>
               <p>
-                {aiMode === "live"
-                  ? "서버 AI 응답을 기다리고 있습니다."
-                  : "잠시만 기다려 주세요."}
+                {aiMode === "local_ai"
+                  ? workflowEvents.at(-1)?.summary ??
+                    workflowEvents.at(-1)?.stageLabel ??
+                    "로컬 Ollama 모델과 RAG 근거 검색을 실행하고 있습니다."
+                  : aiMode === "live"
+                    ? "서버 AI 응답을 기다리고 있습니다."
+                    : "잠시만 기다려 주세요."}
               </p>
+              {aiMode === "local_ai" && activeRunId && (
+                <div className="loading-cancel-row">
+                  <Button
+                    kind="secondary"
+                    onClick={() => void cancelActiveEvaluation()}
+                  >
+                    평가 취소 (초안 보존)
+                  </Button>
+                </div>
+              )}
               <span />
               <span />
             </div>
+          )}
+
+          {workflowEvents.length > 0 && (
+            <details className="surface workflow-events-panel">
+              <summary>
+                <span>
+                  <Icon name="spark" size={15} /> AI 실행 과정 상세 보기 (
+                  {workflowEvents.length}단계)
+                </span>
+                <Badge tone="slate">
+                  {workflowEvents.at(-1)?.stage ?? "workflow"}
+                </Badge>
+              </summary>
+              <ol className="workflow-events-list">
+                {workflowEvents.map((ev) => (
+                  <li
+                    key={`${ev.runId}-${ev.sequence}`}
+                    className={`wf-ev wf-${ev.status}`}
+                  >
+                    <div className="wf-ev-head">
+                      <b>#{ev.sequence}</b>
+                      <code>{ev.stage}</code>
+                      <Badge
+                        tone={
+                          ev.status === "completed"
+                            ? "green"
+                            : ev.status === "failed" ||
+                                ev.status === "cancelled"
+                              ? "amber"
+                              : ev.status === "skipped"
+                                ? "slate"
+                                : "violet"
+                        }
+                      >
+                        {ev.status}
+                      </Badge>
+                      {typeof ev.elapsedMs === "number" && (
+                        <small>{Math.round(ev.elapsedMs)}ms</small>
+                      )}
+                    </div>
+                    <p>{ev.summary || ev.stageLabel || ev.stage}</p>
+                  </li>
+                ))}
+              </ol>
+            </details>
           )}
 
           {(session.status === "SHOWING_RESULT" ||

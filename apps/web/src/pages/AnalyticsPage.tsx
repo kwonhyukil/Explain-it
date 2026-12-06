@@ -34,6 +34,7 @@ const Charts = lazy(() => import("../components/Charts"));
 
 const FILTER_TABS: { id: DataFilter; label: string }[] = [
   { id: "all", label: "전체" },
+  { id: "local_ai", label: "로컬 AI" },
   { id: "live", label: "실제 AI" },
   { id: "mock", label: "체험 기록" },
   { id: "sample", label: "샘플 이력" },
@@ -140,20 +141,33 @@ export default function AnalyticsPage() {
           "acid",
           filter === "live"
             ? "live"
-            : filter === "mock"
-              ? "mock_experience"
-              : state.sessions.some(
-                    (s) =>
-                      s.origin !== "sample" &&
-                      s.conceptId === "acid" &&
-                      s.attempts.some(
-                        (a) =>
-                          a.evaluationSource === "live_user" &&
-                          getEffectiveEvaluation(a) !== null,
-                      ),
-                  )
-                ? "live"
-                : "mock_experience",
+            : filter === "local_ai"
+              ? "local_ai"
+              : filter === "mock"
+                ? "mock_experience"
+                : state.sessions.some(
+                      (s) =>
+                        s.origin !== "sample" &&
+                        s.conceptId === "acid" &&
+                        s.attempts.some(
+                          (a) =>
+                            a.evaluationSource === "live_user" &&
+                            getEffectiveEvaluation(a) !== null,
+                        ),
+                    )
+                  ? "live"
+                  : state.sessions.some(
+                        (s) =>
+                          s.origin !== "sample" &&
+                          s.conceptId === "acid" &&
+                          s.attempts.some(
+                            (a) =>
+                              a.evaluationSource === "local_ai_user" &&
+                              getEffectiveEvaluation(a) !== null,
+                          ),
+                      )
+                    ? "local_ai"
+                    : "mock_experience",
         );
   const reviewCellStatus = (criterionId: string) => {
     const rec = acidCriterionStates.get(criterionId);
@@ -206,9 +220,13 @@ export default function AnalyticsPage() {
       </div>
 
       <div className="caution">
-        <Icon name="info" size={18} /> 실제 AI 평가 점수(
-        {metrics.liveAvg === null ? "기록 없음" : `평균 ${metrics.liveAvg}%`})와
-        체험 시연 점수·자기점검·빠른 확인 점수는 단일 종합 점수로 합산하지
+        <Icon name="info" size={18} /> 실제 AI (Gemini:{" "}
+        {metrics.liveAvg === null ? "기록 없음" : `평균 ${metrics.liveAvg}%`}),
+        로컬 AI (Ollama:{" "}
+        {metrics.localAiAvg === null
+          ? "기록 없음"
+          : `평균 ${metrics.localAiAvg}%`}
+        ), 체험 시연 점수·자기점검·빠른 확인 점수는 다른 모델·출처끼리 합산하지
         않고 분리해 표시합니다.
         {metrics.ungradedFreeCount > 0 &&
           ` 미평가 자유 입력 ${metrics.ungradedFreeCount}건은 이해도 통계에서 제외됩니다.`}
@@ -300,8 +318,8 @@ export default function AnalyticsPage() {
           <h2>나의 학습 활동</h2>
           <strong>{metrics.totalAttempts}개 답변 기록</strong>
           <p>
-            {metrics.completed}개 여정 완료 · {metrics.active}개 진행 중 · 실제
-            AI 채점 {metrics.liveAttemptCount}건
+            {metrics.completed}개 여정 완료 · {metrics.active}개 진행 중 · 로컬
+            AI {metrics.localAiAttemptCount}건 · 실제 AI {metrics.liveAttemptCount}건
           </p>
           <Button kind="secondary" onClick={() => navigate("/history")}>
             기록 살펴보기 <Icon name="arrow" size={16} />
@@ -329,8 +347,20 @@ export default function AnalyticsPage() {
                     <strong>
                       {resolveConcept(rec.conceptId, workspace).title}
                     </strong>
-                    <Badge tone={rec.source === "live" ? "green" : "amber"}>
-                      {rec.source === "live" ? "실제 AI 기준" : "체험용 복습"}
+                    <Badge
+                      tone={
+                        rec.source === "live"
+                          ? "green"
+                          : rec.source === "local_ai"
+                            ? "teal"
+                            : "amber"
+                      }
+                    >
+                      {rec.source === "live"
+                        ? "실제 AI 기준"
+                        : rec.source === "local_ai"
+                          ? "로컬 AI 기준"
+                          : "체험용 복습"}
                     </Badge>
                     <Badge tone={rec.isDue ? "violet" : "slate"}>
                       {intervalLabel(rec.intervalDays)}
@@ -365,9 +395,11 @@ export default function AnalyticsPage() {
           <p className="review-empty-inline">
             {filter === "live"
               ? "실제 AI 평가 기록이 아직 없어 실제 AI 기준 복습 추천이 없습니다."
-              : filter === "sample"
-                ? "샘플 학습 이력은 실제 취약 개념이나 복습 추천을 생성하지 않습니다."
-                : "평가된 학습 기록이 쌓이면 미해결 오개념·핵심 누락·권장 복습일 순으로 복습 일정을 안내해 드립니다. (샘플 이력·미평가 자유 입력 자동 제외)"}
+              : filter === "local_ai"
+                ? "로컬 AI 평가 기록이 아직 없어 로컬 AI 기준 복습 추천이 없습니다."
+                : filter === "sample"
+                  ? "샘플 학습 이력은 실제 취약 개념이나 복습 추천을 생성하지 않습니다."
+                  : "평가된 학습 기록이 쌓이면 미해결 오개념·핵심 누락·권장 복습일 순으로 복습 일정을 안내해 드립니다. (샘플 이력·미평가 자유 입력 자동 제외)"}
           </p>
         )}
       </section>
@@ -393,16 +425,20 @@ export default function AnalyticsPage() {
                       tone={
                         item.basis === "live"
                           ? "green"
-                          : item.basis === "sample"
-                            ? "slate"
-                            : "amber"
+                          : item.basis === "local_ai"
+                            ? "teal"
+                            : item.basis === "sample"
+                              ? "slate"
+                              : "amber"
                       }
                     >
                       {item.basis === "live"
                         ? "실제 AI"
-                        : item.basis === "sample"
-                          ? "샘플"
-                          : "체험 예시"}
+                        : item.basis === "local_ai"
+                          ? "로컬 AI"
+                          : item.basis === "sample"
+                            ? "샘플"
+                            : "체험 예시"}
                     </Badge>
                     <Badge
                       tone={item.verdict === "MISCONCEPTION" ? "amber" : "slate"}
@@ -429,7 +465,11 @@ export default function AnalyticsPage() {
                       {
                         targetCriterionIds: [item.code],
                         basisSource:
-                          item.basis === "live" ? "live" : "mock_experience",
+                          item.basis === "live"
+                            ? "live"
+                            : item.basis === "local_ai"
+                              ? "local_ai"
+                              : "mock_experience",
                         reasonText: `${item.title} (${item.verdict === "MISCONCEPTION" ? "오개념" : "누락"}) 맞춤형 복습`,
                       },
                     )
@@ -453,7 +493,9 @@ export default function AnalyticsPage() {
             <Badge tone="slate">
               {filter === "live"
                 ? "실제 AI 기준 · 미학습 제외"
-                : "미학습 · 보류 제외"}
+                : filter === "local_ai"
+                  ? "로컬 AI 기준 · 미학습 제외"
+                  : "미학습 · 보류 제외"}
             </Badge>
           </div>
           <div className="chart bar">
@@ -463,11 +505,13 @@ export default function AnalyticsPage() {
                 valueLabel={
                   filter === "live"
                     ? "최초 독립 설명 (실제 AI)"
-                    : filter === "mock"
-                      ? "최초 설명 (체험 예시)"
-                      : filter === "sample"
-                        ? "최초 설명 (샘플 이력)"
-                        : "최초 독립 설명"
+                    : filter === "local_ai"
+                      ? "최초 독립 설명 (로컬 AI)"
+                      : filter === "mock"
+                        ? "최초 설명 (체험 예시)"
+                        : filter === "sample"
+                          ? "최초 설명 (샘플 이력)"
+                          : "최초 독립 설명"
                 }
                 data={chartProgress.map((p) => ({
                   name: resolveConcept(p.conceptId, workspace).title,
@@ -493,11 +537,13 @@ export default function AnalyticsPage() {
                   evaluatedLabel={
                     filter === "live"
                       ? "실제 AI 진단"
-                      : filter === "mock"
-                        ? "체험 예시 진단"
-                        : filter === "sample"
-                          ? "샘플 진단"
-                          : "진단 점수"
+                      : filter === "local_ai"
+                        ? "로컬 AI 진단"
+                        : filter === "mock"
+                          ? "체험 예시 진단"
+                          : filter === "sample"
+                            ? "샘플 진단"
+                            : "진단 점수"
                   }
                   data={gaps}
                 />
@@ -583,17 +629,19 @@ export default function AnalyticsPage() {
               <small>
                 {p.source === "live"
                   ? "실제 AI 평가"
-                  : p.source === "mixed"
-                    ? "실제 AI · 체험 혼합"
-                    : p.source === "self_check"
-                      ? "자기점검 (AI 미채점)"
-                      : p.source === "sample"
-                        ? "샘플 이력"
-                        : p.source === "unverified"
-                          ? "미평가 자유 입력"
-                          : p.source === "experience"
-                            ? "체험 기록"
-                            : "미학습"}
+                  : p.source === "local_ai"
+                    ? "로컬 AI 평가 (Ollama)"
+                    : p.source === "mixed"
+                      ? "혼합 평가 (출처 분리)"
+                      : p.source === "self_check"
+                        ? "자기점검 (AI 미채점)"
+                        : p.source === "sample"
+                          ? "샘플 이력"
+                          : p.source === "unverified"
+                            ? "미평가 자유 입력"
+                            : p.source === "experience"
+                              ? "체험 기록"
+                              : "미학습"}
               </small>
               <div className="progress-track">
                 <i style={{ width: `${scoreShown ?? 0}%` }} />

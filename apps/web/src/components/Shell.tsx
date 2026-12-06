@@ -171,7 +171,7 @@ export function Shell({
               className="mode-switch"
               role="group"
               aria-label="평가 방식 선택"
-              title="체험 모드는 시연 예시로, 실제 AI는 서버 AI로 평가합니다"
+              title="체험 모드는 시연 예시, 로컬 AI는 내 PC Ollama, 실제 AI는 서버 Gemini로 평가합니다"
             >
               <button
                 type="button"
@@ -180,6 +180,14 @@ export function Shell({
                 onClick={() => setAiMode("mock")}
               >
                 체험 모드
+              </button>
+              <button
+                type="button"
+                className={aiMode === "local_ai" ? "selected" : ""}
+                aria-pressed={aiMode === "local_ai"}
+                onClick={() => setAiMode("local_ai")}
+              >
+                로컬 AI
               </button>
               <button
                 type="button"
@@ -195,7 +203,11 @@ export function Shell({
               title="기본 모드는 시연용 가상 예시로 동작합니다"
             >
               <Icon name="spark" size={13} />{" "}
-              {aiMode === "live" ? "실제 AI" : "시연"}
+              {aiMode === "live"
+                ? "실제 AI"
+                : aiMode === "local_ai"
+                  ? "로컬 AI"
+                  : "시연"}
             </span>
           </div>
         </header>

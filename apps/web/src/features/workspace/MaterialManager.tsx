@@ -22,9 +22,21 @@ import {
   type MaterialAuditEntry,
 } from "../../services/materialOperationService";
 import {
+  confirmLocalContract,
+  deleteMaterialIndexOnServer,
+  draftLocalContract,
+  indexMaterialOnServer,
+  listIndexedMaterials,
+  listLocalContracts,
+  readLocalAiSettings,
+  type LocalContractDraftResponse,
+  type ServerMaterialIndexStatus,
+} from "../../services/LocalAIService";
+import {
   buildTemplateQuestionDraft,
   getAllConcepts,
   getAllSubjects,
+  isDbDemoConcept,
   workspaceService,
 } from "../../services/workspaceService";
 import type {
@@ -32,7 +44,10 @@ import type {
   EvidenceRecord,
   LearningConcept,
   LearningMaterial,
+  LocalContractCriterion,
+  LocalEvaluationContract,
   MaterialChunk,
+  MaterialIndexStatus,
   QuestionType,
   WorkspaceState,
 } from "../../types";
@@ -134,6 +149,38 @@ export function MaterialManager({
     null,
   );
 
+  // v3.5 Local AI RAG indexing & user-reviewed contract state
+  const [indexStatusMap, setIndexStatusMap] = useState<
+    Record<string, ServerMaterialIndexStatus>
+  >({});
+  const [indexingId, setIndexingId] = useState<string | null>(null);
+  const [indexFeedback, setIndexFeedback] = useState<{
+    tone: "ok" | "error";
+    message: string;
+  } | null>(null);
+  const [localContracts, setLocalContracts] = useState<
+    LocalEvaluationContract[]
+  >([]);
+  const nonDbConcepts = allConcepts.filter((c) => !isDbDemoConcept(c.id));
+  const [contractConceptId, setContractConceptId] = useState(
+    nonDbConcepts[0]?.id ?? "",
+  );
+  const [contractMaterialIds, setContractMaterialIds] = useState<string[]>([]);
+  const [contractDraft, setContractDraft] =
+    useState<LocalContractDraftResponse | null>(null);
+  const [draftQuestionText, setDraftQuestionText] = useState("");
+  const [draftCriteria, setDraftCriteria] = useState<LocalContractCriterion[]>(
+    [],
+  );
+  const [draftAvailableChunkIds, setDraftAvailableChunkIds] = useState<
+    string[]
+  >([]);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [contractFeedback, setContractFeedback] = useState<{
+    tone: "ok" | "error";
+    message: string;
+  } | null>(null);
+
   useEffect(() => {
     if (subjects.some((s) => s.id === defaultSubjectId)) {
       setSubjectId(defaultSubjectId);
@@ -164,6 +211,36 @@ export function MaterialManager({
       active = false;
     };
   }, [materialIdsSignature]);
+
+  const refreshServerRagState = async () => {
+    try {
+      const [indexedList, contractsList] = await Promise.all([
+        listIndexedMaterials(),
+        listLocalContracts(),
+      ]);
+      const map: Record<string, ServerMaterialIndexStatus> = {};
+      for (const item of indexedList) {
+        map[item.document_id] = item;
+      }
+      setIndexStatusMap(map);
+      setLocalContracts(contractsList);
+    } catch {
+      // Pure frontend / offline Mock mode: silently keep empty server state
+    }
+  };
+
+  useEffect(() => {
+    void refreshServerRagState();
+  }, [materialIdsSignature]);
+
+  useEffect(() => {
+    if (
+      !contractConceptId ||
+      !nonDbConcepts.some((c) => c.id === contractConceptId)
+    ) {
+      setContractConceptId(nonDbConcepts[0]?.id ?? "");
+    }
+  }, [nonDbConcepts.length]);
 
   const resetWizard = () => {
     setStep(1);
@@ -423,6 +500,12 @@ export function MaterialManager({
     setDeleteError(null);
     try {
       await deleteMaterialTransaction(materialId);
+      void deleteMaterialIndexOnServer(materialId);
+      setIndexStatusMap((prev) => {
+        const next = { ...prev };
+        delete next[materialId];
+        return next;
+      });
       setDeleteConfirmId(null);
       if (expandedMaterialId === materialId) {
         setExpandedMaterialId(null);
@@ -436,6 +519,290 @@ export function MaterialManager({
           ? `${err.message} IndexedDB 원문이 삭제되지 않아 자료 목록을 유지했습니다.`
           : "자료를 삭제하지 못했습니다. 다시 시도해 주세요.",
       );
+    }
+  };
+
+  const resolveMaterialIndexBadge = (
+    m: LearningMaterial,
+  ): { status: MaterialIndexStatus; label: string; tone: string } => {
+    if (indexingId === m.id) {
+      return { status: "INDEXING", label: "색인 진행 중", tone: "violet" };
+    }
+    const st = indexStatusMap[m.id];
+    if (!st) {
+      return { status: "NOT_INDEXED", label: "미색인", tone: "slate" };
+    }
+    if (st.index_status === "FAILED") {
+      return { status: "FAILED", label: "색인 실패", tone: "amber" };
+    }
+    if (st.index_status === "DELETING") {
+      return { status: "DELETING", label: "색인 삭제 중", tone: "slate" };
+    }
+    const versionDrift =
+      (typeof st.document_version === "number" &&
+        st.document_version !== m.version) ||
+      (st.content_hash && st.content_hash !== m.contentHash);
+    if (st.index_status === "STALE" || versionDrift) {
+      return {
+        status: "STALE",
+        label: "재색인 필요",
+        tone: "amber",
+      };
+    }
+    if (st.index_status === "READY") {
+      return {
+        status: "READY",
+        label: `색인 완료 (${st.indexed_chunks}/${st.total_chunks} 청크)`,
+        tone: "green",
+      };
+    }
+    return { status: "NOT_INDEXED", label: "미색인", tone: "slate" };
+  };
+
+  const handleIndexMaterial = async (m: LearningMaterial) => {
+    if (indexingId) return;
+    setIndexingId(m.id);
+    setIndexFeedback(null);
+    try {
+      const lookup = await getMaterialChunksDetailed(m.id);
+      if (lookup.status !== "found" || lookup.chunks.length === 0) {
+        setIndexFeedback({
+          tone: "error",
+          message:
+            "IndexedDB에서 자료 청크를 읽지 못해 로컬 색인을 시작할 수 없습니다.",
+        });
+        return;
+      }
+      const settings = readLocalAiSettings();
+      const res = await indexMaterialOnServer({
+        documentId: m.id,
+        subjectId: m.subjectId,
+        title: m.title,
+        documentVersion: m.version,
+        contentHash: m.contentHash,
+        chunks: lookup.chunks,
+        isPastedText: m.sourceType === "text_paste",
+        embeddingModel: settings.selectedEmbedModel || undefined,
+      });
+      setIndexStatusMap((prev) => ({ ...prev, [m.id]: res.status }));
+      setContractMaterialIds((prev) =>
+        prev.includes(m.id) ? prev : [...prev, m.id],
+      );
+      setIndexFeedback({
+        tone: "ok",
+        message: `‘${m.title}’ 로컬 색인 완료 (${res.status.indexed_chunks}/${res.status.total_chunks} 청크${res.status.embedding_model ? ` · ${res.status.embedding_model}` : ""}).`,
+      });
+    } catch (err) {
+      setIndexFeedback({
+        tone: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "로컬 서버(127.0.0.1) 색인에 실패했습니다. 백엔드와 Ollama 실행 상태를 확인해 주세요.",
+      });
+    } finally {
+      setIndexingId(null);
+    }
+  };
+
+  const indexedMaterials = workspace.materials.filter(
+    (m) => resolveMaterialIndexBadge(m).status === "READY",
+  );
+
+  const selectedContractConcept = nonDbConcepts.find(
+    (c) => c.id === contractConceptId,
+  );
+
+  const effectiveSelectedMaterialIds =
+    contractMaterialIds.filter((id) =>
+      indexedMaterials.some((m) => m.id === id),
+    ).length > 0
+      ? contractMaterialIds.filter((id) =>
+          indexedMaterials.some((m) => m.id === id),
+        )
+      : indexedMaterials[0]
+        ? [indexedMaterials[0].id]
+        : [];
+
+  const handleGenerateContractDraft = async () => {
+    if (!selectedContractConcept || effectiveSelectedMaterialIds.length === 0) {
+      setContractFeedback({
+        tone: "error",
+        message: "먼저 개념과 색인 완료된 강의자료를 선택해 주세요.",
+      });
+      return;
+    }
+    const settings = readLocalAiSettings();
+    if (!settings.selectedChatModel.trim()) {
+      setContractFeedback({
+        tone: "error",
+        message:
+          "로컬 AI 모델이 선택되지 않았습니다. '이용 방법 · 설정'에서 Ollama 채팅 모델을 먼저 선택하거나 '직접 기준 작성'을 이용해 주세요.",
+      });
+      return;
+    }
+    setDraftBusy(true);
+    setContractFeedback(null);
+    try {
+      const draft = await draftLocalContract({
+        modelName: settings.selectedChatModel,
+        conceptId: selectedContractConcept.id,
+        conceptTitle: selectedContractConcept.title,
+        subjectId: selectedContractConcept.subjectId ?? subjectId,
+        documentIds: effectiveSelectedMaterialIds,
+      });
+      setContractDraft(draft);
+      setDraftQuestionText(draft.questionText);
+      setDraftCriteria(draft.criteria);
+      setDraftAvailableChunkIds(draft.evidenceSnapshotIds);
+      setContractFeedback({
+        tone: "ok",
+        message:
+          "미승인 초안이 생성되었습니다. 항목·가중치(합계 100)·필수 여부를 검토한 뒤 '평가 계약 확정'을 눌러 주세요.",
+      });
+    } catch (err) {
+      setContractFeedback({
+        tone: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "평가 계약 초안 생성에 실패했습니다.",
+      });
+    } finally {
+      setDraftBusy(false);
+    }
+  };
+
+  const handleStartManualContractDraft = async () => {
+    if (!selectedContractConcept || effectiveSelectedMaterialIds.length === 0) {
+      setContractFeedback({
+        tone: "error",
+        message: "먼저 개념과 색인 완료된 강의자료를 선택해 주세요.",
+      });
+      return;
+    }
+    const chunkIds: string[] = [];
+    for (const docId of effectiveSelectedMaterialIds) {
+      const lookup = await getMaterialChunksDetailed(docId);
+      if (lookup.status === "found") {
+        for (const ch of lookup.chunks.slice(0, 6)) {
+          chunkIds.push(ch.chunkId);
+        }
+      }
+    }
+    const fallbackChunks = chunkIds.slice(0, 2);
+    if (fallbackChunks.length === 0) {
+      setContractFeedback({
+        tone: "error",
+        message: "선택한 자료의 원문 청크를 찾을 수 없습니다.",
+      });
+      return;
+    }
+    const defaultQuestion =
+      selectedContractConcept.explainQuestion ||
+      `${selectedContractConcept.title}의 핵심 개념과 작동 원리를 자신의 언어로 설명해 보세요.`;
+    setDraftAvailableChunkIds(chunkIds);
+    setDraftQuestionText(defaultQuestion);
+    setDraftCriteria([
+      {
+        id: "LC-1",
+        keyword: `${selectedContractConcept.title} 핵심 정의`,
+        description: "자료 근거에 기반해 핵심 개념과 역할을 정확히 설명한다.",
+        weight: 40,
+        required: true,
+        evidenceIds: [fallbackChunks[0]],
+      },
+      {
+        id: "LC-2",
+        keyword: "작동 원리 및 조건",
+        description: "구체적인 동작 흐름이나 적용 조건을 빠짐없이 설명한다.",
+        weight: 30,
+        required: true,
+        evidenceIds: [fallbackChunks[0]],
+      },
+      {
+        id: "LC-3",
+        keyword: "혼동하기 쉬운 개념 구분",
+        description: "유사 개념과의 차이 또는 잘못된 해석을 구분한다.",
+        weight: 30,
+        required: false,
+        evidenceIds: [fallbackChunks[fallbackChunks.length - 1]],
+      },
+    ]);
+    setContractDraft({
+      draftId: `manual-draft-${Date.now()}`,
+      conceptId: selectedContractConcept.id,
+      subjectId: selectedContractConcept.subjectId ?? subjectId,
+      questionText: defaultQuestion,
+      phase: "EXPLAIN",
+      rubricScope: "full_explanation",
+      criteria: [],
+      possibleMisconceptions: [],
+      transferQuestion: "",
+      selfCheckPrompts: [],
+      evidenceSnapshotIds: chunkIds,
+      documentVersions: [],
+      trustLevel: "draft_unapproved",
+      modelName: "manual-template",
+      createdAt: new Date().toISOString(),
+    });
+    setContractFeedback({
+      tone: "ok",
+      message:
+        "직접 편집 가능한 미승인 초안을 열었습니다. 가중치 합계 100과 필수 항목을 확인한 뒤 확정해 주세요.",
+    });
+  };
+
+  const draftWeightSum = draftCriteria.reduce(
+    (acc, c) => acc + (Number.isFinite(c.weight) ? c.weight : 0),
+    0,
+  );
+  const draftRequiredCount = draftCriteria.filter((c) => c.required).length;
+  const draftCanConfirm =
+    Boolean(contractDraft && selectedContractConcept) &&
+    draftQuestionText.trim().length >= 5 &&
+    draftCriteria.length >= 1 &&
+    draftWeightSum === 100 &&
+    draftRequiredCount >= 1 &&
+    draftCriteria.every(
+      (c) =>
+        c.keyword.trim().length > 0 &&
+        c.description.trim().length > 0 &&
+        c.weight > 0 &&
+        c.evidenceIds.length > 0,
+    );
+
+  const handleConfirmContract = async () => {
+    if (!draftCanConfirm || !selectedContractConcept || draftBusy) return;
+    setDraftBusy(true);
+    setContractFeedback(null);
+    try {
+      const confirmed = await confirmLocalContract({
+        conceptId: selectedContractConcept.id,
+        subjectId: selectedContractConcept.subjectId ?? subjectId,
+        questionText: draftQuestionText.trim(),
+        phase: "EXPLAIN",
+        rubricScope: "full_explanation",
+        criteria: draftCriteria,
+        documentIds: effectiveSelectedMaterialIds,
+      });
+      setContractDraft(null);
+      setDraftCriteria([]);
+      await refreshServerRagState();
+      setContractFeedback({
+        tone: "ok",
+        message: `평가 계약 확정 완료 (${confirmed.contractId} · v${confirmed.version}). 이제 상단에서 '로컬 AI' 모드를 선택해 실제 RAG 평가를 실행할 수 있습니다.`,
+      });
+    } catch (err) {
+      setContractFeedback({
+        tone: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "평가 계약 확정에 실패했습니다.",
+      });
+    } finally {
+      setDraftBusy(false);
     }
   };
 
@@ -1049,10 +1416,29 @@ export function MaterialManager({
       <section className="surface ws-card" aria-label="등록된 강의자료 목록">
         <div className="surface-head">
           <div>
-            <span className="eyebrow">내 자료 보관함 · 영구 저장</span>
+            <span className="eyebrow">내 자료 보관함 · 영구 저장 · 로컬 RAG 색인</span>
             <h2>등록된 강의자료 ({workspace.materials.length})</h2>
           </div>
+          <Button
+            kind="ghost"
+            onClick={() => void refreshServerRagState()}
+          >
+            색인 상태 새로고침
+          </Button>
         </div>
+        <p className="wizard-note">
+          <Icon name="info" size={14} /> <strong>로컬 색인</strong> 버튼을 누르면
+          선택한 자료의 원문 청크가 내 PC 로컬 백엔드(127.0.0.1) SQLite에
+          저장·임베딩됩니다. 외부 서버나 클라우드 AI로 전송되지 않습니다.
+        </p>
+        {indexFeedback && (
+          <p
+            className={`topic-feedback ${indexFeedback.tone === "error" ? "warning" : ""}`}
+            role="status"
+          >
+            {indexFeedback.message}
+          </p>
+        )}
         {deleteError && (
           <div className="pre-submit-warning" role="alert">
             <Icon name="alert" size={16} />
@@ -1073,6 +1459,7 @@ export function MaterialManager({
                 audit?.status === "missing_content" ||
                 m.persistenceStatus === "missing_content";
               const isReadError = audit?.status === "read_error";
+              const idxBadge = resolveMaterialIndexBadge(m);
               return (
                 <div className="material-item" key={m.id}>
                   <div className="material-item-head">
@@ -1091,6 +1478,7 @@ export function MaterialManager({
                         ) : (
                           <Badge tone="green">영구 저장</Badge>
                         )}
+                        <Badge tone={idxBadge.tone}>{idxBadge.label}</Badge>
                       </div>
                       <small>
                         {m.pageCount}쪽 · 청크 {m.chunkCount}개 ·{" "}
@@ -1111,6 +1499,17 @@ export function MaterialManager({
                       )}
                     </div>
                     <div className="material-item-actions">
+                      <Button
+                        kind="secondary"
+                        disabled={indexingId !== null || isMissingContent}
+                        onClick={() => void handleIndexMaterial(m)}
+                      >
+                        {indexingId === m.id
+                          ? "색인 중..."
+                          : idxBadge.status === "READY"
+                            ? "다시 색인"
+                            : "로컬 색인"}
+                      </Button>
                       <Button
                         kind="secondary"
                         onClick={() => void toggleViewMaterial(m.id)}
@@ -1172,6 +1571,256 @@ export function MaterialManager({
           <p className="review-empty-inline">
             아직 등록한 PDF나 텍스트 강의자료가 없습니다. 위에서 자료를 올리면
             페이지별 원문과 개념 후보를 바로 확인할 수 있어요.
+          </p>
+        )}
+      </section>
+
+      <section
+        className="surface ws-card"
+        aria-label="로컬 AI 평가 계약 구성"
+      >
+        <div className="surface-head">
+          <div>
+            <span className="eyebrow">로컬 AI RAG 평가 기준 · 사용자 검토 후 확정</span>
+            <h2>로컬 AI 평가 계약 구성 ({localContracts.length}건 확정)</h2>
+          </div>
+          <Badge tone="violet">사용자 검토 기준 · 공식/교수자 승인 아님</Badge>
+        </div>
+
+        <p className="wizard-note">
+          <Icon name="shield" size={14} /> 로컬 AI로 내 강의자료 개념을 평가하려면
+          먼저 위에서 자료를 <strong>로컬 색인</strong>한 뒤, 평가 기준 초안을
+          검토·수정해 확정해야 합니다. 미승인 초안은 평가에 사용되지 않습니다.
+        </p>
+
+        {contractFeedback && (
+          <p
+            className={`topic-feedback ${contractFeedback.tone === "error" ? "warning" : ""}`}
+            role="status"
+          >
+            {contractFeedback.message}
+          </p>
+        )}
+
+        {localContracts.length > 0 && (
+          <div className="material-list">
+            {localContracts.map((c) => {
+              const matchedConcept = allConcepts.find(
+                (item) => item.id === c.conceptId,
+              );
+              return (
+                <div className="chunk-card" key={`${c.contractId}-v${c.version}`}>
+                  <div className="material-item-head">
+                    <div>
+                      <div className="review-rec-head">
+                        <strong>
+                          {matchedConcept?.title ?? c.conceptId}
+                        </strong>
+                        <Badge tone="green">확정됨 · v{c.version}</Badge>
+                        <Badge tone="slate">
+                          사용자 검토 기준 · 공식/교수자 승인 아님
+                        </Badge>
+                      </div>
+                      <small>
+                        질문: {c.questionText} · 평가 항목 {c.criteria.length}개
+                        (필수 {c.criteria.filter((cr) => cr.required).length}개)
+                      </small>
+                    </div>
+                    {matchedConcept && (
+                      <Button
+                        kind="secondary"
+                        onClick={() => onStartConcept(matchedConcept)}
+                      >
+                        로컬 AI로 학습하기 <Icon name="arrow" size={14} />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {indexedMaterials.length > 0 && nonDbConcepts.length > 0 ? (
+          <div className="contract-builder-box">
+            <div className="form-grid-two">
+              <label className="ws-field">
+                <span>평가 계약을 만들 개념</span>
+                <select
+                  value={contractConceptId}
+                  onChange={(e) => setContractConceptId(e.target.value)}
+                >
+                  {nonDbConcepts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title} ({c.course})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="ws-field">
+                <span>근거로 연결할 색인 완료 자료</span>
+                <div className="plan-concept-picker">
+                  {indexedMaterials.map((m) => {
+                    const checked = effectiveSelectedMaterialIds.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`plan-concept-chip ${checked ? "selected" : ""}`}
+                        onClick={() =>
+                          setContractMaterialIds((prev) =>
+                            prev.includes(m.id)
+                              ? prev.filter((id) => id !== m.id)
+                              : [...prev, m.id],
+                          )
+                        }
+                      >
+                        {checked ? "✓ " : ""}
+                        {m.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="wizard-actions">
+              <Button
+                kind="secondary"
+                disabled={draftBusy}
+                onClick={() => void handleStartManualContractDraft()}
+              >
+                직접 기준 작성
+              </Button>
+              <Button
+                disabled={draftBusy}
+                onClick={() => void handleGenerateContractDraft()}
+              >
+                {draftBusy ? "초안 생성 중..." : "초안 생성 (로컬 AI)"}{" "}
+                <Icon name="spark" size={14} />
+              </Button>
+            </div>
+
+            {contractDraft && (
+              <div className="contract-draft-editor">
+                <div className="review-rec-head">
+                  <Badge tone="amber">
+                    미승인 초안 (확정 전 평가에 사용 불가)
+                  </Badge>
+                  <Badge tone={draftWeightSum === 100 ? "green" : "amber"}>
+                    가중치 합계: {draftWeightSum}/100
+                  </Badge>
+                  <Badge tone={draftRequiredCount >= 1 ? "teal" : "amber"}>
+                    필수 항목: {draftRequiredCount}개
+                  </Badge>
+                </div>
+
+                <label className="ws-field">
+                  <span>학습 질문 (수정 가능)</span>
+                  <textarea
+                    rows={2}
+                    value={draftQuestionText}
+                    onChange={(e) => setDraftQuestionText(e.target.value)}
+                  />
+                </label>
+
+                <div className="draft-criteria-list">
+                  {draftCriteria.map((cr, idx) => (
+                    <div className="draft-criterion-row" key={cr.id}>
+                      <div className="draft-criterion-grid">
+                        <input
+                          value={cr.keyword}
+                          aria-label={`항목 ${idx + 1} 제목`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraftCriteria((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, keyword: val } : item,
+                              ),
+                            );
+                          }}
+                        />
+                        <input
+                          type="number"
+                          min={5}
+                          max={100}
+                          value={cr.weight}
+                          aria-label={`항목 ${idx + 1} 가중치`}
+                          onChange={(e) => {
+                            const val = Number(e.target.value) || 0;
+                            setDraftCriteria((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, weight: val } : item,
+                              ),
+                            );
+                          }}
+                        />
+                        <label className="ws-inline-check">
+                          <input
+                            type="checkbox"
+                            checked={cr.required}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setDraftCriteria((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx
+                                    ? { ...item, required: checked }
+                                    : item,
+                                ),
+                              );
+                            }}
+                          />
+                          <span>필수</span>
+                        </label>
+                      </div>
+                      <input
+                        value={cr.description}
+                        aria-label={`항목 ${idx + 1} 설명`}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDraftCriteria((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, description: val } : item,
+                            ),
+                          );
+                        }}
+                      />
+                      <small>
+                        연결 근거 청크:{" "}
+                        <code>{cr.evidenceIds.join(", ")}</code>
+                        {draftAvailableChunkIds.length > 0
+                          ? ` (사용 가능 ${draftAvailableChunkIds.length}개)`
+                          : ""}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="wizard-actions">
+                  <Button
+                    kind="ghost"
+                    onClick={() => {
+                      setContractDraft(null);
+                      setDraftCriteria([]);
+                    }}
+                  >
+                    초안 닫기
+                  </Button>
+                  <Button
+                    disabled={!draftCanConfirm || draftBusy}
+                    onClick={() => void handleConfirmContract()}
+                  >
+                    {draftBusy ? "확정 중..." : "평가 계약 확정"}{" "}
+                    <Icon name="check" size={15} />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="review-empty-inline">
+            로컬 AI 평가 계약을 만들려면 먼저 위 목록에서 강의자료를{" "}
+            <strong>로컬 색인</strong>해 주세요.
           </p>
         )}
       </section>

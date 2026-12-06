@@ -34,6 +34,7 @@ import type { DataFilter, LearningMode } from "../types";
 
 const FILTER_TABS: { id: DataFilter; label: string }[] = [
   { id: "all", label: "전체" },
+  { id: "local_ai", label: "로컬 AI" },
   { id: "live", label: "실제 AI" },
   { id: "mock", label: "체험 기록" },
   { id: "sample", label: "샘플 이력" },
@@ -66,7 +67,7 @@ export default function HistoryPage() {
       <Heading
         eyebrow="학습 기록"
         title="학습 기록"
-        detail="실제 AI 평가, 체험 기록, 혼합 평가, 미평가 기록, 샘플 이력을 답변 단위로 구분해 다시 볼 수 있어요."
+        detail="로컬 AI(Ollama), 실제 AI(Gemini), 체험 기록, 혼합 평가, 미평가 기록, 샘플 이력을 답변 단위로 구분해 다시 볼 수 있어요."
       />
 
       <div
@@ -143,11 +144,14 @@ export default function HistoryPage() {
                       tone={
                         summary === "live_only"
                           ? "green"
-                          : summary === "mixed"
-                            ? "amber"
-                            : summary === "sample" || summary === "ungraded_only"
-                              ? "slate"
-                              : "violet"
+                          : summary === "local_ai_only"
+                            ? "teal"
+                            : summary === "mixed"
+                              ? "amber"
+                              : summary === "sample" ||
+                                  summary === "ungraded_only"
+                                ? "slate"
+                                : "violet"
                       }
                     >
                       {sourceTitle}
@@ -195,9 +199,11 @@ export default function HistoryPage() {
                           }
                         >
                           {i + 1}. {phaseName[a.phase]} · {chipScore} (
-                          {isLive
-                            ? "실제 AI"
-                            : attemptSourceLabel(getAttemptSource(a))}
+                          {getAttemptSource(a) === "local_ai_user"
+                            ? `로컬 AI${a.modelName ? ` · ${a.modelName}` : ""}`
+                            : isLive
+                              ? "실제 AI"
+                              : attemptSourceLabel(getAttemptSource(a))}
                           ){a.usedSampleAnswer && isLive ? " · 예시 참고" : ""}
                           {a.assisted ? " · 힌트" : ""}
                         </button>

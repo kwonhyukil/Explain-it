@@ -36,7 +36,23 @@ export function EvaluationView({
   revisionCount?: number;
 }) {
   const source = getAttemptSource(attempt);
-  const live = source === "live_user";
+  const isLocalAi = source === "local_ai_user";
+  const live = source === "live_user" || isLocalAi;
+  const retrievalModeLabel =
+    attempt.retrievalMode === "hybrid_reranked"
+      ? "Hybrid + Rerank"
+      : attempt.retrievalMode === "hybrid_only"
+        ? "Hybrid (Reranker 미사용)"
+        : attempt.retrievalMode === "keyword_only"
+          ? "키워드 검색 (BM25)"
+          : attempt.retrievalMode === "local_keyword"
+            ? "로컬 키워드 검색"
+            : attempt.retrievalMode === "retrieval_failed"
+              ? "검색 실패 (보류)"
+              : null;
+  const isUserMaterialContract = Boolean(
+    attempt.contractId?.startsWith("local-contract-"),
+  );
   const isUngradedFreeInput = isUngradedAttempt(attempt);
   const effectiveEval = getEffectiveEvaluation(attempt);
   const referenceEval = getDemoReferenceEvaluation(attempt);
@@ -202,12 +218,24 @@ export function EvaluationView({
         <div>
           <div className="result-banner-tags">
             <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>
+            {isLocalAi && (
+              <Badge tone="teal">
+                로컬 AI (Ollama{attempt.modelName ? ` · ${attempt.modelName}` : ""})
+              </Badge>
+            )}
+            {isLocalAi && retrievalModeLabel && (
+              <Badge tone="slate">{retrievalModeLabel}</Badge>
+            )}
             <small>
-              {live
-                ? "실제 AI가 내 답변에서 추출한 진단 · 시연용 근거 카드 기준"
-                : isUngradedFreeInput
-                  ? "참고용 · 사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"
-                  : "사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"}
+              {isLocalAi
+                ? isUserMaterialContract
+                  ? "로컬 AI가 내 답변에서 추출한 진단 · 사용자 검토 자료 계약 (공식/교수자 승인 아님)"
+                  : "로컬 AI가 내 답변에서 추출한 진단 · 로컬 승인 근거 기준"
+                : live
+                  ? "실제 AI가 내 답변에서 추출한 진단 · 시연용 근거 카드 기준"
+                  : isUngradedFreeInput
+                    ? "참고용 · 사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"
+                    : "사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"}
             </small>
           </div>
           <h2>{bannerHeadline}</h2>
@@ -395,9 +423,11 @@ export function EvaluationView({
             </div>
           )}
           <small className="keyword-note">
-            {live
-              ? "실제 AI 진단의 근거 ID와 형식을 검증했습니다."
-              : "표시된 문장(✓ 맞음 · ✕ 오개념)을 누르면 아래 근거가 펼쳐집니다."}
+            {isLocalAi
+              ? `로컬 AI(Ollama${attempt.modelName ? ` · ${attempt.modelName}` : ""}) 후보 추출 결과를 서버 스키마 검증과 결정론적 PolicyEngine으로 판정했습니다.`
+              : live
+                ? "실제 AI 진단의 근거 ID와 형식을 검증했습니다."
+                : "표시된 문장(✓ 맞음 · ✕ 오개념)을 누르면 아래 근거가 펼쳐집니다."}
           </small>
         </section>
 
@@ -518,10 +548,11 @@ export function EvaluationView({
                             <small>시연용 개념 카드 근거</small>
                           )}
                           <em>
-                            {srcItem.kind === "verified"
-                              ? "확인된 자료"
-                              : "데모용 근거 예시"}{" "}
-                            · 실제 강의자료 원문 검증은 향후 적용 예정입니다.
+                            {isLocalAi
+                              ? isUserMaterialContract
+                                ? "사용자 등록 강의자료 로컬 RAG 근거 · 공식/교수자 승인 기준 아님"
+                                : "로컬 서버 승인 근거 · PolicyEngine 결정론적 검증"
+                              : `${srcItem.kind === "verified" ? "확인된 자료" : "데모용 근거 예시"} · 실제 강의자료 원문 검증은 향후 적용 예정입니다.`}
                           </em>
                         </blockquote>
                       ))
