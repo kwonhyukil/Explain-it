@@ -7,6 +7,7 @@ import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import "./styles.css";
 
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const WorkspacePage = lazy(() => import("./pages/WorkspacePage"));
 const LearnPage = lazy(() => import("./pages/LearnPage"));
 const HistoryPage = lazy(() => import("./pages/HistoryPage"));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
@@ -27,6 +28,7 @@ const router = createBrowserRouter([
     errorElement: <RouteErrorBoundary />,
     children: [
       { index: true, element: <DashboardPage /> },
+      { path: "workspace", element: <WorkspacePage /> },
       { path: "learn", element: <LearnPage /> },
       { path: "history", element: <HistoryPage /> },
       { path: "analytics", element: <AnalyticsPage /> },

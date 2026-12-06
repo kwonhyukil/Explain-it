@@ -5,14 +5,19 @@ import {
   pause,
   resume,
   submit,
+  updateAttemptSelfCheck,
 } from "../scenarioEngine";
 import { getScenario, scenarios } from "../data/catalog";
+import { isDbDemoConcept } from "./workspaceService";
 import { clearState, readState, writeState } from "../storage";
 import type {
+  Attempt,
   DemoState,
   LearningService,
   LearningSession,
+  ReviewSessionOptions,
   ScenarioId,
+  SessionStartContext,
 } from "../types";
 
 function updateSession(
@@ -54,11 +59,10 @@ export const mockService: LearningService = {
     const recommended = scenarios.find(
       (scenario) => scenario.conceptId === conceptId,
     );
-    if (!recommended) throw new Error("데모 개념을 찾을 수 없습니다.");
     return updateState((state) => ({
       ...state,
       selectedConceptId: conceptId,
-      selectedScenarioId: recommended.id,
+      selectedScenarioId: recommended?.id ?? state.selectedScenarioId,
     }));
   },
   async startSession(
@@ -67,18 +71,26 @@ export const mockService: LearningService = {
     mode: "guided" | "free" = "guided",
     learningMode: LearningSession["learningMode"] = "deep",
     parentSessionId?: string,
-    reviewOptions?: import("../types").ReviewSessionOptions,
+    reviewOptions?: ReviewSessionOptions,
+    context?: SessionStartContext,
   ) {
     const scenario = getScenario(scenarioId);
-    if (conceptId && conceptId !== scenario.conceptId)
+    const targetConceptId = conceptId ?? scenario.conceptId;
+    if (
+      conceptId &&
+      isDbDemoConcept(conceptId) &&
+      conceptId !== scenario.conceptId
+    ) {
       throw new Error("선택한 개념과 시나리오가 일치하지 않습니다.");
+    }
     const session = createSession(
       scenarioId,
-      scenario.conceptId,
+      targetConceptId,
       mode,
       learningMode,
       parentSessionId,
       reviewOptions,
+      context,
     );
     updateState((state) => ({
       ...state,
@@ -89,15 +101,24 @@ export const mockService: LearningService = {
     }));
     return session;
   },
-  async saveDraft(sessionId, draft, selfScore) {
+  async saveDraft(sessionId, draft, selfScore, options) {
     return updateSession(
       sessionId,
       (session) => {
         if (session.status !== "WAITING_INPUT" || !currentStep(session))
           throw new Error("현재 질문의 답변 초안만 저장할 수 있습니다.");
+        // FIX-01: Once a draft is populated with a sample answer, editing text must NEVER auto-clear draftUsedSampleAnswer.
+        // It can only be cleared when explicitly reset to an empty draft (`options.usedSampleAnswer === false && draft.trim() === ""`).
+        let draftUsedSampleAnswer = Boolean(session.draftUsedSampleAnswer);
+        if (options?.usedSampleAnswer === true) {
+          draftUsedSampleAnswer = true;
+        } else if (options?.usedSampleAnswer === false && draft.trim() === "") {
+          draftUsedSampleAnswer = false;
+        }
         return {
           ...session,
           draft,
+          draftUsedSampleAnswer,
           selfScore,
           updatedAt: new Date().toISOString(),
         };
@@ -108,6 +129,16 @@ export const mockService: LearningService = {
   async submitAnswer(sessionId, answer, selfScore) {
     return updateSession(sessionId, (session) =>
       submit(session, answer, selfScore),
+    );
+  },
+  async updateSelfCheck(
+    sessionId: string,
+    attemptId: string,
+    items: NonNullable<Attempt["selfCheckItems"]>,
+    note?: string,
+  ) {
+    return updateSession(sessionId, (session) =>
+      updateAttemptSelfCheck(session, attemptId, items, note),
     );
   },
   async requestHint(sessionId) {

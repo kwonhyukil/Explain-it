@@ -2,8 +2,8 @@ import { lazy, Suspense, useState } from "react";
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
 import { Badge, Button, Heading } from "../components/UiPrimitives";
-import { getConcept } from "../data/catalog";
 import { rubrics } from "../data/rubrics";
+import { masterySummary } from "../features/achievements";
 import {
   collectScopedAttempts,
   filterSessionsBySource,
@@ -12,12 +12,22 @@ import {
   recurringWeaknesses,
   summaryMetrics,
 } from "../features/analytics";
-import { getEffectiveEvaluation } from "../features/evaluationSource";
+import {
+  canUseForLiveAnalytics,
+  getEffectiveEvaluation,
+} from "../features/evaluationSource";
 import {
   buildReviewRecommendations,
   computeConceptCriterionStates,
 } from "../features/review";
+import { buildTodayStudyRecommendations } from "../features/studyPlan";
 import { useAppNavigate } from "../navigation";
+import {
+  getAllConcepts,
+  getAllSubjects,
+  isDbDemoConcept,
+  resolveConcept,
+} from "../services/workspaceService";
 import type { Attempt, DataFilter, Phase, ScenarioId } from "../types";
 
 const Charts = lazy(() => import("../components/Charts"));
@@ -37,15 +47,45 @@ const SCENARIO_BY_CONCEPT: Record<string, ScenarioId> = {
 };
 
 export default function AnalyticsPage() {
-  const { state, chooseConcept, start } = useAppContext();
+  const { state, workspace, chooseConcept, start } = useAppContext();
   const navigate = useAppNavigate();
   const [filter, setFilter] = useState<DataFilter>("all");
+  const [subjectFilter, setSubjectFilter] = useState<string>("db");
 
+  const subjects = getAllSubjects(workspace);
+  const allConcepts = getAllConcepts(workspace);
   const filteredSessions = filterSessionsBySource(state.sessions, filter);
-  const progress = progressFor(state.sessions, filter);
+  const progress = progressFor(state.sessions, filter, allConcepts);
+  const mastery = masterySummary(state.sessions, allConcepts);
   const metrics = summaryMetrics(state.sessions, filter);
   const reviews = buildReviewRecommendations(state.sessions, new Date(), filter);
+  const todayRecs = buildTodayStudyRecommendations(
+    state.sessions,
+    workspace,
+    new Date(),
+    filter,
+  );
+  const selfCheckReviewCount = todayRecs.filter(
+    (r) => r.kind === "self_check_review",
+  ).length;
   const weaknesses = recurringWeaknesses(state.sessions, filter);
+
+  const liveEvaluatedConceptCount = new Set(
+    state.sessions
+      .filter((s) => s.origin !== "sample")
+      .filter((s) => s.attempts.some((a) => canUseForLiveAnalytics(a)))
+      .map((s) => s.conceptId),
+  ).size;
+
+  const visibleProgress =
+    subjectFilter === "all_studied"
+      ? progress.filter((p) => p.attempts > 0)
+      : progress.filter((p) => {
+          const c = resolveConcept(p.conceptId, workspace);
+          return (c.subjectId ?? "db") === subjectFilter;
+        });
+  const chartProgress =
+    visibleProgress.length > 0 ? visibleProgress.slice(0, 8) : progress.slice(0, 4);
 
   const hasAnyRecord = progress.some((p) => p.attempts > 0);
   const priority = (p: (typeof progress)[number]) =>
@@ -168,10 +208,57 @@ export default function AnalyticsPage() {
       <div className="caution">
         <Icon name="info" size={18} /> 실제 AI 평가 점수(
         {metrics.liveAvg === null ? "기록 없음" : `평균 ${metrics.liveAvg}%`})와
-        체험 시연 점수는 서로 합산하지 않고 분리해 표시합니다.
+        체험 시연 점수·자기점검·빠른 확인 점수는 단일 종합 점수로 합산하지
+        않고 분리해 표시합니다.
         {metrics.ungradedFreeCount > 0 &&
           ` 미평가 자유 입력 ${metrics.ungradedFreeCount}건은 이해도 통계에서 제외됩니다.`}
       </div>
+
+      <section
+        className="analytics-kpi-strip"
+        aria-label="분리된 학습 지표 6종"
+      >
+        <div className="surface analytics-kpi">
+          <small>등록된 학습 콘텐츠</small>
+          <strong>{allConcepts.length}개</strong>
+          <span>
+            {subjects.length}과목 · 실제 AI {mastery.liveSupportedCount}개 지원
+          </span>
+        </div>
+        <div className="surface analytics-kpi">
+          <small>실제 학습한 개념</small>
+          <strong>{mastery.experiencedCount}개</strong>
+          <span>전체 {allConcepts.length}개 중 기록 보유</span>
+        </div>
+        <div className="surface analytics-kpi">
+          <small>자기점검 완료</small>
+          <strong>{mastery.selfCheckedCount}개</strong>
+          <span>AI 채점 미실행 · 원문 보존</span>
+        </div>
+        <div className="surface analytics-kpi">
+          <small>실제 AI 평가 완료</small>
+          <strong>{liveEvaluatedConceptCount}개</strong>
+          <span>
+            전체 설명 평균{" "}
+            {metrics.liveAvg === null ? "—" : `${metrics.liveAvg}%`}
+          </span>
+        </div>
+        <div className="surface analytics-kpi">
+          <small>실제 AI 응용 검증</small>
+          <strong>
+            {mastery.liveMasteredCount}/{mastery.liveSupportedCount}
+          </strong>
+          <span>실제 AI 지원 범위 기준</span>
+        </div>
+        <div className="surface analytics-kpi">
+          <small>복습 필요 항목</small>
+          <strong>{reviews.filter((r) => r.isDue).length}건</strong>
+          <span>
+            평가 기준 {reviews.filter((r) => r.isDue).length} · 자기점검{" "}
+            {selfCheckReviewCount}
+          </span>
+        </div>
+      </section>
 
       <div className="analytics-feature-grid">
         <div className="surface analytics-feature">
@@ -182,7 +269,7 @@ export default function AnalyticsPage() {
           <h2>지금 집중할 개념</h2>
           <strong>
             {hasAnyRecord
-              ? getConcept(weak.conceptId).title
+              ? resolveConcept(weak.conceptId, workspace).title
               : "아직 학습 기록이 없어요"}
           </strong>
           <p>
@@ -239,7 +326,9 @@ export default function AnalyticsPage() {
               >
                 <div>
                   <div className="review-rec-head">
-                    <strong>{getConcept(rec.conceptId).title}</strong>
+                    <strong>
+                      {resolveConcept(rec.conceptId, workspace).title}
+                    </strong>
                     <Badge tone={rec.source === "live" ? "green" : "amber"}>
                       {rec.source === "live" ? "실제 AI 기준" : "체험용 복습"}
                     </Badge>
@@ -322,7 +411,8 @@ export default function AnalyticsPage() {
                       {item.count}회
                     </Badge>
                     <strong>
-                      {getConcept(item.conceptId).title} — {item.title}
+                      {resolveConcept(item.conceptId, workspace).title} —{" "}
+                      {item.title}
                     </strong>
                   </div>
                 </div>
@@ -370,8 +460,8 @@ export default function AnalyticsPage() {
             <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}>
               <Charts
                 kind="concept"
-                data={progress.map((p) => ({
-                  name: getConcept(p.conceptId).title,
+                data={chartProgress.map((p) => ({
+                  name: resolveConcept(p.conceptId, workspace).title,
                   value: filter === "live" ? p.liveMastery : p.mastery,
                 }))}
               />
@@ -416,14 +506,43 @@ export default function AnalyticsPage() {
           <h2>개념별 상태</h2>
         </div>
       </div>
+      <div
+        className="filter-pills subject-filter-pills"
+        role="tablist"
+        aria-label="개념별 상태 과목 필터"
+      >
+        {subjects.map((subj) => (
+          <button
+            key={subj.id}
+            type="button"
+            role="tab"
+            aria-selected={subjectFilter === subj.id}
+            className={subjectFilter === subj.id ? "active" : ""}
+            onClick={() => setSubjectFilter(subj.id)}
+          >
+            {subj.name}
+          </button>
+        ))}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subjectFilter === "all_studied"}
+          className={subjectFilter === "all_studied" ? "active" : ""}
+          onClick={() => setSubjectFilter("all_studied")}
+        >
+          학습 기록만
+        </button>
+      </div>
       <div className="progress-grid">
-        {progress.map((p) => {
+        {visibleProgress.map((p) => {
+          const conceptObj = resolveConcept(p.conceptId, workspace);
+          const isDb = isDbDemoConcept(p.conceptId);
           const scoreShown = filter === "live" ? p.liveMastery : p.mastery;
           const matchingRec = reviews.find((r) => r.conceptId === p.conceptId);
           return (
             <div className="progress-card" key={p.conceptId}>
-              <span className={`concept-icon ${getConcept(p.conceptId).accent}`}>
-                {getConcept(p.conceptId).code}
+              <span className={`concept-icon ${conceptObj.accent}`}>
+                {conceptObj.code}
               </span>
               <Badge
                 tone={
@@ -438,27 +557,36 @@ export default function AnalyticsPage() {
               >
                 {p.status}
               </Badge>
-              <strong>{getConcept(p.conceptId).title}</strong>
+              <strong>{conceptObj.title}</strong>
               <small>
                 {p.source === "live"
                   ? "실제 AI 평가"
                   : p.source === "mixed"
                     ? "실제 AI · 체험 혼합"
-                    : p.source === "sample"
-                      ? "샘플 이력"
-                      : p.source === "unverified"
-                        ? "미평가 자유 입력"
-                        : p.source === "experience"
-                          ? "체험 기록"
-                          : "미학습"}
+                    : p.source === "self_check"
+                      ? "자기점검 (AI 미채점)"
+                      : p.source === "sample"
+                        ? "샘플 이력"
+                        : p.source === "unverified"
+                          ? "미평가 자유 입력"
+                          : p.source === "experience"
+                            ? "체험 기록"
+                            : "미학습"}
               </small>
               <div className="progress-track">
                 <i style={{ width: `${scoreShown ?? 0}%` }} />
               </div>
               <small>
                 {scoreShown === null
-                  ? "미검증"
-                  : `최초 설명 ${scoreShown}%`}{" "}
+                  ? p.quickCheckPercent !== null
+                    ? `빠른 확인 ${p.quickCheckPercent}% · 전체 설명 미검증`
+                    : p.targetedReviewPercent !== null
+                      ? `항목 복습 ${p.targetedReviewPercent}% · 전체 설명 미검증`
+                      : p.selfCheckAttempts
+                        ? `자기점검 ${p.selfCheckAttempts}회`
+                        : "전체 설명 미검증"
+                  : `전체 설명 ${scoreShown}%`}
+                {p.transferPercent !== null ? ` · 응용 ${p.transferPercent}%` : ""}{" "}
                 · 답변 {p.attempts}회
               </small>
               <button
@@ -466,11 +594,25 @@ export default function AnalyticsPage() {
                 className="progress-card-cta"
                 onClick={() =>
                   void start(
-                    SCENARIO_BY_CONCEPT[p.conceptId] ?? "misconception",
+                    isDb
+                      ? (SCENARIO_BY_CONCEPT[p.conceptId] ?? "misconception")
+                      : "misconception",
                     p.conceptId,
-                    "guided",
+                    isDb ? "guided" : "free",
                     p.attempts > 0 ? "review" : "deep",
                     matchingRec?.parentSessionId,
+                    undefined,
+                    isDb
+                      ? undefined
+                      : {
+                          subjectId: conceptObj.subjectId,
+                          subjectTitleSnapshot: conceptObj.course,
+                          conceptTitleSnapshot: conceptObj.title,
+                          customQuestionText: conceptObj.explainQuestion,
+                          customTransferQuestionText:
+                            conceptObj.transferQuestion,
+                          sessionEvaluationMode: "self_check",
+                        },
                   )
                 }
               >

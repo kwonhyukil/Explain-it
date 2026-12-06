@@ -1,0 +1,267 @@
+import { useEffect, useState } from "react";
+import { Icon } from "../../components/Icon";
+import { Badge, Button } from "../../components/UiPrimitives";
+import { getCuratedConceptSpec } from "../../data/expandedContent";
+import { getAllMaterialChunks } from "../../infrastructure/materialStore";
+import { resolveConcept } from "../../services/workspaceService";
+import type {
+  Attempt,
+  EvidenceRecord,
+  LearningSession,
+  WorkspaceState,
+} from "../../types";
+import {
+  LOCAL_SEARCH_DISCLAIMER,
+  searchLocalEvidence,
+} from "./localEvidenceSearch";
+
+type CheckStatus = "understood" | "partial" | "needs_review";
+
+const STATUS_OPTIONS: { value: CheckStatus; label: string }[] = [
+  { value: "understood", label: "충분히 설명함" },
+  { value: "partial", label: "일부 보완" },
+  { value: "needs_review", label: "다시 확인 필요" },
+];
+
+export function SelfCheckPanel({
+  session,
+  attempt,
+  workspace,
+  onSaveSelfCheck,
+}: {
+  session: LearningSession;
+  attempt: Attempt;
+  workspace: WorkspaceState;
+  onSaveSelfCheck: (
+    items: NonNullable<Attempt["selfCheckItems"]>,
+    note?: string,
+  ) => Promise<void>;
+}) {
+  const concept = resolveConcept(session.conceptId, workspace, {
+    title: session.conceptTitleSnapshot,
+    course: session.subjectTitleSnapshot,
+    subjectId: session.subjectId,
+  });
+  const curated = getCuratedConceptSpec(session.conceptId);
+
+  const [items, setItems] = useState<NonNullable<Attempt["selfCheckItems"]>>(
+    attempt.selfCheckItems ?? [],
+  );
+  const [note, setNote] = useState(attempt.selfCheckNote ?? "");
+  const [savedNotice, setSavedNotice] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [evidenceItems, setEvidenceItems] = useState<EvidenceRecord[]>([]);
+  const [loadingEvidence, setLoadingEvidence] = useState(false);
+
+  useEffect(() => {
+    setItems(attempt.selfCheckItems ?? []);
+    setNote(attempt.selfCheckNote ?? "");
+    setSavedNotice("");
+  }, [attempt.id]);
+
+  useEffect(() => {
+    let active = true;
+    const runSearch = async () => {
+      setLoadingEvidence(true);
+      try {
+        const chunks = await getAllMaterialChunks({
+          subjectId: session.subjectId ?? concept.subjectId,
+        });
+        const query =
+          searchQuery.trim() || `${concept.title} ${attempt.answer.slice(0, 120)}`;
+        const res = searchLocalEvidence({
+          query,
+          chunks,
+          materials: workspace.materials,
+          options: {
+            subjectId: session.subjectId ?? concept.subjectId,
+            conceptId: session.conceptId,
+            documentIds: session.materialId
+              ? [session.materialId]
+              : concept.linkedMaterialIds,
+            linkedChunkIds: concept.linkedChunkIds,
+            limit: 5,
+            includeDemoFixtures: false,
+          },
+        });
+        if (active) setEvidenceItems(res.items);
+      } finally {
+        if (active) setLoadingEvidence(false);
+      }
+    };
+    void runSearch();
+    return () => {
+      active = false;
+    };
+  }, [attempt.id, searchQuery, session.materialId, session.conceptId]);
+
+  const setItemStatus = (criterionId: string, status: CheckStatus) => {
+    const next = items.map((item) =>
+      item.criterionId === criterionId ? { ...item, status } : item,
+    );
+    setItems(next);
+    setSavedNotice("");
+    void onSaveSelfCheck(next, note).then(() =>
+      setSavedNotice("자기점검 상태가 저장되었습니다."),
+    );
+  };
+
+  const understoodCount = items.filter((i) => i.status === "understood").length;
+  const needsReviewCount = items.filter(
+    (i) => i.status === "needs_review",
+  ).length;
+
+  return (
+    <div className="evaluation self-check-view">
+      <section className="surface ungraded-user-card" role="status">
+        <div className="surface-head">
+          <div>
+            <span className="eyebrow">자기설명 · 자기점검 (무비용)</span>
+            <h2>내 설명을 저장하고 자료 근거와 직접 비교해 보세요</h2>
+          </div>
+          <Badge tone="teal">자기점검 · 실제 AI 점수 없음</Badge>
+        </div>
+        <p className="ungraded-copy">
+          이 개념은 검증된 외부 AI 채점을 호출하지 않고{" "}
+          <strong>자기설명 원문 보존 + 근거 후보 확인 + 자기점검</strong>으로
+          학습합니다. 실제 AI 평가 평균이나 실제 AI 정복률에는 합산되지
+          않습니다.
+        </p>
+        <div className="self-answer-box">
+          <small>내가 작성한 설명 (원본 보존)</small>
+          <p className="answer-copy">{attempt.answer}</p>
+        </div>
+      </section>
+
+      <section className="surface ws-card" aria-label="자기점검 체크리스트">
+        <div className="surface-head">
+          <div>
+            <span className="eyebrow">직접 이해도 점검</span>
+            <h2>자기점검 체크리스트</h2>
+          </div>
+          <Badge tone="slate">
+            충분함 {understoodCount} · 다시 확인 {needsReviewCount}
+          </Badge>
+        </div>
+        <div className="self-check-list">
+          {items.map((item) => (
+            <div className="self-check-row" key={item.criterionId}>
+              <p>{item.title}</p>
+              <div
+                className="self-check-btns"
+                role="group"
+                aria-label={`${item.title} 자기점검 선택`}
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={item.status === opt.value}
+                    className={`sc-btn sc-${opt.value} ${item.status === opt.value ? "active" : ""}`}
+                    onClick={() => setItemStatus(item.criterionId, opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <label className="ws-field self-check-note">
+          <span>스스로 정리한 보완 메모 (선택)</span>
+          <textarea
+            rows={2}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onBlur={() => {
+              void onSaveSelfCheck(items, note).then(() =>
+                setSavedNotice("자기점검 메모가 저장되었습니다."),
+              );
+            }}
+            placeholder="헷갈렸던 부분이나 다시 확인할 내용을 짧게 남겨 두세요."
+          />
+        </label>
+        {savedNotice && (
+          <small className="wizard-note" role="status">
+            <Icon name="check" size={14} /> {savedNotice}
+          </small>
+        )}
+      </section>
+
+      <section className="surface ws-card" aria-label="연결된 자료 근거 후보">
+        <div className="surface-head">
+          <div>
+            <span className="eyebrow">자료 기반 근거 확인</span>
+            <h2>관련 강의자료 · 공식 참고 원문</h2>
+          </div>
+          <Badge tone="slate">로컬 키워드 검색</Badge>
+        </div>
+        <div className="inline-add-row">
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="내 강의자료에서 키워드로 추가 검색..."
+            aria-label="세션 근거 검색어"
+          />
+          {searchQuery && (
+            <Button kind="ghost" onClick={() => setSearchQuery("")}>
+              초기화
+            </Button>
+          )}
+        </div>
+        <p className="wizard-note">{LOCAL_SEARCH_DISCLAIMER}</p>
+        {loadingEvidence ? (
+          <p className="wizard-note">관련 원문을 찾는 중...</p>
+        ) : evidenceItems.length > 0 ? (
+          <div className="evidence-search-list">
+            {evidenceItems.map((ev) => (
+              <blockquote className="evidence-card" key={ev.id}>
+                <div className="review-rec-head">
+                  <strong>
+                    <Icon name="book" size={14} /> {ev.materialName}
+                  </strong>
+                  <Badge
+                    tone={
+                      ev.evidenceType === "user_material" ? "teal" : "violet"
+                    }
+                  >
+                    {ev.evidenceType === "user_material"
+                      ? "사용자 업로드 자료"
+                      : "공식 문서 참고 요약"}
+                  </Badge>
+                  <small>{ev.locator}</small>
+                </div>
+                <p>“{ev.excerpt}”</p>
+                {ev.sourceUrl && (
+                  <a href={ev.sourceUrl} target="_blank" rel="noreferrer">
+                    공식 문서 원문 보기
+                  </a>
+                )}
+              </blockquote>
+            ))}
+          </div>
+        ) : (
+          <p className="review-empty-inline">
+            연결된 강의자료 청크가 아직 없습니다. ‘나의 학습 → 자료 등록’에서
+            PDF나 노트를 올리면 여기서 실제 원문 페이지를 함께 확인할 수 있어요.
+          </p>
+        )}
+
+        {curated && (
+          <details className="ws-inline-details reference-compare">
+            <summary>제출 후 참고 설명 예시 비교하기 (정답 강제 아님)</summary>
+            <p className="answer-copy">
+              {attempt.phase === "TRANSFER"
+                ? curated.transferExample
+                : curated.referenceExample}
+            </p>
+            <small>
+              참고 예시는 제출 후 자기점검 비교 용도로만 제공되며, 내 설명은
+              위 원문 그대로 저장되었습니다.
+            </small>
+          </details>
+        )}
+      </section>
+    </div>
+  );
+}

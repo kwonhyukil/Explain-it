@@ -1,5 +1,13 @@
 # Explain-It · Knowledge Lab
 
+## v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스 (Phase 0~7)
+
+- **Phase 0 v2.1 잔여 문제 안정화 (`FIX-01~05`)**: Live AI 독립 평가에서 예시 답변 자동 입력을 제한하고 초안 예시 사용 이력(`draftUsedSampleAnswer`/`usedSampleAnswer`)을 평가 출처와 분리해 독립 성취 승격을 차단했습니다. 혼합 세션 검증 상태를 8종 이상(미학습·미평가·자기점검·부분 검증·전체 설명 검증·응용 검증·전체 학습 여정 검증·판정 보류·체험 완료)으로 세분화하고, 실제 AI 기반 복습의 Mock 모드 불일치 안내, 빠른 확인·전체 설명·항목 복습·응용 점수 분리, 동적 실제 AI 지원 범위 분모(`실제 AI 응용 검증 N/M · 전체 T개 중 M개 지원`)를 적용했습니다.
+- **개인 학습 공간 (`/workspace`)**: 과목(`Subject`) → 강의자료(`LearningMaterial`) → 단원(`LearningUnit`) → 개념(`LearningConcept`) → 학습 기록 계층과 과목 CRUD(삭제 전 영향 안내 및 학습 기록 스냅샷 참조 무결성 보존), 개념 CRUD, 개인 학습 계획(`StudyPlan`: 목표 날짜·하루 학습 시간 기반 규칙 일정 산정 및 추정치 고지)을 구축했습니다.
+- **실제 PDF 및 텍스트 로컬 처리 (`pdfjs-dist` + IndexedDB)**: 브라우저에서 PDF 텍스트와 페이지 번호·청크를 직접 추출(Apache-2.0 `pdfjs-dist`, 로컬 오프라인 CMap 168종으로 한국어·일본어 지원)하며, 빈/손상/암호화/대용량/잘못된 확장자/이미지 스캔 PDF(OCR 미지원 명시 및 텍스트 붙여넣기 복구)와 중복 자료 버전 업을 처리합니다. 대용량 원문 청크는 IndexedDB에 분리 보관해 LocalStorage 용량 초과를 방지합니다.
+- **확장 학습 콘텐츠 (4과목 · 32개 개념) & 자료 기반 로컬 근거 검색**: 기존 데이터베이스 4개 개념·8개 시연 시나리오를 100% 보존하면서 **AI Agent 및 LangGraph 22개 전 개념**, **프로그래밍 기초 3개**, **Spring 및 객체지향 3개**를 공식 문서 참고 근거·루브릭·3종 질문·힌트와 함께 추가했습니다. 신규·사용자 등록 개념은 무비용 **자기설명 + 로컬 키워드·문단 근거 검색(`LocalKeywordRetriever`) + 자기점검 체크리스트**로 학습하며 실제 AI 점수를 임의로 생성하지 않습니다.
+- 자세한 설계·검증 내역·한계는 [v3.0 개인 맞춤형 학습 서비스 기록](docs/11_V3_PERSONAL_LEARNING.md)을 참고하세요.
+
 ## v2.1 안정화 및 데이터 신뢰성 개선 (FIX-01~05)
 
 - **빠른 이해도 확인 전용 루브릭 (`FIX-01`)**: 4개 지원 개념 모두 빠른 질문과 1:1 연결된 3항목 전용 루브릭(가중치 합 100)과 전용 예시·하이라이트를 적용해 질문이 요구하지 않은 개념 누락 감점을 제거했습니다. `PolicyEngine`과 FastAPI `/api/v1/evaluate`가 가변 평가 항목 및 `question`·`rubric_id`·`rubric_scope`를 지원합니다.
@@ -88,5 +96,6 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [Demo First 범위와 검증](docs/08_DEMO_FIRST.md)
 - [v1.1 Zero-Cost Demo First 개선](docs/09_DEMO_ENHANCEMENT.md)
 - [v2.1 안정화 및 데이터 신뢰성 개선](docs/10_V2_1_STABILIZATION.md)
+- [v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스](docs/11_V3_PERSONAL_LEARNING.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.

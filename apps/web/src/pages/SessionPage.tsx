@@ -12,16 +12,20 @@ import {
   phaseName,
   statusName,
 } from "../components/UiPrimitives";
-import { getConcept, getScenario, hintsFor } from "../data/catalog";
+import { getScenario, hintsFor } from "../data/catalog";
 import { liveRubricFor } from "../data/liveRubrics";
 import { getReviewQuestionById } from "../data/reviewQuestions";
 import { allCriteriaList } from "../data/rubrics";
 import { masterySummary, sessionGrowthSummary } from "../features/achievements";
+import { SelfCheckPanel } from "../features/evidence/SelfCheckPanel";
 import {
+  getAttemptSource,
   getEffectiveEvaluation,
   getSessionSourceSummary,
+  isSelfCheckAttempt,
   isUngradedAttempt,
   sessionSourceSummaryLabel,
+  verificationStatusLabel,
 } from "../features/evaluationSource";
 import { buildRevisionCoach } from "../features/followUp";
 import { buildReviewRecommendations } from "../features/review";
@@ -37,10 +41,17 @@ import { SituationDiagram } from "../features/transfer/SituationDiagram";
 import { useAppNavigate } from "../navigation";
 import {
   currentStep,
+  isSelfCheckSession,
   latestAttemptForCurrentStep,
   resolveNextTransition,
+  totalStepsForSession,
 } from "../scenarioEngine";
 import { mockService } from "../services/mockService";
+import {
+  getAllConcepts,
+  getConceptEvaluationCapability,
+  resolveConcept,
+} from "../services/workspaceService";
 import type { LearningMode, Phase } from "../types";
 
 const SELF_LEVELS = [
@@ -65,12 +76,25 @@ const HINT_STAGE_LABELS = [
 
 export default function SessionPage() {
   const { sessionId } = useParams();
-  const { state, aiMode, setAiMode, busy, error, clearError, action, start } =
-    useAppContext();
+  const {
+    state,
+    workspace,
+    aiMode,
+    setAiMode,
+    busy,
+    error,
+    clearError,
+    action,
+    saveSelfCheck,
+    start,
+  } = useAppContext();
   const navigate = useAppNavigate();
   const session = state.sessions.find((s) => s.id === sessionId);
 
   const [draft, setDraft] = useState(session?.draft ?? "");
+  const [draftUsedSample, setDraftUsedSample] = useState(
+    Boolean(session?.draftUsedSampleAnswer),
+  );
   const [score, setScore] = useState<number | null>(session?.selfScore ?? null);
   const [storageError, setStorageError] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
@@ -92,6 +116,7 @@ export default function SessionPage() {
   useEffect(() => {
     if (!session) return;
     setDraft(session.draft);
+    setDraftUsedSample(Boolean(session.draftUsedSampleAnswer));
     setScore(session.selfScore);
     setSavedNotice("");
     setAutoSaved(false);
@@ -122,9 +147,17 @@ export default function SessionPage() {
   }
 
   const scenario = getScenario(session.scenarioId);
+  const allConcepts = getAllConcepts(workspace);
+  const sessionConcept = resolveConcept(session.conceptId, workspace, {
+    title: session.conceptTitleSnapshot,
+    course: session.subjectTitleSnapshot,
+    subjectId: session.subjectId,
+  });
+  const selfCheckMode = isSelfCheckSession(session);
+  const capability = getConceptEvaluationCapability(session.conceptId, workspace);
   const step = currentStep(session);
   const attempt = latestAttemptForCurrentStep(session);
-  const mastery = masterySummary(state.sessions);
+  const mastery = masterySummary(state.sessions, allConcepts);
   const sessionSource = getSessionSourceSummary(session);
   const reviewFilter =
     sessionSource === "live_only"
@@ -141,12 +174,13 @@ export default function SessionPage() {
     reviews.find((r) => r.conceptId !== session.conceptId) ?? reviews[0];
   const growth =
     session.status === "COMPLETED" ? sessionGrowthSummary(session) : null;
-  const nextConcept = getConcept(mastery.nextConceptId);
+  const nextConcept = resolveConcept(mastery.nextConceptId, workspace);
   const canSpeak = supportsSpeechSynthesis();
   const canListen = supportsSpeechRecognition();
   const learningMode: LearningMode = session.learningMode ?? "deep";
   const isQuickCheck = learningMode === "quick_check";
   const isTargetedReview =
+    !selfCheckMode &&
     learningMode === "review" &&
     (step?.rubricScope === "targeted_review" ||
       Boolean(
@@ -154,6 +188,7 @@ export default function SessionPage() {
           getReviewQuestionById(session.reviewQuestionId),
       ));
   const targetedReviewFallback =
+    !selfCheckMode &&
     learningMode === "review" &&
     !isTargetedReview &&
     Boolean(session.reviewTargetCriterionIds?.length);
@@ -162,7 +197,7 @@ export default function SessionPage() {
       allCriteriaList().find((entry) => entry.criterion.criterionId === cid)
         ?.criterion.title ?? cid,
   );
-  const totalSteps = isQuickCheck || isTargetedReview ? 1 : scenario.steps.length;
+  const totalSteps = totalStepsForSession(session);
   const completedSteps =
     session.status === "COMPLETED"
       ? totalSteps
@@ -174,12 +209,21 @@ export default function SessionPage() {
     (completedSteps / Math.max(1, totalSteps)) * 100,
   );
   const liveUnsupportedForStep =
+    !selfCheckMode &&
     aiMode === "live" &&
     Boolean(step) &&
     !liveRubricFor(session.conceptId, step!.phase, {
       rubricId: step!.rubricId,
       scope: step!.rubricScope,
     });
+  const capabilityLabel =
+    capability === "live_and_demo"
+      ? "실제 AI · 시연 지원"
+      : capability === "demo_only"
+        ? "시연 체험 지원"
+        : capability === "curated_self_check"
+          ? "자기점검 · 공식 참고 (실제 AI 미지원)"
+          : "자기설명 · 자기점검 (실제 AI 미지원)";
 
   const previousAttempt =
     step?.phase === "REVISE" ? session.attempts.at(-1) : undefined;
@@ -192,9 +236,10 @@ export default function SessionPage() {
     answer: string,
     self: number | null,
     explicit = false,
+    options?: { usedSampleAnswer?: boolean },
   ) => {
     if (explicit) setSavedNotice("");
-    void mockService.saveDraft(session.id, answer, self).then(
+    void mockService.saveDraft(session.id, answer, self, options).then(
       () => {
         setStorageError("");
         setAutoSaved(true);
@@ -330,12 +375,14 @@ export default function SessionPage() {
       </div>
 
       <Heading
-        eyebrow={`${getConcept(session.conceptId).course} · ${LEARNING_MODE_LABEL[learningMode]} · ${scenario.title}`}
-        title={getConcept(session.conceptId).title}
+        eyebrow={`${sessionConcept.course}${session.materialTitleSnapshot ? ` · 자료: ${session.materialTitleSnapshot}` : ""} · ${LEARNING_MODE_LABEL[learningMode]} · ${capabilityLabel}`}
+        title={sessionConcept.title}
         detail={
-          isQuickCheck
-            ? "핵심 질문 1개로 현재 이해 수준을 빠르게 점검합니다."
-            : scenario.description
+          selfCheckMode
+            ? "독립적으로 자신의 언어로 설명한 뒤, 연결된 원문 근거와 자기점검 체크리스트로 이해도를 직접 확인합니다."
+            : isQuickCheck
+              ? "핵심 질문 1개로 현재 이해 수준을 빠르게 점검합니다."
+              : scenario.description
         }
         action={
           <Badge
@@ -348,7 +395,9 @@ export default function SessionPage() {
             }
           >
             {statusName[session.status]} ·{" "}
-            {learningStatusName[session.learningStatus ?? "NOT_STARTED"]}
+            {selfCheckMode
+              ? verificationStatusLabel(session.learningVerificationStatus)
+              : learningStatusName[session.learningStatus ?? "NOT_STARTED"]}
           </Badge>
         }
       />
@@ -438,13 +487,40 @@ export default function SessionPage() {
             <Badge tone="slate">
               {sessionSourceSummaryLabel(getSessionSourceSummary(session))}
             </Badge>
+            <Badge
+              tone={
+                growth.verificationStatus === "full_journey_verified"
+                  ? "green"
+                  : growth.verificationStatus === "hold"
+                    ? "slate"
+                    : "violet"
+              }
+            >
+              {verificationStatusLabel(growth.verificationStatus)}
+            </Badge>
           </div>
+          {growth.isMixedSource && growth.unverifiedStages.length > 0 && (
+            <div className="pre-submit-warning" role="status">
+              <Icon name="info" size={17} />
+              <div>
+                <strong>혼합 평가 세션 안내 ({verificationStatusLabel(growth.verificationStatus)})</strong>
+                <p>
+                  {growth.verifiedStages.length > 0
+                    ? `실제 AI 검증 단계: ${growth.verifiedStages.join(", ")}. `
+                    : ""}
+                  실제 AI로 미검증된 단계: {growth.unverifiedStages.join(", ")}.
+                </p>
+              </div>
+            </div>
+          )}
           <h2>학습 여정을 완료했어요</h2>
           <p>
-            <strong>{getConcept(session.conceptId).title}</strong>의{" "}
-            {growth.isQuickCheck
-              ? "핵심 이해도 확인을 마쳤습니다. 응용 검증까지 원하시면 집중 학습으로 이어가 보세요."
-              : "설명부터 교정·응용까지 스스로 완주했습니다."}
+            <strong>{sessionConcept.title}</strong>의{" "}
+            {selfCheckMode
+              ? "자기설명 및 자기점검 여정을 마쳤습니다. 작성한 원문과 자기점검 기록은 학습 기록에 안전하게 보관됩니다."
+              : growth.isQuickCheck
+                ? "핵심 이해도 확인을 마쳤습니다. 응용 검증까지 원하시면 집중 학습으로 이어가 보세요."
+                : "설명부터 교정·응용까지 스스로 완주했습니다."}
           </p>
           <div className="completion-summary" aria-label="이번 학습 성과 요약">
             <div className="completion-stat">
@@ -520,7 +596,9 @@ export default function SessionPage() {
                         : "미검증"}
               </strong>
               <span>
-                실제 AI 응용 정복 {mastery.masteredCount}/{mastery.totalConcepts}
+                실제 AI 응용 검증 {mastery.liveMasteredCount}/
+                {mastery.liveSupportedCount} (전체 {mastery.totalConcepts}개 중{" "}
+                {mastery.liveSupportedCount}개 지원)
               </span>
             </div>
           </div>
@@ -562,7 +640,7 @@ export default function SessionPage() {
                   )
                 }
               >
-                추천 복습: {getConcept(nextReview.conceptId).title}{" "}
+                추천 복습: {resolveConcept(nextReview.conceptId, workspace).title}{" "}
                 <Icon name="arrow" size={16} />
               </Button>
             ) : (
@@ -596,26 +674,40 @@ export default function SessionPage() {
             {session.attempts.map((a, index) => {
               const ev = getEffectiveEvaluation(a);
               const ungraded = isUngradedAttempt(a);
+              const isSelf = isSelfCheckAttempt(a);
               return (
                 <details key={a.id}>
                   <summary>
                     {index + 1}. {phaseName[a.phase]} ·{" "}
-                    {ungraded
-                      ? "미검증"
-                      : !ev || ev.total === null
-                        ? "판정 보류"
-                        : `${ev.total}/${ev.maxScore ?? 10}`}
+                    {isSelf
+                      ? "자기점검"
+                      : ungraded
+                        ? "미검증"
+                        : !ev || ev.total === null
+                          ? "판정 보류"
+                          : `${ev.total}/${ev.maxScore ?? 10}`}
                   </summary>
-                  <EvaluationView
-                    attempt={a}
-                    before={session.attempts.find(
-                      (item) => item.phase === "EXPLAIN",
-                    )}
-                    revisionCount={
-                      session.attempts.filter((item) => item.phase === "REVISE")
-                        .length
-                    }
-                  />
+                  {isSelf ? (
+                    <SelfCheckPanel
+                      session={session}
+                      attempt={a}
+                      workspace={workspace}
+                      onSaveSelfCheck={(items, note) =>
+                        saveSelfCheck(session.id, a.id, items, note)
+                      }
+                    />
+                  ) : (
+                    <EvaluationView
+                      attempt={a}
+                      before={session.attempts.find(
+                        (item) => item.phase === "EXPLAIN",
+                      )}
+                      revisionCount={
+                        session.attempts.filter((item) => item.phase === "REVISE")
+                          .length
+                      }
+                    />
+                  )}
                 </details>
               );
             })}
@@ -651,7 +743,7 @@ export default function SessionPage() {
                     </div>
                     <p>
                       <strong>
-                        {getConcept(session.conceptId).title}
+                        {sessionConcept.title}
                         {reviewCriterionTitles.length > 0
                           ? ` · 보충 항목: ${reviewCriterionTitles.join(", ")}`
                           : ""}
@@ -667,6 +759,48 @@ export default function SessionPage() {
                       </small>
                     )}
                   </section>
+                )}
+
+              {learningMode === "review" &&
+                session.reviewBasisSource === "live" &&
+                aiMode === "mock" && (
+                  <div className="pre-submit-warning" role="alert">
+                    <Icon name="alert" size={17} />
+                    <div>
+                      <strong>
+                        실제 AI 복습 추천이지만 현재 체험 모드(Mock)입니다
+                      </strong>
+                      <p>
+                        체험 모드에서 제출하면 실제 AI 취약 항목의 해결 상태는
+                        갱신되지 않습니다. 동의 없이 외부 AI를 호출하지 않으며,
+                        실제 AI로 복습하려면 아래 버튼으로 전환해 주세요.
+                      </p>
+                    </div>
+                    <Button
+                      kind="secondary"
+                      onClick={() => {
+                        setAiMode("live");
+                        clearError();
+                      }}
+                    >
+                      실제 AI 모드로 전환
+                    </Button>
+                  </div>
+                )}
+
+              {learningMode === "review" &&
+                session.reviewBasisSource === "mock_experience" &&
+                aiMode === "live" && (
+                  <div className="pre-submit-warning" role="status">
+                    <Icon name="info" size={17} />
+                    <div>
+                      <strong>체험 기록 기반 복습 · 현재 실제 AI 모드</strong>
+                      <p>
+                        이 복습은 체험 모드 기록에서 추천되었습니다. 실제 AI
+                        모드에서 제출하면 별도의 실제 AI 평가 기록으로 저장됩니다.
+                      </p>
+                    </div>
+                  </div>
                 )}
 
               <section className="question">
@@ -906,6 +1040,31 @@ export default function SessionPage() {
                     15자 이상 작성해 주세요. (현재 {trimmedLen}/15자)
                   </div>
                 )}
+                {aiMode === "live" && draftUsedSample && (
+                  <div className="pre-submit-warning" role="alert">
+                    <Icon name="alert" size={17} />
+                    <div>
+                      <strong>예시 답변을 바탕으로 작성 중인 초안입니다</strong>
+                      <p>
+                        체험 모드에서 예시 답변을 자동 입력한 초안은 수정하거나
+                        실제 AI로 전환해 제출해도 독립적인 학습 성취로 인정되지
+                        않습니다.
+                      </p>
+                    </div>
+                    <Button
+                      kind="secondary"
+                      onClick={() => {
+                        setDraft("");
+                        setDraftUsedSample(false);
+                        persistDraft("", score, false, {
+                          usedSampleAnswer: false,
+                        });
+                      }}
+                    >
+                      답변 비우고 직접 작성
+                    </Button>
+                  </div>
+                )}
                 <div className="editor-actions">
                   <Button
                     kind="ghost"
@@ -913,17 +1072,34 @@ export default function SessionPage() {
                   >
                     답변 초안 저장
                   </Button>
-                  {session.mode !== "free" && (
-                    <Button
-                      kind="secondary"
-                      onClick={() => {
-                        setDraft(step.sampleAnswer ?? "");
-                        persistDraft(step.sampleAnswer ?? "", score, false);
-                      }}
-                    >
-                      이 단계의 예시 답변 자동 입력
-                    </Button>
-                  )}
+                  {!selfCheckMode &&
+                    session.mode !== "free" &&
+                    aiMode === "mock" &&
+                    Boolean(step.sampleAnswer) && (
+                      <Button
+                        kind="secondary"
+                        onClick={() => {
+                          const sample = step.sampleAnswer ?? "";
+                          setDraft(sample);
+                          setDraftUsedSample(true);
+                          persistDraft(sample, score, false, {
+                            usedSampleAnswer: true,
+                          });
+                        }}
+                      >
+                        이 단계의 예시 답변 자동 입력
+                      </Button>
+                    )}
+                  {selfCheckMode ? (
+                    <small className="editor-live-note">
+                      제출 후 연결된 자료 원문 근거와 자기점검 체크리스트를
+                      확인할 수 있어요.
+                    </small>
+                  ) : aiMode === "live" ? (
+                    <small className="editor-live-note">
+                      실제 AI 독립 평가에서는 예시 답변 자동 입력이 제한됩니다.
+                    </small>
+                  ) : null}
                   {savedNotice && <small role="status">{savedNotice}</small>}
                 </div>
               </section>
@@ -1012,9 +1188,11 @@ export default function SessionPage() {
                   <Icon name="shield" size={16} />{" "}
                   {!draft.trim()
                     ? "위 입력창에 설명을 한 줄 이상 적으면 제출할 수 있어요."
-                    : aiMode === "live"
-                      ? "실제 AI 평가 · ACID/인덱스 지원"
-                      : "체험 모드 · 예시 진단 시뮬레이션"}
+                    : selfCheckMode
+                      ? "자기설명 저장 · 제출 후 자료 근거와 자기점검 진행 (실제 AI 점수 미생성)"
+                      : aiMode === "live"
+                        ? "실제 AI 평가 · ACID/인덱스 지원"
+                        : "체험 모드 · 예시 진단 시뮬레이션"}
                 </span>
                 <Button disabled={busy || !draft.trim()} onClick={handleSubmit}>
                   {busy ? "결과 준비 중..." : "설명 제출하기"}{" "}
@@ -1042,13 +1220,24 @@ export default function SessionPage() {
             session.status === "REVIEW_REQUIRED") &&
             attempt && (
               <>
-                <EvaluationView
-                  attempt={attempt}
-                  before={session.attempts.find((a) => a.phase === "EXPLAIN")}
-                  revisionCount={
-                    session.attempts.filter((a) => a.phase === "REVISE").length
-                  }
-                />
+                {getAttemptSource(attempt) === "self_check" ? (
+                  <SelfCheckPanel
+                    session={session}
+                    attempt={attempt}
+                    workspace={workspace}
+                    onSaveSelfCheck={(items, note) =>
+                      saveSelfCheck(session.id, attempt.id, items, note)
+                    }
+                  />
+                ) : (
+                  <EvaluationView
+                    attempt={attempt}
+                    before={session.attempts.find((a) => a.phase === "EXPLAIN")}
+                    revisionCount={
+                      session.attempts.filter((a) => a.phase === "REVISE").length
+                    }
+                  />
+                )}
                 {session.status === "REVIEW_REQUIRED" ? (
                   <div className="review-box">
                     <Icon name="shield" size={22} />

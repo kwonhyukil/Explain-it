@@ -4,6 +4,7 @@ import type {
   Evaluation,
   EvaluationSource,
   LearningSession,
+  LearningVerificationStatus,
   LiveEvaluation,
   MockEvaluation,
   RubricScope,
@@ -14,6 +15,7 @@ const VALID_SOURCES: EvaluationSource[] = [
   "live_user",
   "mock_sample",
   "mock_free_ungraded",
+  "self_check",
   "legacy_unverified",
 ];
 
@@ -82,6 +84,13 @@ export function getAttemptSource(attempt: Attempt): EvaluationSource {
     return "mock_sample";
   }
 
+  if (declared === "self_check") {
+    if (userEval !== null && userEval !== undefined) return "legacy_unverified";
+    if (isLiveEvalObject(legacyEval)) return "legacy_unverified";
+    if (attempt.verificationStatus === "verified_live") return "legacy_unverified";
+    return "self_check";
+  }
+
   // declared === "mock_free_ungraded"
   if (userEval !== null && userEval !== undefined) return "legacy_unverified";
   if (isLiveEvalObject(legacyEval)) return "legacy_unverified";
@@ -141,16 +150,29 @@ export function canUseForDemoAnalytics(attempt: Attempt): boolean {
   return getEffectiveEvaluation(attempt) !== null;
 }
 
+export function isSampleAssistedAttempt(attempt: Attempt): boolean {
+  return Boolean(attempt.usedSampleAnswer || attempt.isSampleAnswer);
+}
+
+export function isIndependentAttempt(attempt: Attempt): boolean {
+  return !isSampleAssistedAttempt(attempt);
+}
+
 export function canUseForLearningMastery(attempt: Attempt): boolean {
   if (!canUseForLiveAnalytics(attempt)) return false;
+  if (!isIndependentAttempt(attempt)) return false;
   const ev = getEffectiveEvaluation(attempt);
-  return Boolean(ev && ev.passed === true && !attempt.isSampleAnswer);
+  return Boolean(ev && ev.passed === true);
 }
 
 export function canUseForDemoMastery(attempt: Attempt): boolean {
   if (!canUseForDemoAnalytics(attempt)) return false;
   const ev = getEffectiveEvaluation(attempt);
   return Boolean(ev && ev.passed === true);
+}
+
+export function isSelfCheckAttempt(attempt: Attempt): boolean {
+  return getAttemptSource(attempt) === "self_check";
 }
 
 export function isUngradedAttempt(attempt: Attempt): boolean {
@@ -350,18 +372,253 @@ export function getSessionSourceSummary(
   let hasLive = false;
   let hasMockSample = false;
   let hasUngraded = false;
+  let hasSelfCheck = false;
 
   for (const attempt of session.attempts) {
     const src = getAttemptSource(attempt);
     if (src === "live_user") hasLive = true;
     else if (src === "mock_sample") hasMockSample = true;
+    else if (src === "self_check") hasSelfCheck = true;
     else hasUngraded = true;
   }
 
-  if (hasLive && (hasMockSample || hasUngraded)) return "mixed";
+  if (hasLive && (hasMockSample || hasUngraded || hasSelfCheck)) return "mixed";
   if (hasLive) return "live_only";
   if (hasMockSample) return "mock_only";
   return "ungraded_only";
+}
+
+export type StageVerificationState =
+  | "live_verified"
+  | "live_sample_assisted"
+  | "live_failed"
+  | "live_hold"
+  | "mock_demo"
+  | "self_check"
+  | "ungraded"
+  | "not_attempted";
+
+export interface SessionStageVerification {
+  explain: StageVerificationState;
+  revise: StageVerificationState;
+  transfer: StageVerificationState;
+  verifiedStages: string[];
+  unverifiedStages: string[];
+}
+
+function classifyPhaseState(
+  attempts: Attempt[],
+  phase: "EXPLAIN" | "REVISE" | "TRANSFER",
+): StageVerificationState {
+  const phaseAttempts = attempts.filter((a) => a.phase === phase);
+  if (phaseAttempts.length === 0) return "not_attempted";
+
+  // Check for independent live pass first
+  const independentLivePass = phaseAttempts.find(
+    (a) =>
+      canUseForLiveAnalytics(a) &&
+      isIndependentAttempt(a) &&
+      getEffectiveEvaluation(a)?.passed === true,
+  );
+  if (independentLivePass) return "live_verified";
+
+  const latest = phaseAttempts[phaseAttempts.length - 1];
+  const src = getAttemptSource(latest);
+  const ev = getEffectiveEvaluation(latest);
+
+  if (src === "live_user") {
+    if (!ev || ev.passed === null) return "live_hold";
+    if (!isIndependentAttempt(latest)) return "live_sample_assisted";
+    return ev.passed ? "live_verified" : "live_failed";
+  }
+  if (src === "mock_sample") return "mock_demo";
+  if (src === "self_check") return "self_check";
+  return "ungraded";
+}
+
+function stageLabel(
+  phaseLabel: string,
+  state: StageVerificationState,
+): string | null {
+  switch (state) {
+    case "live_verified":
+      return `${phaseLabel} (실제 AI 독립 검증)`;
+    case "live_sample_assisted":
+      return `${phaseLabel} (예시 참고 · 독립 검증 제외)`;
+    case "live_failed":
+      return `${phaseLabel} (실제 AI 미통과)`;
+    case "live_hold":
+      return `${phaseLabel} (판정 보류)`;
+    case "mock_demo":
+      return `${phaseLabel} (체험 모드 · 실제 미검증)`;
+    case "self_check":
+      return `${phaseLabel} (자기점검 · AI 미채점)`;
+    case "ungraded":
+      return `${phaseLabel} (미평가 자유 입력)`;
+    case "not_attempted":
+      return null;
+  }
+}
+
+export function getSessionStageVerification(
+  session: LearningSession,
+  attempts: Attempt[] = session.attempts,
+): SessionStageVerification {
+  const explain = classifyPhaseState(attempts, "EXPLAIN");
+  const revise = classifyPhaseState(attempts, "REVISE");
+  const transfer = classifyPhaseState(attempts, "TRANSFER");
+
+  const entries: [string, StageVerificationState][] = [
+    ["최초 설명", explain],
+    ["자기 교정", revise],
+    ["응용 검증", transfer],
+  ];
+
+  const verifiedStages: string[] = [];
+  const unverifiedStages: string[] = [];
+
+  for (const [label, state] of entries) {
+    const desc = stageLabel(label, state);
+    if (!desc) continue;
+    if (state === "live_verified") {
+      verifiedStages.push(desc);
+    } else {
+      unverifiedStages.push(desc);
+    }
+  }
+
+  return { explain, revise, transfer, verifiedStages, unverifiedStages };
+}
+
+/**
+ * Granular session verification status classifier (v3.0 FIX-02).
+ * Clearly distinguishes:
+ * - unlearned (미학습)
+ * - ungraded (미평가)
+ * - self_checked (자기점검)
+ * - partial_verified (부분 검증)
+ * - explanation_verified (전체 설명 검증)
+ * - transfer_verified (응용 검증)
+ * - full_journey_verified (전체 학습 여정 검증)
+ * - hold (판정 보류)
+ * - demo_completed (체험 완료)
+ * - failed (교정 필요)
+ */
+export function deriveSessionVerificationStatus(
+  session: LearningSession,
+  attempts: Attempt[] = session.attempts,
+): LearningVerificationStatus {
+  if (attempts.length === 0) return "unlearned";
+
+  const liveAttempts = attempts.filter((a) => canUseForLiveAnalytics(a));
+  const independentLiveAttempts = liveAttempts.filter((a) =>
+    isIndependentAttempt(a),
+  );
+  const mockSampleAttempts = attempts.filter((a) => canUseForDemoAnalytics(a));
+  const selfCheckAttempts = attempts.filter((a) => isSelfCheckAttempt(a));
+
+  if (liveAttempts.length === 0) {
+    if (mockSampleAttempts.length > 0) {
+      if (
+        session.status === "REVIEW_REQUIRED" ||
+        mockSampleAttempts.some((a) => getEffectiveEvaluation(a)?.passed === null)
+      ) {
+        return "hold";
+      }
+      if (session.status === "COMPLETED") return "demo_completed";
+      const lastMock = mockSampleAttempts[mockSampleAttempts.length - 1];
+      const lastMockEv = getEffectiveEvaluation(lastMock);
+      if (lastMockEv?.passed === false) return "failed";
+      return "demo_completed";
+    }
+    if (selfCheckAttempts.length > 0) return "self_checked";
+    return "ungraded";
+  }
+
+  // At least one Live AI attempt exists (pure Live or mixed session)
+  const latestLive = liveAttempts[liveAttempts.length - 1];
+  const latestLiveEv = getEffectiveEvaluation(latestLive);
+  if (
+    session.status === "REVIEW_REQUIRED" ||
+    (latestLiveEv !== null && latestLiveEv.passed === null)
+  ) {
+    return "hold";
+  }
+
+  const hasIndependentFullExplainPass = independentLiveAttempts.some(
+    (a) =>
+      (a.phase === "EXPLAIN" || a.phase === "REVISE") &&
+      getRubricScope(a) === "full_explanation" &&
+      getEffectiveEvaluation(a)?.passed === true,
+  );
+  const hasIndependentTransferPass = independentLiveAttempts.some(
+    (a) =>
+      a.phase === "TRANSFER" &&
+      !a.assisted &&
+      getEffectiveEvaluation(a)?.passed === true,
+  );
+  const hasIndependentQuickOrReviewPass = independentLiveAttempts.some(
+    (a) =>
+      (getRubricScope(a) === "quick_check" ||
+        getRubricScope(a) === "targeted_review") &&
+      getEffectiveEvaluation(a)?.passed === true,
+  );
+
+  // Full journey verified ONLY when BOTH full explanation (or live revision) AND unassisted transfer passed independently via Live AI
+  if (hasIndependentFullExplainPass && hasIndependentTransferPass) {
+    return "full_journey_verified";
+  }
+
+  // Transfer verified ONLY (e.g. Mock EXPLAIN -> Mock REVISE -> Live TRANSFER pass):
+  // Acknowledges real transfer pass without claiming full explanation/revision verification!
+  if (hasIndependentTransferPass && !hasIndependentFullExplainPass) {
+    return "transfer_verified";
+  }
+
+  // Full explanation verified without transfer yet
+  if (hasIndependentFullExplainPass) {
+    return "explanation_verified";
+  }
+
+  // Partial verification: quick check pass, targeted review pass, or sample-assisted live pass
+  if (
+    hasIndependentQuickOrReviewPass ||
+    liveAttempts.some((a) => getEffectiveEvaluation(a)?.passed === true)
+  ) {
+    return "partial_verified";
+  }
+
+  // Live attempts exist, none passed and not hold -> failed (needs correction)
+  return "failed";
+}
+
+export function verificationStatusLabel(
+  status: LearningVerificationStatus | undefined,
+): string {
+  switch (status) {
+    case "unlearned":
+    case undefined:
+      return "미학습";
+    case "ungraded":
+      return "미평가";
+    case "self_checked":
+      return "자기점검";
+    case "partial_verified":
+      return "부분 검증";
+    case "explanation_verified":
+      return "전체 설명 검증";
+    case "transfer_verified":
+      return "응용 검증";
+    case "full_journey_verified":
+    case "passed":
+      return "전체 학습 여정 검증";
+    case "hold":
+      return "판정 보류";
+    case "demo_completed":
+      return "체험 완료";
+    case "failed":
+      return "교정 필요";
+  }
 }
 
 export function sessionSourceSummaryLabel(summary: SessionSourceSummary): string {
@@ -389,6 +646,8 @@ export function attemptSourceLabel(source: EvaluationSource): string {
       return "체험 예시";
     case "mock_free_ungraded":
       return "미평가 자유 입력";
+    case "self_check":
+      return "자기점검";
     case "legacy_unverified":
       return "출처 미상";
   }

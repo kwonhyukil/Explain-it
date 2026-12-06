@@ -7,6 +7,7 @@ import type {
   ScenarioStep,
 } from "../types";
 import { sampleAnswerFor } from "./fixtures";
+import { getExpandedHints } from "./expandedContent";
 import { quickCheckRubrics, rubrics, transferRubrics } from "./rubrics";
 
 export const concepts: Concept[] = [
@@ -14,45 +15,79 @@ export const concepts: Concept[] = [
     id: "acid",
     code: "01",
     title: "ACID 트랜잭션",
+    subjectId: "db",
     course: "데이터베이스",
     unit: "트랜잭션",
     quickQuestion:
       "은행에서 출금은 성공했지만 상대방 계좌에 입금되지 않았다면 어떻게 처리해야 할까요? 그 이유를 내 말로 설명해 주세요.",
+    explainQuestion:
+      "은행 계좌 A에서 B로 10만 원을 이체합니다. 트랜잭션의 정의와 필요성, 원자성(Atomicity), 일관성(Consistency), 격리성(Isolation), 지속성(Durability)이 이 과정에서 하는 역할을 각각 설명해 주세요.",
+    transferQuestion:
+      "공연 좌석 예약이 저장됐으나 잔여 좌석 수 감소에 실패했습니다. 예약과 좌석 수를 어떻게 처리해야 하며 원자성과 일관성은 어떤 역할을 하나요?",
     description: "원자성·일관성·격리성·지속성의 의미를 독립적으로 설명해요.",
+    definition:
+      "트랜잭션의 신뢰성을 보장하는 4대 속성(원자성, 일관성, 격리성, 지속성).",
     accent: "violet",
+    isBuiltIn: true,
+    evaluationCapability: "live_and_demo",
   },
   {
     id: "isolation",
     code: "02",
     title: "트랜잭션 격리",
+    subjectId: "db",
     course: "데이터베이스",
     unit: "트랜잭션",
     quickQuestion:
       "두 사람이 동시에 마지막 남은 공연 좌석 1개를 예약 버튼을 눌렀을 때 어떤 문제가 생길 수 있고, 시스템은 어떻게 막아야 할까요?",
+    explainQuestion:
+      "두 사용자가 같은 좌석을 동시에 예약하려고 합니다. 트랜잭션 격리성이 어떤 문제를 막고, 격리 수준에 따라 어떤 차이가 생길 수 있는지 설명해 주세요.",
     description: "동시 실행에서 발생하는 읽기 문제와 격리 수준을 살펴봐요.",
+    definition:
+      "동시에 실행되는 트랜잭션 간 간섭을 격리 수준에 따라 제어하는 메커니즘.",
     accent: "blue",
+    isBuiltIn: true,
+    evaluationCapability: "demo_only",
   },
   {
     id: "rollback",
     code: "03",
     title: "COMMIT과 ROLLBACK",
+    subjectId: "db",
     course: "데이터베이스",
     unit: "트랜잭션",
     quickQuestion:
       "쇼핑몰 주문 중 결제는 기록됐는데 재고 차감에서 오류가 났습니다. 결제 기록을 그대로 두어야 할까요, 되돌려야 할까요? 이유를 설명해 주세요.",
+    explainQuestion:
+      "주문 처리에서 결제 기록과 재고 변경을 하나의 트랜잭션으로 묶었습니다. COMMIT과 ROLLBACK의 차이와 각각 언제 사용해야 하는지 설명해 주세요.",
+    transferQuestion:
+      "주문 도중 결제는 기록됐으나 재고 차감에서 오류가 났습니다. 트랜잭션을 어떻게 처리해야 하며 그 이유는 무엇인가요?",
     description: "변경 확정과 되돌리기가 데이터에 미치는 영향을 설명해요.",
+    definition:
+      "트랜잭션의 변경을 영구 반영(COMMIT)하거나 확정 전 변경을 취소(ROLLBACK)하는 연산.",
     accent: "teal",
+    isBuiltIn: true,
+    evaluationCapability: "demo_only",
   },
   {
     id: "index",
     code: "04",
     title: "데이터베이스 인덱스",
+    subjectId: "db",
     course: "데이터베이스",
     unit: "인덱스",
     quickQuestion:
       "검색 속도를 높이려고 게시글 테이블의 모든 열에 인덱스를 추가하면 어떤 장단점이 생길까요? 내 말로 설명해 주세요.",
+    explainQuestion:
+      "인덱스가 조회 성능과 데이터 변경 비용에 각각 어떤 영향을 주는지 설명해 주세요.",
+    transferQuestion:
+      "읽기보다 쓰기가 훨씬 많은 테이블에 인덱스를 여러 개 추가할지 판단하고 근거를 제시해 주세요.",
     description: "검색 성능과 쓰기 비용의 균형을 새로운 상황에 적용해요.",
+    definition:
+      "조회 검색 경로를 단축하는 대신 삽입·수정·삭제 시 갱신 비용이 동반되는 자료구조.",
     accent: "amber",
+    isBuiltIn: true,
+    evaluationCapability: "live_and_demo",
   },
 ];
 
@@ -311,16 +346,28 @@ export const quickCheckQuestions: Record<string, LearningQuestion> =
     concepts.map((concept) => {
       const rubric = quickCheckRubrics[concept.id];
       const questionId = `${concept.id}-quick-Q1`;
+      const qText = concept.quickQuestion ?? concept.description;
       return [
         concept.id,
         {
           id: questionId,
+          questionId,
           conceptId: concept.id,
+          questionType: "real_case" as const,
           scope: "quick_check" as const,
+          rubricScope: "quick_check" as const,
           phase: "EXPLAIN" as const,
-          question: concept.quickQuestion ?? concept.description,
+          question: qText,
+          questionText: qText,
           rubricId: rubric.id,
+          rubricVersion: rubric.version,
           targetCriterionIds: rubric.criteria.map((c) => c.criterionId),
+          evidenceIds: [
+            ...new Set(rubric.criteria.flatMap((c) => c.evidenceIds)),
+          ],
+          difficulty: "basic" as const,
+          questionSource: "curated_demo" as const,
+          verificationStatus: "demo_fixture" as const,
           sampleAnswerId: `${concept.id}:quick_pass`,
         },
       ];
@@ -380,16 +427,41 @@ export function quickCheckStepFor(
 export const learningQuestions: LearningQuestion[] = [
   ...Object.values(quickCheckQuestions),
   ...scenarios.flatMap((scenario) =>
-    scenario.steps.map((step) => ({
-      id: step.questionId!,
-      conceptId: scenario.conceptId,
-      scope: step.rubricScope ?? "full_explanation",
-      phase: step.phase,
-      question: step.question,
-      rubricId: step.rubricId!,
-      targetCriterionIds: step.targetCriterionIds ?? [],
-      sampleAnswerId: `${scenario.conceptId}:${step.evaluationKey}`,
-    })),
+    scenario.steps.map((step) => {
+      const def =
+        step.phase === "TRANSFER"
+          ? transferRubrics[scenario.conceptId]
+          : rubrics[scenario.conceptId];
+      return {
+        id: step.questionId!,
+        questionId: step.questionId!,
+        conceptId: scenario.conceptId,
+        questionType:
+          step.phase === "TRANSFER"
+            ? ("transfer" as const)
+            : step.phase === "REVISE"
+              ? ("misconception_check" as const)
+              : ("mechanism" as const),
+        scope: step.rubricScope ?? ("full_explanation" as const),
+        rubricScope: step.rubricScope ?? ("full_explanation" as const),
+        phase: step.phase,
+        question: step.question,
+        questionText: step.question,
+        rubricId: step.rubricId!,
+        rubricVersion: def?.version ?? "DEMO-R2",
+        targetCriterionIds: step.targetCriterionIds ?? [],
+        evidenceIds: [
+          ...new Set((def?.criteria ?? []).flatMap((c) => c.evidenceIds)),
+        ],
+        difficulty:
+          step.phase === "TRANSFER"
+            ? ("transfer" as const)
+            : ("intermediate" as const),
+        questionSource: "curated_demo" as const,
+        verificationStatus: "demo_fixture" as const,
+        sampleAnswerId: `${scenario.conceptId}:${step.evaluationKey}`,
+      };
+    }),
   ),
 ];
 
@@ -425,4 +497,9 @@ const hintsByConcept: Record<string, string[]> = {
 };
 
 export const hintsFor = (conceptId: string) =>
-  hintsByConcept[conceptId] ?? hintsByConcept.acid;
+  hintsByConcept[conceptId] ??
+  getExpandedHints(conceptId) ?? [
+    "핵심 개념의 정의와 왜 필요한지부터 내 말로 정리해 보세요.",
+    "작동 원리나 다른 개념과의 차이점을 연결해 보세요.",
+    "강의자료 원문 근거 또는 구체적인 적용 사례를 한 가지 덧붙여 보세요.",
+  ];

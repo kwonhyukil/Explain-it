@@ -112,3 +112,17 @@
 | FIX-05 | 4 | P1 | 16개 평가 항목별 맞춤형 복습 질문 은행·전용 루브릭·항목 상태 갱신 | DONE | TC-08 단위·E2E·시각 QA PASS |
 | V21-EX | 3 | P1 | 동일 루브릭/항목 비교, 항목별 오개념 전이, 성취 분리, 재시도 정책 개선 | DONE | TC-09/10·재시도 단위 PASS |
 | V21-LIVE | 5 | P3 | 실제 Gemini API 실모델 Smoke Test | BLOCKED | 유료 API 키·비용 승인 미확보 |
+
+## v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스 (2026-12-06)
+
+| ID | Phase | 우선 | 항목 | 상태 | 비고 |
+|---|---|---|---|---|---|
+| V3-P0 | 0 | P0 | v2.1 잔여 문제 5건 해결 (예시 답변 독립 성취 차단, 혼합 세션 검증 상태 세분화, 복습 모드 일치 안내, 부분·전체 점수 분리, 동적 Live AI 분모) | DONE | `v30_phase0_fixes.test.ts` 5/5·E2E PASS |
+| V3-P1 | 1 | P0 | 개인 학습 공간(`/workspace`), 과목·개념 CRUD, 삭제 영향 안내·참조 무결성, 4개 기본 과목 구조 | DONE | `workspaceService.test.ts`·E2E PASS |
+| V3-P2 | 2 | P0 | `pdfjs-dist` 로컬 PDF·텍스트 추출, 오프라인 CMap 한·일문 지원, 예외/OCR 안내, IndexedDB 청크 저장 | DONE | `documentService.test.ts`·Persona C/E E2E PASS |
+| V3-P3 | 3 | P1 | 규칙 기반 개념 후보 검토, 8유형 질문 계약, AI Agent·LangGraph 22종 + 프로그래밍 3종 + Spring·OOP 3종 확장 | DONE | `conceptExtractor.test.ts`·`v30_content_and_selfcheck.test.ts` PASS |
+| V3-P4 | 4 | P1 | 무비용 로컬 키워드·문단 근거 검색(`LocalKeywordRetriever`) 및 `EvidenceRetriever` RAG 확장 경계 | DONE | `localEvidenceSearch.test.ts`·Persona D/E E2E PASS |
+| V3-P5 | 5 | P1 | 신규·사용자 개념 역설명 세션 연동(`SelfCheckPanel`), 실제 AI 미지원 격리 및 자기점검 체크리스트 | DONE | `v30_content_and_selfcheck.test.ts`·Persona A/D E2E PASS |
+| V3-P6 | 6 | P1 | 개인 학습 계획(`StudyPlan`), 규칙 기반 일정 산정, 출처 분리 오늘의 추천, 0/1/3/7 복습 유지 | DONE | `studyPlan.test.ts`·Persona B E2E PASS |
+| V3-P7 | 7 | P0 | Persona A~F 자동 검증, 5개 반응형 폭·큰 글씨·시각 QA, 문서 갱신 | DONE | 단위 107/107·E2E 58/58·API 9/9·시각 QA 8장 PASS |
+| V3-LIVE | - | P3 | 실제 Gemini API 실모델 Smoke Test 및 실사용자 파일럿 | BLOCKED / SKIP | API 키 승인·실제 학습자 모집 필요 |

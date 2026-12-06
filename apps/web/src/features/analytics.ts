@@ -6,13 +6,16 @@ import {
   getAttemptSource,
   getEffectiveEvaluation,
   getEvaluationScorePercent,
+  getRubricScope,
   getSessionSourceSummary,
   isHoldAttempt,
+  isSelfCheckAttempt,
   isUngradedAttempt,
   sessionMatchesFilter,
 } from "./evaluationSource";
 import type {
   Attempt,
+  Concept,
   ConceptProgress,
   DataFilter,
   LearningSession,
@@ -146,9 +149,10 @@ function latestEvaluatedByPhase(
 export function progressFor(
   sessions: LearningSession[],
   filter: DataFilter = "all",
+  conceptList: Concept[] = concepts,
 ): ConceptProgress[] {
   const scopedEntries = collectScopedAttempts(sessions, filter);
-  return concepts.map((concept) => {
+  return conceptList.map((concept) => {
     const conceptEntries = scopedEntries.filter(
       (entry) => entry.session.conceptId === concept.id,
     );
@@ -160,6 +164,10 @@ export function progressFor(
     const mockSampleEntries = conceptEntries.filter(
       (entry) =>
         entry.session.origin !== "sample" && canUseForDemoAnalytics(entry.attempt),
+    );
+    const selfCheckEntries = conceptEntries.filter(
+      (entry) =>
+        entry.session.origin !== "sample" && isSelfCheckAttempt(entry.attempt),
     );
     const ungradedEntries = conceptEntries.filter(
       (entry) =>
@@ -197,20 +205,24 @@ export function progressFor(
           : filter === "mock"
             ? mockSampleEntries.length > 0
               ? "experience"
-              : ungradedEntries.length > 0
-                ? "unverified"
-                : "none"
+              : selfCheckEntries.length > 0
+                ? "self_check"
+                : ungradedEntries.length > 0
+                  ? "unverified"
+                  : "none"
             : liveEntries.length > 0 && mockSampleEntries.length > 0
               ? "mixed"
               : liveEntries.length > 0
                 ? "live"
                 : mockSampleEntries.length > 0
                   ? "experience"
-                  : ungradedEntries.length > 0
-                    ? "unverified"
-                    : sampleEntries.length > 0
-                      ? "sample"
-                      : "none";
+                  : selfCheckEntries.length > 0
+                    ? "self_check"
+                    : ungradedEntries.length > 0
+                      ? "unverified"
+                      : sampleEntries.length > 0
+                        ? "sample"
+                        : "none";
 
     const poolAttempts = activePoolEntries.map((e) => e.attempt);
     const liveAttempts = liveEntries.map((e) => e.attempt);
@@ -225,7 +237,6 @@ export function progressFor(
       b.order - a.order;
 
     const latestAttemptEntry = [...activePoolEntries].sort(compareLatest)[0];
-
     const latestAnyEntry = [...conceptEntries].sort(compareLatest)[0];
 
     let status: ConceptProgress["status"] = "미시작";
@@ -233,11 +244,11 @@ export function progressFor(
 
     if (latestAttemptEntry) {
       const ev = getEffectiveEvaluation(latestAttemptEntry.attempt);
-      const isQuickCheck =
-        latestAttemptEntry.session.learningMode === "quick_check" ||
-        latestAttemptEntry.attempt.rubricScope === "quick_check";
-      const isTargetedReview =
-        latestAttemptEntry.attempt.rubricScope === "targeted_review";
+      const scope = getRubricScope(latestAttemptEntry.attempt);
+      const isQuickCheck = scope === "quick_check";
+      const isTargetedReview = scope === "targeted_review";
+      const isLiveAttemptEntry =
+        getAttemptSource(latestAttemptEntry.attempt) === "live_user";
 
       if (!ev) {
         status = "미평가";
@@ -248,72 +259,77 @@ export function progressFor(
       } else if (ev.passed === false) {
         status = "교정 필요";
         verificationStatus = "failed";
-      } else if (
-        latestAttemptEntry.attempt.phase === "TRANSFER" &&
-        !isQuickCheck &&
-        !isTargetedReview
-      ) {
+      } else if (isQuickCheck || isTargetedReview) {
+        status = "부분 검증";
+        verificationStatus = isLiveAttemptEntry
+          ? "partial_verified"
+          : "demo_completed";
+      } else if (latestAttemptEntry.attempt.phase === "TRANSFER") {
         status = "응용 통과";
-        verificationStatus =
-          getAttemptSource(latestAttemptEntry.attempt) === "live_user"
-            ? "passed"
-            : "demo_completed";
+        verificationStatus = isLiveAttemptEntry
+          ? "transfer_verified"
+          : "demo_completed";
       } else if (latestAttemptEntry.attempt.phase === "REVISE") {
         status = "재설명 통과";
-        verificationStatus =
-          getAttemptSource(latestAttemptEntry.attempt) === "live_user"
-            ? "passed"
-            : "demo_completed";
+        verificationStatus = isLiveAttemptEntry
+          ? "explanation_verified"
+          : "demo_completed";
       } else {
         status = "설명 통과";
-        verificationStatus =
-          getAttemptSource(latestAttemptEntry.attempt) === "live_user"
-            ? "passed"
-            : "demo_completed";
+        verificationStatus = isLiveAttemptEntry
+          ? "explanation_verified"
+          : "demo_completed";
       }
+    } else if (selfCheckEntries.length > 0) {
+      status = "자기점검";
+      verificationStatus = "self_checked";
     } else if (ungradedEntries.length > 0) {
       status = "미평가";
       verificationStatus = "ungraded";
     }
 
-    // Separate full explanation vs quick check for mastery scores so quick_check isn't conflated with full explanation if full exists
-    const fullExplainPool = poolAttempts.filter(
-      (a) =>
-        a.phase === "EXPLAIN" &&
-        a.rubricScope !== "quick_check" &&
-        a.rubricScope !== "targeted_review" &&
-        getEffectiveEvaluation(a) !== null,
-    );
-    const explanation =
-      fullExplainPool.sort((a, b) =>
-        b.submittedAt.localeCompare(a.submittedAt),
-      )[0] ?? latestEvaluatedByPhase(poolAttempts, "EXPLAIN");
+    // FIX-04: Strictly separate partial learning scores (quick_check, targeted_review) from full_explanation!
+    // NEVER fall back to quick_check or targeted_review when full_explanation is absent.
+    const latestByScope = (
+      attemptsList: Attempt[],
+      scope: "quick_check" | "full_explanation" | "targeted_review" | "transfer",
+      phaseFilter?: "EXPLAIN" | "REVISE" | "TRANSFER",
+    ) =>
+      attemptsList
+        .filter(
+          (a) =>
+            getRubricScope(a) === scope &&
+            (!phaseFilter || a.phase === phaseFilter) &&
+            getEffectiveEvaluation(a) !== null,
+        )
+        .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
 
-    const liveFullExplain = liveAttempts.filter(
-      (a) =>
-        a.phase === "EXPLAIN" &&
-        a.rubricScope !== "quick_check" &&
-        a.rubricScope !== "targeted_review" &&
-        getEffectiveEvaluation(a) !== null,
-    );
-    const liveExplanation =
-      liveFullExplain.sort((a, b) =>
-        b.submittedAt.localeCompare(a.submittedAt),
-      )[0] ?? latestEvaluatedByPhase(liveAttempts, "EXPLAIN");
-
+    const explanation = latestByScope(poolAttempts, "full_explanation", "EXPLAIN");
+    const liveExplanation = latestByScope(liveAttempts, "full_explanation", "EXPLAIN");
+    const quickCheck = latestByScope(poolAttempts, "quick_check");
+    const targetedReview = latestByScope(poolAttempts, "targeted_review");
     const revision = latestEvaluatedByPhase(poolAttempts, "REVISE");
-    const transfer = latestEvaluatedByPhase(poolAttempts, "TRANSFER");
+    const transfer = latestByScope(poolAttempts, "transfer", "TRANSFER");
 
     const explainEval = explanation ? getEffectiveEvaluation(explanation) : null;
     const liveExplainEval = liveExplanation
       ? getEffectiveEvaluation(liveExplanation)
       : null;
+    const quickCheckEval = quickCheck ? getEffectiveEvaluation(quickCheck) : null;
+    const targetedReviewEval = targetedReview
+      ? getEffectiveEvaluation(targetedReview)
+      : null;
     const reviseEval = revision ? getEffectiveEvaluation(revision) : null;
     const transferEval = transfer ? getEffectiveEvaluation(transfer) : null;
 
     const explanationScore = explainEval?.total ?? null;
+    const quickCheckScore = quickCheckEval?.total ?? null;
+    const quickCheckPercent = getEvaluationScorePercent(quickCheckEval);
+    const targetedReviewScore = targetedReviewEval?.total ?? null;
+    const targetedReviewPercent = getEvaluationScorePercent(targetedReviewEval);
     const revisionScore = reviseEval?.total ?? null;
     const transferScore = transferEval?.total ?? null;
+    const transferPercent = getEvaluationScorePercent(transferEval);
 
     const masteryPercent = getEvaluationScorePercent(explainEval);
     const liveMastery = getEvaluationScorePercent(liveExplainEval);
@@ -351,9 +367,14 @@ export function progressFor(
       source,
       mastery: masteryPercent,
       liveMastery,
+      quickCheckScore,
+      quickCheckPercent,
       explanationScore,
       revisionScore,
+      targetedReviewScore,
+      targetedReviewPercent,
       transferScore,
+      transferPercent,
       selfScore,
       gap:
         masteryPercent === null || selfScore === null
@@ -364,6 +385,7 @@ export function progressFor(
       attempts: displayedAttemptCount,
       liveAttempts: liveAttempts.length,
       ungradedAttempts: ungradedEntries.length,
+      selfCheckAttempts: selfCheckEntries.length,
       lastAt:
         latestAttemptEntry?.attempt.submittedAt ??
         latestAnyEntry?.attempt.submittedAt ??
@@ -425,7 +447,11 @@ export function summaryMetrics(
   const totalAttempts = scopedEntries.length;
 
   const liveScored = scopedEntries.filter(({ attempt }) => {
-    if (!canUseForLiveAnalytics(attempt) || attempt.phase !== "EXPLAIN") {
+    if (
+      !canUseForLiveAnalytics(attempt) ||
+      attempt.phase !== "EXPLAIN" ||
+      getRubricScope(attempt) !== "full_explanation"
+    ) {
       return false;
     }
     const ev = getEffectiveEvaluation(attempt);
@@ -433,12 +459,38 @@ export function summaryMetrics(
   });
 
   const demoScored = scopedEntries.filter(({ attempt }) => {
-    if (!canUseForDemoAnalytics(attempt) || attempt.phase !== "EXPLAIN") {
+    if (
+      !canUseForDemoAnalytics(attempt) ||
+      attempt.phase !== "EXPLAIN" ||
+      getRubricScope(attempt) !== "full_explanation"
+    ) {
       return false;
     }
     const ev = getEffectiveEvaluation(attempt);
     return ev !== null && ev.total !== null && !isHoldAttempt(attempt);
   });
+
+  const quickCheckScored = scopedEntries.filter(({ attempt }) => {
+    if (getRubricScope(attempt) !== "quick_check") return false;
+    const ev = getEffectiveEvaluation(attempt);
+    return ev !== null && ev.total !== null && !isHoldAttempt(attempt);
+  });
+
+  const targetedReviewScored = scopedEntries.filter(({ attempt }) => {
+    if (getRubricScope(attempt) !== "targeted_review") return false;
+    const ev = getEffectiveEvaluation(attempt);
+    return ev !== null && ev.total !== null && !isHoldAttempt(attempt);
+  });
+
+  const transferScored = scopedEntries.filter(({ attempt }) => {
+    if (getRubricScope(attempt) !== "transfer") return false;
+    const ev = getEffectiveEvaluation(attempt);
+    return ev !== null && ev.total !== null && !isHoldAttempt(attempt);
+  });
+
+  const selfCheckCount = scopedEntries.filter(({ attempt }) =>
+    isSelfCheckAttempt(attempt),
+  ).length;
 
   const ungradedFreeCount = scopedEntries.filter(({ attempt }) =>
     isUngradedAttempt(attempt),
@@ -467,8 +519,12 @@ export function summaryMetrics(
     avg: liveAvg,
     liveAvg,
     demoAvg,
+    quickCheckAvg: calcAvg(quickCheckScored),
+    targetedReviewAvg: calcAvg(targetedReviewScored),
+    transferAvg: calcAvg(transferScored),
     liveAttemptCount: liveScored.length,
     demoAttemptCount: demoScored.length,
+    selfCheckCount,
     ungradedFreeCount,
     holdCount,
     active: scopedSessions.filter(

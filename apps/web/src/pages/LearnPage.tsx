@@ -3,17 +3,19 @@ import { useSearchParams } from "react-router";
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
 import { Badge, Button, Heading } from "../components/UiPrimitives";
-import {
-  concepts,
-  getConcept,
-  getScenario,
-  plannedCourseTracks,
-  scenarios,
-} from "../data/catalog";
+import { getScenario, scenarios } from "../data/catalog";
 import { masterySummary } from "../features/achievements";
 import { DocumentStart } from "../features/documents/DocumentStart";
 import { buildReviewRecommendations } from "../features/review";
-import type { LearningMode } from "../types";
+import { useAppNavigate } from "../navigation";
+import {
+  getAllConcepts,
+  getAllSubjects,
+  getConceptEvaluationCapability,
+  isDbDemoConcept,
+  resolveConcept,
+} from "../services/workspaceService";
+import type { LearningMode, ScenarioId } from "../types";
 
 const LEARNING_MODES: {
   id: LearningMode;
@@ -46,8 +48,9 @@ const LEARNING_MODES: {
 ];
 
 export default function LearnPage() {
-  const { state, aiMode, chooseScenario, chooseConcept, start } =
+  const { state, workspace, aiMode, chooseScenario, chooseConcept, start } =
     useAppContext();
+  const navigate = useAppNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab =
     searchParams.get("tab") === "document" ? "document" : "concept";
@@ -57,11 +60,18 @@ export default function LearnPage() {
       ? initialModeParam
       : "deep";
 
+  const subjects = getAllSubjects(workspace);
+  const allConcepts = getAllConcepts(workspace);
+  const selectedConceptObj = resolveConcept(state.selectedConceptId, workspace);
+
   const [tab, setTab] = useState<"concept" | "document">(initialTab);
   const [learningMode, setLearningMode] =
     useState<LearningMode>(initialLearningMode);
   const [inputMode, setInputMode] = useState<"guided" | "free">("guided");
-  const mastery = masterySummary(state.sessions);
+  const [activeSubjectId, setActiveSubjectId] = useState<string>(
+    selectedConceptObj.subjectId ?? "db",
+  );
+  const mastery = masterySummary(state.sessions, allConcepts);
   const reviews = buildReviewRecommendations(
     state.sessions,
     new Date(),
@@ -73,7 +83,13 @@ export default function LearnPage() {
     (r) => r.conceptId === state.selectedConceptId,
   );
 
-  const units = [...new Set(concepts.map((c) => c.unit ?? "핵심 개념"))];
+  const visibleConcepts = allConcepts.filter(
+    (c) => (c.subjectId ?? "db") === activeSubjectId,
+  );
+  const activeSubjectObj =
+    subjects.find((s) => s.id === activeSubjectId) ?? subjects[0];
+  const units = [...new Set(visibleConcepts.map((c) => c.unit ?? "핵심 개념"))];
+  const isSelectedDbDemo = isDbDemoConcept(state.selectedConceptId);
 
   useEffect(() => {
     const param = searchParams.get("tab");
@@ -126,17 +142,31 @@ export default function LearnPage() {
       </div>
 
       {tab === "document" ? (
-        <DocumentStart
-          onConcept={(id) => void chooseConcept(id)}
-          onStart={(conceptId) =>
-            void start(
-              conceptId === "acid" ? "misconception" : "weak_concept",
-              conceptId,
-              inputMode,
-              learningMode,
-            )
-          }
-        />
+        <div className="workspace-stack">
+          <div className="surface ws-callout-bar">
+            <div>
+              <strong>실제 PDF 업로드 · 텍스트 추출 · 개념 후보 검토</strong>
+              <p>
+                아래 시연용 샘플과 별개로, 내 PDF 파일이나 노트를 브라우저에서
+                직접 추출해 개인 학습 자료로 등록할 수 있어요.
+              </p>
+            </div>
+            <Button onClick={() => navigate("/workspace?tab=materials")}>
+              <Icon name="upload" size={15} /> 내 PDF · 텍스트 등록하기
+            </Button>
+          </div>
+          <DocumentStart
+            onConcept={(id) => void chooseConcept(id)}
+            onStart={(conceptId) =>
+              void start(
+                conceptId === "acid" ? "misconception" : "weak_concept",
+                conceptId,
+                inputMode,
+                learningMode,
+              )
+            }
+          />
+        </div>
       ) : (
         <div className="learn-layout">
           <div>
@@ -197,7 +227,9 @@ export default function LearnPage() {
                       >
                         <div>
                           <div className="review-rec-head">
-                            <strong>{getConcept(rec.conceptId).title}</strong>
+                            <strong>
+                              {resolveConcept(rec.conceptId, workspace).title}
+                            </strong>
                             <Badge
                               tone={rec.source === "live" ? "green" : "amber"}
                             >
@@ -261,20 +293,57 @@ export default function LearnPage() {
             <div className="section-heading tight">
               <div>
                 <span className="eyebrow">2단계 · 과목 · 단원 · 개념</span>
-                <h2>데이터베이스 학습 개념 선택</h2>
+                <h2>{activeSubjectObj?.name ?? "데이터베이스"} 학습 개념 선택</h2>
               </div>
               <small>
-                응용 정복 {mastery.masteredCount}/{mastery.totalConcepts}
+                실제 AI 응용 검증 {mastery.liveMasteredCount}/
+                {mastery.liveSupportedCount} · 전체 {mastery.totalConcepts}개 중{" "}
+                {mastery.liveSupportedCount}개 지원
               </small>
+            </div>
+            <div
+              className="filter-pills subject-filter-pills"
+              role="tablist"
+              aria-label="학습 과목 필터"
+            >
+              {subjects.map((subj) => {
+                const count = allConcepts.filter(
+                  (c) => (c.subjectId ?? "db") === subj.id,
+                ).length;
+                return (
+                  <button
+                    key={subj.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSubjectId === subj.id}
+                    className={activeSubjectId === subj.id ? "active" : ""}
+                    onClick={() => {
+                      setActiveSubjectId(subj.id);
+                      const first = allConcepts.find(
+                        (c) => (c.subjectId ?? "db") === subj.id,
+                      );
+                      if (first) void chooseConcept(first.id);
+                    }}
+                  >
+                    {subj.name} <b>{count}</b>
+                  </button>
+                );
+              })}
             </div>
             {units.map((unit) => (
               <div className="unit-group" key={unit}>
-                <div className="unit-label">데이터베이스 › {unit}</div>
+                <div className="unit-label">
+                  {activeSubjectObj?.name ?? "과목"} › {unit}
+                </div>
                 <div className="concept-grid">
-                  {concepts
+                  {visibleConcepts
                     .filter((c) => (c.unit ?? "핵심 개념") === unit)
                     .map((c) => {
                       const mastered = mastery.masteredConceptIds.includes(c.id);
+                      const cap = getConceptEvaluationCapability(
+                        c.id,
+                        workspace,
+                      );
                       return (
                         <button
                           type="button"
@@ -288,7 +357,15 @@ export default function LearnPage() {
                           </span>
                           <div className="concept-badges">
                             <Badge tone="slate">{c.unit ?? c.course}</Badge>
-                            {mastered && <Badge tone="green">응용 정복</Badge>}
+                            {mastered ? (
+                              <Badge tone="green">응용 정복</Badge>
+                            ) : cap === "live_and_demo" ? (
+                              <Badge tone="teal">실제 AI 지원</Badge>
+                            ) : cap === "curated_self_check" ? (
+                              <Badge tone="violet">자기점검</Badge>
+                            ) : cap === "user_self_check" ? (
+                              <Badge tone="slate">내 개념</Badge>
+                            ) : null}
                           </div>
                           <strong>{c.title}</strong>
                           <p>{c.description}</p>
@@ -305,35 +382,18 @@ export default function LearnPage() {
               </div>
             ))}
 
-            <details className="surface planned-tracks">
-              <summary>
-                <span>
-                  <strong>향후 확장 예정 과목 보기 (준비 중)</strong>
-                  <small>
-                    AI 및 소프트웨어 · 프로그래밍 — 질문과 평가 기준이 등록되기
-                    전에는 학습할 수 없습니다
-                  </small>
-                </span>
-                <Icon name="chevron" size={16} className="advanced-chevron" />
-              </summary>
-              <div className="planned-track-list">
-                {plannedCourseTracks.map((track) => (
-                  <div className="planned-track-item" key={track.course}>
-                    <div>
-                      <strong>
-                        {track.course} · {track.unit}
-                      </strong>
-                      <small>{track.note}</small>
-                    </div>
-                    <div className="planned-topic-pills">
-                      {track.topics.map((topic) => (
-                        <span key={topic}>{topic} (준비 중)</span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+            <div className="surface ws-callout-bar">
+              <div>
+                <strong>나만의 과목이나 PDF 강의자료로 공부하고 싶나요?</strong>
+                <p>
+                  ‘나의 학습’ 공간에서 과목을 새로 만들고 PDF·텍스트 자료와
+                  학습 계획을 직접 관리할 수 있어요.
+                </p>
               </div>
-            </details>
+              <Button kind="secondary" onClick={() => navigate("/workspace")}>
+                나의 학습 공간 열기 <Icon name="arrow" size={15} />
+              </Button>
+            </div>
 
             <details className="surface advanced-settings">
               <summary>
@@ -444,14 +504,18 @@ export default function LearnPage() {
               <b>02</b>
               <span>
                 <small>선택한 개념</small>
-                <strong>{getConcept(state.selectedConceptId).title}</strong>
+                <strong>{selectedConceptObj.title}</strong>
               </span>
             </div>
             <div className="selection">
               <b>03</b>
               <span>
-                <small>연결 시나리오</small>
-                <strong>{getScenario(state.selectedScenarioId).title}</strong>
+                <small>{isSelectedDbDemo ? "연결 시나리오" : "진행 방식"}</small>
+                <strong>
+                  {isSelectedDbDemo
+                    ? getScenario(state.selectedScenarioId).title
+                    : "자기설명 · 자료 근거 · 자기점검"}
+                </strong>
               </span>
             </div>
             <div className="journey">
@@ -460,11 +524,14 @@ export default function LearnPage() {
               ))}
             </div>
             <Button
-              onClick={() =>
+              onClick={() => {
+                const scenarioToUse: ScenarioId = isSelectedDbDemo
+                  ? state.selectedScenarioId
+                  : "misconception";
                 void start(
-                  state.selectedScenarioId,
+                  scenarioToUse,
                   state.selectedConceptId,
-                  inputMode,
+                  isSelectedDbDemo ? inputMode : "free",
                   learningMode,
                   learningMode === "review"
                     ? matchingReview?.parentSessionId
@@ -477,8 +544,19 @@ export default function LearnPage() {
                         reasonText: matchingReview.reasonText,
                       }
                     : undefined,
-                )
-              }
+                  isSelectedDbDemo
+                    ? undefined
+                    : {
+                        subjectId: selectedConceptObj.subjectId,
+                        subjectTitleSnapshot: selectedConceptObj.course,
+                        conceptTitleSnapshot: selectedConceptObj.title,
+                        customQuestionText: selectedConceptObj.explainQuestion,
+                        customTransferQuestionText:
+                          selectedConceptObj.transferQuestion,
+                        sessionEvaluationMode: "self_check",
+                      },
+                );
+              }}
             >
               이 여정 시작하기 <Icon name="arrow" size={17} />
             </Button>

@@ -14,16 +14,23 @@ export type EvaluationSource =
   | "live_user"
   | "mock_sample"
   | "mock_free_ungraded"
+  | "self_check"
   | "legacy_unverified";
 export type VerificationStatus =
   | "verified_live"
   | "demo_simulated"
   | "ungraded_free"
+  | "self_checked"
   | "hold"
   | "legacy_unverified";
 export type LearningVerificationStatus =
   | "unlearned"
   | "ungraded"
+  | "self_checked"
+  | "partial_verified"
+  | "explanation_verified"
+  | "transfer_verified"
+  | "full_journey_verified"
   | "hold"
   | "passed"
   | "failed"
@@ -59,17 +66,169 @@ export type ScenarioId =
   | "gap_analysis"
   | "weak_concept";
 
+export type QuestionType =
+  | "definition"
+  | "mechanism"
+  | "comparison"
+  | "rationale"
+  | "execution_order"
+  | "real_case"
+  | "misconception_check"
+  | "transfer";
+
+export type EvaluationCapability =
+  | "live_and_demo"
+  | "demo_only"
+  | "curated_self_check"
+  | "user_self_check";
+
+export type MaterialProcessingStatus =
+  | "pending"
+  | "extracting"
+  | "ready"
+  | "image_scan_detected"
+  | "error";
+
+export type MaterialSourceType =
+  | "pdf_upload"
+  | "text_paste"
+  | "sample_fixture"
+  | "manual_note";
+
+export type EvidenceSourceType =
+  | "demo_fixture"
+  | "official_doc"
+  | "user_material"
+  | "user_authored";
+
+export interface Subject {
+  id: string;
+  name: string;
+  description: string;
+  accent: string;
+  isBuiltIn: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LearningUnit {
+  id: string;
+  subjectId: string;
+  name: string;
+  order: number;
+}
+
+export interface LearningMaterial {
+  id: string;
+  subjectId: string;
+  title: string;
+  fileName?: string;
+  sourceType: MaterialSourceType;
+  contentHash: string;
+  byteSize: number;
+  pageCount: number;
+  chunkCount: number;
+  charCount: number;
+  processingStatus: MaterialProcessingStatus;
+  processingNote?: string;
+  version: number;
+  linkedConceptIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MaterialChunk {
+  chunkId: string;
+  documentId: string;
+  subjectId: string;
+  pageNumber: number;
+  paragraphIndex: number;
+  charStart: number;
+  charEnd: number;
+  text: string;
+  heading?: string;
+  processingStatus: MaterialProcessingStatus;
+  version: number;
+}
+
+export interface ConceptCandidate {
+  candidateId: string;
+  documentId: string;
+  name: string;
+  sourceReason:
+    | "title"
+    | "heading"
+    | "repeated_term"
+    | "glossary"
+    | "user_selection";
+  sourceReasonLabel: string;
+  matchedConceptId?: string;
+  chunkIds: string[];
+  pageNumbers: number[];
+  excerpt: string;
+  frequency: number;
+  selected: boolean;
+}
+
+export interface EvidenceRecord {
+  id: string;
+  materialName: string;
+  documentId: string;
+  pageNumber: number | null;
+  locator: string;
+  chunkId: string;
+  excerpt: string;
+  evidenceType: EvidenceSourceType;
+  reviewStatus:
+    | "demo_only"
+    | "curated_reference"
+    | "unverified_candidate"
+    | "user_checked";
+  sourceUrl?: string;
+  matchedTerms?: string[];
+  score?: number;
+}
+
+export interface StudyPlan {
+  id: string;
+  title: string;
+  subjectId: string;
+  unitName?: string;
+  conceptIds: string[];
+  targetDate: string;
+  availableMinutesPerDay: number;
+  estimatedMinutesPerConcept: number;
+  completedConceptIds: string[];
+  status: "active" | "completed";
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Concept {
   id: string;
   code: string;
   title: string;
+  subjectId?: string;
   course: string;
+  unitId?: string;
   unit?: string;
   quickQuestion?: string;
   quickQuestionId?: string;
+  explainQuestion?: string;
+  transferQuestion?: string;
   description: string;
+  definition?: string;
   accent: string;
+  isBuiltIn?: boolean;
+  evaluationCapability?: EvaluationCapability;
+  linkedMaterialIds?: string[];
+  linkedChunkIds?: string[];
+  sourceNote?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
+
+export type LearningConcept = Concept;
 
 export interface PlannedCourseTrack {
   course: string;
@@ -85,6 +244,10 @@ export interface Evidence {
   quote: string;
   sourceUrl?: string;
   kind?: "fixture" | "verified";
+  evidenceType?: EvidenceSourceType;
+  documentId?: string;
+  pageNumber?: number | null;
+  chunkId?: string;
 }
 
 export interface Criterion {
@@ -110,12 +273,25 @@ export interface RubricDefinition {
 
 export interface LearningQuestion {
   id: string;
+  questionId?: string;
   conceptId: string;
+  questionType?: QuestionType;
   scope: RubricScope;
+  rubricScope?: RubricScope;
   phase: Phase;
   question: string;
+  questionText?: string;
   rubricId: string;
+  rubricVersion?: string;
   targetCriterionIds: string[];
+  evidenceIds?: string[];
+  difficulty?: "basic" | "intermediate" | "transfer";
+  questionSource?:
+    | "curated_demo"
+    | "curated_official_ref"
+    | "template_draft"
+    | "user_authored";
+  verificationStatus?: "verified_rubric" | "demo_fixture" | "self_check_only";
   sampleAnswerId?: string;
 }
 
@@ -222,11 +398,20 @@ export interface Attempt {
   evaluatedAnswer: string;
   demoSampleAnswer?: string;
   isSampleAnswer: boolean;
+  /** True whenever sample auto-fill or sample text was used, even if edited or later submitted in Live AI mode. */
+  usedSampleAnswer?: boolean;
   evaluationSource: EvaluationSource;
   verificationStatus: VerificationStatus;
   assisted: boolean;
   hintCount?: number;
   submittedAt: string;
+  /** Self-check checklist results for user-authored or rubric-referenced self-check sessions (never generates AI score). */
+  selfCheckItems?: {
+    criterionId: string;
+    title: string;
+    status: "understood" | "partial" | "needs_review";
+  }[];
+  selfCheckNote?: string;
   /** Actual Live AI evaluation of the user's own answer (null unless evaluationSource === "live_user"). */
   userEvaluation: LiveEvaluation | null;
   /** Demo/simulation evaluation for mock sample answers or reference-only display on ungraded free input. */
@@ -247,10 +432,31 @@ export interface ReviewSessionOptions {
   reasonText?: string;
 }
 
+export interface SessionStartContext {
+  subjectId?: string;
+  subjectTitleSnapshot?: string;
+  conceptTitleSnapshot?: string;
+  materialId?: string;
+  materialTitleSnapshot?: string;
+  customQuestionId?: string;
+  customQuestionText?: string;
+  customTransferQuestionText?: string;
+  sessionEvaluationMode?: "demo_scenario" | "self_check" | "live_ai";
+}
+
 export interface LearningSession {
   id: string;
   scenarioId: ScenarioId;
   conceptId: string;
+  subjectId?: string;
+  subjectTitleSnapshot?: string;
+  conceptTitleSnapshot?: string;
+  materialId?: string;
+  materialTitleSnapshot?: string;
+  customQuestionId?: string;
+  customQuestionText?: string;
+  customTransferQuestionText?: string;
+  sessionEvaluationMode?: "demo_scenario" | "self_check" | "live_ai";
   learningMode?: LearningMode;
   parentSessionId?: string;
   reviewTargetCriterionIds?: string[];
@@ -262,6 +468,8 @@ export interface LearningSession {
   status: SessionStatus;
   hintLevel: number;
   draft: string;
+  /** Persists whether the current step draft was populated from a sample answer; editing text does not auto-clear it. */
+  draftUsedSampleAnswer?: boolean;
   selfScore: number | null;
   mode?: "guided" | "free";
   origin?: "sample" | "user";
@@ -273,8 +481,28 @@ export interface LearningSession {
   updatedAt: string;
 }
 
+export interface WorkspaceState {
+  version: 1;
+  customSubjects: Subject[];
+  editedSubjectOverrides: Record<string, { name: string; description: string }>;
+  customConcepts: LearningConcept[];
+  editedConceptOverrides: Record<
+    string,
+    Partial<
+      Pick<
+        LearningConcept,
+        "title" | "unit" | "description" | "explainQuestion" | "quickQuestion"
+      >
+    >
+  >;
+  deletedConceptIds: string[];
+  materials: LearningMaterial[];
+  customQuestions: LearningQuestion[];
+  studyPlans: StudyPlan[];
+}
+
 export interface DemoState {
-  version: 2 | 3 | 4;
+  version: 2 | 3 | 4 | 5;
   sessions: LearningSession[];
   activeSessionId: string | null;
   selectedScenarioId: ScenarioId;
@@ -286,20 +514,28 @@ export interface ConceptProgress {
   status:
     | "미시작"
     | "미평가"
+    | "자기점검"
     | "학습 중"
     | "교정 필요"
     | "판정 보류"
+    | "부분 검증"
     | "설명 통과"
     | "재설명 통과"
     | "응용 통과"
     | "체험 완료";
   verificationStatus?: LearningVerificationStatus;
-  source: "live" | "experience" | "mixed" | "sample" | "unverified" | "none";
+  source: "live" | "experience" | "mixed" | "sample" | "self_check" | "unverified" | "none";
+  /** Full-explanation mastery percent (null when no full_explanation evaluation exists; NEVER substitutes quick_check). */
   mastery: number | null;
   liveMastery: number | null;
+  quickCheckScore: number | null;
+  quickCheckPercent: number | null;
   explanationScore: number | null;
   revisionScore: number | null;
+  targetedReviewScore: number | null;
+  targetedReviewPercent: number | null;
   transferScore: number | null;
+  transferPercent: number | null;
   selfScore: number | null;
   gap: number | null;
   misconceptionCount: number;
@@ -307,7 +543,12 @@ export interface ConceptProgress {
   attempts: number;
   liveAttempts: number;
   ungradedAttempts?: number;
+  selfCheckAttempts?: number;
   lastAt: string | null;
+}
+
+export interface SaveDraftOptions {
+  usedSampleAnswer?: boolean;
 }
 
 export interface LearningService {
@@ -321,16 +562,24 @@ export interface LearningService {
     learningMode?: LearningMode,
     parentSessionId?: string,
     reviewOptions?: ReviewSessionOptions,
+    context?: SessionStartContext,
   ): Promise<LearningSession>;
   saveDraft(
     sessionId: string,
     draft: string,
     selfScore: number | null,
+    options?: SaveDraftOptions,
   ): Promise<LearningSession>;
   submitAnswer(
     sessionId: string,
     answer: string,
     selfScore: number | null,
+  ): Promise<LearningSession>;
+  updateSelfCheck?(
+    sessionId: string,
+    attemptId: string,
+    items: NonNullable<Attempt["selfCheckItems"]>,
+    note?: string,
   ): Promise<LearningSession>;
   requestHint(sessionId: string): Promise<LearningSession>;
   continueSession(sessionId: string): Promise<LearningSession>;

@@ -16,6 +16,7 @@ interface NavItem {
 
 const studentLinks: NavItem[] = [
   { href: "/", name: "홈", shortName: "홈", icon: "grid" },
+  { href: "/workspace", name: "나의 학습", shortName: "내 학습", icon: "workspace" },
   { href: "/learn", name: "학습하기", shortName: "학습", icon: "book" },
   { href: "/history", name: "학습 기록", shortName: "기록", icon: "history" },
   { href: "/analytics", name: "학습 분석", shortName: "분석", icon: "chart" },

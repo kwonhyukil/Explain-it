@@ -218,10 +218,10 @@ test("초보자 온보딩, 빠른 자기평가, 맞춤형 꼬리 질문, 완료 
   await expect(page.getByText("+6점 성장!")).toBeVisible();
   await expect(page.getByText("체험 흐름 완료")).toBeVisible();
   await page.goto("/");
-  // 체험 예시 완주는 '체험 흐름 완주' 성취 1개만 달성하며 실제 AI 응용 정복(0/4)이나 실제 AI 배지에 합산되지 않는다
+  // 체험 예시 완주는 '체험 흐름 완주' 성취 1개만 달성하며 실제 AI 응용 검증(0/2)이나 실제 AI 배지에 합산되지 않는다
   await expect(page.getByText("성취 1/5")).toBeVisible();
   await expect(page.locator(".milestone-chip.achieved")).toHaveCount(1);
-  await expect(page.getByText("응용 정복 0/4")).toBeVisible();
+  await expect(page.getByText(/실제 AI 응용 검증\s*0\/2/)).toBeVisible();
   await expect(page.getByText("최근 학습 기록")).toBeVisible();
 });
 
@@ -232,7 +232,7 @@ test("큰 글씨 모드가 유지되고 360px 모바일에서도 가로 넘침�
   await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
-  for (const path of ["/", "/learn", "/history", "/analytics", "/guide"]) {
+  for (const path of ["/", "/workspace", "/learn", "/history", "/analytics", "/guide"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -259,7 +259,7 @@ test("빠른 이해도 확인 전용 루브릭, 미검증 자유 입력 복습 �
 
   await page.goto("/");
   await expect(page.getByText("아직 완료된 평가 기록이 없어요")).toBeVisible();
-  await expect(page.getByText("응용 정복 0/4")).toBeVisible();
+  await expect(page.getByText(/실제 AI 응용 검증\s*0\/2/)).toBeVisible();
 
   // 2. 사전 등록 예시 답변으로 빠른 확인 진행 시 체험용 복습이 생성되고 평가 항목별 맞춤형 복습 질문으로 진입한다
   await page.goto("/learn?mode=quick_check");
@@ -290,7 +290,7 @@ test("빠른 이해도 확인 전용 루브릭, 미검증 자유 입력 복습 �
 test("주요 반응형 폭(360·390·768·1024·1440px)에서 가로 넘침이 없다", async ({ page }) => {
   for (const width of [360, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 820 });
-    for (const path of ["/", "/learn", "/history", "/analytics", "/instructor", "/guide"]) {
+    for (const path of ["/", "/workspace", "/learn", "/history", "/analytics", "/instructor", "/guide"]) {
       await page.goto(path);
       await expect(page.locator("main")).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);

@@ -1,6 +1,11 @@
 import { initialState } from "./scenarioEngine";
-import { concepts, scenarios } from "./data/catalog";
-import { getAttemptSource, getEffectiveEvaluation } from "./features/evaluationSource";
+import { scenarios } from "./data/catalog";
+import { isDbDemoConcept } from "./services/workspaceService";
+import {
+  deriveSessionVerificationStatus,
+  getAttemptSource,
+  getEffectiveEvaluation,
+} from "./features/evaluationSource";
 import type {
   Attempt,
   DemoFlowStatus,
@@ -9,7 +14,6 @@ import type {
   EvaluationSource,
   LearningMode,
   LearningSession,
-  LearningVerificationStatus,
   LiveEvaluation,
   MockEvaluation,
   RubricScope,
@@ -95,6 +99,7 @@ function inferEvaluationSource(
       "live_user",
       "mock_sample",
       "mock_free_ungraded",
+      "self_check",
       "legacy_unverified",
     ].includes(attempt.evaluationSource)
   ) {
@@ -213,6 +218,14 @@ function migrateAttemptToV4(
       step?.sampleAnswer ||
       "";
     isSampleAnswer = true;
+  } else if (source === "self_check") {
+    userEvaluation = null;
+    demoEvaluation = undefined;
+    effectiveEvaluation = null;
+    verificationStatus = "self_checked";
+    evaluatedAnswer = rawAttempt.answer;
+    demoSampleAnswer = undefined;
+    isSampleAnswer = false;
   } else {
     // mock_free_ungraded or legacy_unverified: strictly isolate reference demoEvaluation from effective evaluation!
     userEvaluation = null;
@@ -237,6 +250,7 @@ function migrateAttemptToV4(
     evaluatedAnswer,
     demoSampleAnswer,
     isSampleAnswer,
+    usedSampleAnswer: Boolean(rawAttempt.usedSampleAnswer ?? isSampleAnswer),
     evaluationSource: source,
     verificationStatus,
     hintCount: rawAttempt.hintCount ?? (rawAttempt.assisted ? 1 : 0),
@@ -244,66 +258,6 @@ function migrateAttemptToV4(
     demoEvaluation,
     evaluation: effectiveEvaluation,
   };
-}
-
-function deriveSessionVerificationStatus(
-  session: LearningSession,
-  attempts: Attempt[],
-): LearningVerificationStatus {
-  if (attempts.length === 0) return "unlearned";
-  const hasLive = attempts.some((a) => getAttemptSource(a) === "live_user");
-  const allLive =
-    hasLive && attempts.every((a) => getAttemptSource(a) === "live_user");
-  const hasMockSample = attempts.some(
-    (a) => getAttemptSource(a) === "mock_sample",
-  );
-  const last = attempts.at(-1)!;
-  const lastSrc = getAttemptSource(last);
-  const lastEv = getEffectiveEvaluation(last);
-
-  if (allLive) {
-    if (!lastEv) return "ungraded";
-    if (lastEv.passed === null) return "hold";
-    return lastEv.passed ? "passed" : "failed";
-  }
-
-  if (hasLive) {
-    if (session.status === "COMPLETED") {
-      if (session.learningMode === "deep") {
-        const liveTransferPass = attempts.some(
-          (a) =>
-            getAttemptSource(a) === "live_user" &&
-            a.phase === "TRANSFER" &&
-            getEffectiveEvaluation(a)?.passed === true,
-        );
-        if (liveTransferPass) return "passed";
-      }
-      return hasMockSample ? "demo_completed" : "ungraded";
-    }
-    if (lastSrc === "live_user" && lastEv) {
-      return lastEv.passed === null ? "hold" : lastEv.passed ? "passed" : "failed";
-    }
-    return "ungraded";
-  }
-
-  if (hasMockSample) {
-    if (
-      attempts.some(
-        (a) =>
-          getAttemptSource(a) === "mock_sample" &&
-          getEffectiveEvaluation(a)?.passed === null,
-      )
-    ) {
-      return "hold";
-    }
-    if (session.status === "COMPLETED") return "demo_completed";
-    if (lastSrc === "mock_sample" && lastEv) {
-      return lastEv.passed ? "demo_completed" : "failed";
-    }
-    return "ungraded";
-  }
-
-  return "ungraded";
 }
 
 function deriveSessionDemoFlowStatus(session: LearningSession): DemoFlowStatus {
@@ -345,7 +299,7 @@ function parseState(raw: string | null): DemoState | null {
     const validScenario = (id: unknown) =>
       typeof id === "string" && scenarios.some((s) => s.id === id);
     const validConcept = (id: unknown) =>
-      typeof id === "string" && concepts.some((c) => c.id === id);
+      typeof id === "string" && id.trim().length > 0;
     const validScore = (score: unknown) =>
       score === null ||
       (typeof score === "number" &&
@@ -378,9 +332,13 @@ function parseState(raw: string | null): DemoState | null {
         return isValidEvalObject(attempt.evaluation);
       }
 
-      // v4 validation: allow evaluation === null ONLY for ungraded/legacy sources
+      // v4+ validation: allow evaluation === null ONLY for ungraded/self_check/legacy sources
       const src = attempt.evaluationSource;
-      if (src === "mock_free_ungraded" || src === "legacy_unverified") {
+      if (
+        src === "mock_free_ungraded" ||
+        src === "legacy_unverified" ||
+        src === "self_check"
+      ) {
         if (attempt.evaluation !== null && !isValidEvalObject(attempt.evaluation)) {
           return false;
         }
@@ -470,6 +428,7 @@ function parseState(raw: string | null): DemoState | null {
         learningMode: session.learningMode ?? "deep",
         mode: session.mode ?? ("free" as const),
         origin: session.origin ?? ("user" as const),
+        draftUsedSampleAnswer: Boolean(session.draftUsedSampleAnswer),
         demoFlowStatus,
         learningStatus,
         learningVerificationStatus,
@@ -496,6 +455,9 @@ export function readState(): DemoState {
     }
     const value = primary ?? parseState(localStorage.getItem(BACKUP_KEY));
     if (!value) return initialState();
+    if (!isDbDemoConcept(value.selectedConceptId)) {
+      return value;
+    }
     const scenarioConcept = scenarios.find(
       (item) => item.id === value.selectedScenarioId,
     )!.conceptId;

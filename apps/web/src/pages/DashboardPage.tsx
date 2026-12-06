@@ -7,7 +7,7 @@ import {
   formatDate,
   statusName,
 } from "../components/UiPrimitives";
-import { concepts, getConcept, getScenario, scenarios } from "../data/catalog";
+import { getScenario, scenarios } from "../data/catalog";
 import { masterySummary } from "../features/achievements";
 import { progressFor } from "../features/analytics";
 import {
@@ -15,7 +15,14 @@ import {
   sessionSourceSummaryLabel,
 } from "../features/evaluationSource";
 import { buildReviewRecommendations } from "../features/review";
+import { buildTodayStudyRecommendations } from "../features/studyPlan";
 import { useAppNavigate } from "../navigation";
+import {
+  getAllConcepts,
+  getAllSubjects,
+  isDbDemoConcept,
+  resolveConcept,
+} from "../services/workspaceService";
 import type { ScenarioId } from "../types";
 
 const FLAGSHIP_SCENARIO: Record<string, ScenarioId> = {
@@ -34,17 +41,29 @@ function defaultScenarioForConcept(conceptId: string): ScenarioId {
 }
 
 export default function DashboardPage() {
-  const { state, aiMode, start } = useAppContext();
+  const { state, workspace, aiMode, start } = useAppContext();
   const navigate = useAppNavigate();
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string | null>(
     null,
   );
-  const progress = progressFor(state.sessions);
-  const mastery = masterySummary(state.sessions);
+  const [homeSubjectId, setHomeSubjectId] = useState<string>("db");
+  const subjects = getAllSubjects(workspace);
+  const allConcepts = getAllConcepts(workspace);
+  const progress = progressFor(state.sessions, "all", allConcepts);
+  const mastery = masterySummary(state.sessions, allConcepts);
   const reviewList = buildReviewRecommendations(
     state.sessions,
     new Date(),
     aiMode === "live" ? "live" : "all",
+  );
+  const todayRecs = buildTodayStudyRecommendations(
+    state.sessions,
+    workspace,
+    new Date(),
+    aiMode === "live" ? "live" : "all",
+  );
+  const planOrSelfCheckRecs = todayRecs.filter(
+    (r) => r.kind === "study_plan_goal" || r.kind === "self_check_review",
   );
   const topReview = reviewList[0] ?? null;
   const weakConcepts = reviewList.filter(
@@ -56,12 +75,15 @@ export default function DashboardPage() {
   const active = state.sessions.find((s) => s.id === state.activeSessionId);
   const userSessions = state.sessions.filter((s) => s.origin !== "sample");
   const isFirstVisit = userSessions.length === 0;
-  const masteryPercent = Math.round(
-    (mastery.masteredCount / mastery.totalConcepts) * 100,
-  );
+  const masteryPercent = mastery.liveMasteryPercent;
   const selectedMilestone = mastery.milestones.find(
     (m) => m.id === selectedMilestoneId,
   );
+  const activeHomeSubject =
+    subjects.find((s) => s.id === homeSubjectId) ?? subjects[0];
+  const homeConcepts = allConcepts
+    .filter((c) => (c.subjectId ?? "db") === activeHomeSubject.id)
+    .slice(0, 6);
 
   const sourceLabel = (s: (typeof state.sessions)[number]) =>
     sessionSourceSummaryLabel(getSessionSourceSummary(s));
@@ -173,8 +195,11 @@ export default function DashboardPage() {
               <div>
                 <Badge tone="violet">이어서 학습</Badge>
                 <h2>
-                  {getConcept(active.conceptId).title} ·{" "}
-                  {statusName[active.status]}
+                  {resolveConcept(active.conceptId, workspace, {
+                    title: active.conceptTitleSnapshot,
+                    course: active.subjectTitleSnapshot,
+                  }).title}{" "}
+                  · {statusName[active.status]}
                 </h2>
                 <p>
                   작성하던 설명과 단계가 이 브라우저에 저장되어 있어요.
@@ -196,7 +221,7 @@ export default function DashboardPage() {
                   <span className="eyebrow">오늘 복습할 개념</span>
                   <h2>
                     {topReview
-                      ? getConcept(topReview.conceptId).title
+                      ? resolveConcept(topReview.conceptId, workspace).title
                       : "아직 완료된 평가 기록이 없어요"}
                   </h2>
                 </div>
@@ -271,7 +296,9 @@ export default function DashboardPage() {
                   {weakConcepts.slice(0, 2).map((item) => (
                     <li key={`${item.conceptId}-${item.source}`}>
                       <div>
-                        <strong>{getConcept(item.conceptId).title}</strong>
+                        <strong>
+                          {resolveConcept(item.conceptId, workspace).title}
+                        </strong>
                         <small>
                           [{item.source === "live" ? "실제 AI" : "체험용"}]{" "}
                           {item.weakItems.length
@@ -319,16 +346,15 @@ export default function DashboardPage() {
           <div className="growth-meter">
             <div className="growth-meter-head">
               <strong>
-                <Icon name="trophy" size={16} /> 응용 정복{" "}
+                <Icon name="trophy" size={16} /> 실제 AI 응용 검증{" "}
                 <span>
-                  {mastery.masteredCount}/{mastery.totalConcepts}
+                  {mastery.liveMasteredCount}/{mastery.liveSupportedCount}
                 </span>
               </strong>
               <small>
-                {mastery.demoCompletedCount > 0
-                  ? `체험 완료 ${mastery.demoCompletedCount} · `
-                  : ""}
-                실제 AI {masteryPercent}%
+                전체 개념 체험 {mastery.experiencedCount}/{mastery.totalConcepts}{" "}
+                · 실제 AI 지원 범위: 전체 {mastery.totalConcepts}개 중{" "}
+                {mastery.liveSupportedCount}개
               </small>
             </div>
             <div
@@ -377,35 +403,152 @@ export default function DashboardPage() {
         )}
       </section>
 
+      {planOrSelfCheckRecs.length > 0 && (
+        <section
+          className="surface returning-card"
+          aria-label="학습 계획 및 자기점검 추천"
+        >
+          <div className="surface-head">
+            <div>
+              <span className="eyebrow">개인 학습 계획 · 자기점검 (AI 분석과 분리)</span>
+              <h2>오늘의 개인 학습 목표</h2>
+            </div>
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => navigate("/workspace?tab=plans")}
+            >
+              계획 관리 <Icon name="arrow" size={14} />
+            </button>
+          </div>
+          <ul className="weak-inline-list">
+            {planOrSelfCheckRecs.slice(0, 3).map((rec) => {
+              const targetConcept = resolveConcept(rec.conceptId, workspace);
+              const isDb = isDbDemoConcept(targetConcept.id);
+              return (
+                <li key={rec.id}>
+                  <div>
+                    <strong>{rec.conceptTitle}</strong>
+                    <small>
+                      [{rec.basisLabel}] {rec.reasonText}
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() =>
+                      void start(
+                        isDb
+                          ? defaultScenarioForConcept(targetConcept.id)
+                          : "misconception",
+                        targetConcept.id,
+                        isDb ? "guided" : "free",
+                        "deep",
+                        undefined,
+                        undefined,
+                        isDb
+                          ? undefined
+                          : {
+                              subjectId: targetConcept.subjectId,
+                              subjectTitleSnapshot: targetConcept.course,
+                              conceptTitleSnapshot: targetConcept.title,
+                              customQuestionText: targetConcept.explainQuestion,
+                              customTransferQuestionText:
+                                targetConcept.transferQuestion,
+                              sessionEvaluationMode: "self_check",
+                            },
+                      )
+                    }
+                  >
+                    시작 <Icon name="arrow" size={14} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       <section aria-label="지원 개념 바로 시작">
         <div className="section-heading tight">
           <div>
-            <span className="eyebrow">지원 개념 · 데이터베이스</span>
+            <span className="eyebrow">
+              지원 개념 · {activeHomeSubject.name}
+            </span>
             <h2>
               {isFirstVisit
                 ? "바로 시작할 개념을 고르세요"
                 : "새로운 학습 시작"}
             </h2>
           </div>
-          <button
-            type="button"
-            className="text-link"
-            onClick={() => navigate("/learn")}
-          >
-            학습 방식·자료 선택 <Icon name="arrow" size={15} />
-          </button>
+          <div className="home-heading-links">
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => navigate("/workspace")}
+            >
+              나의 학습 공간 ({subjects.length}과목) <Icon name="arrow" size={15} />
+            </button>
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => navigate("/learn")}
+            >
+              학습 방식·자료 선택 <Icon name="arrow" size={15} />
+            </button>
+          </div>
+        </div>
+        <div
+          className="filter-pills subject-filter-pills"
+          role="tablist"
+          aria-label="홈 과목 빠른 전환"
+        >
+          {subjects.map((subj) => (
+            <button
+              key={subj.id}
+              type="button"
+              role="tab"
+              aria-selected={activeHomeSubject.id === subj.id}
+              className={activeHomeSubject.id === subj.id ? "active" : ""}
+              onClick={() => setHomeSubjectId(subj.id)}
+            >
+              {subj.name}
+            </button>
+          ))}
         </div>
         <div className="home-concept-grid">
-          {concepts.map((c) => {
-            const p = progress.find((v) => v.conceptId === c.id)!;
+          {homeConcepts.map((c) => {
+            const p = progress.find((v) => v.conceptId === c.id);
             const mastered = mastery.masteredConceptIds.includes(c.id);
-            const targetScenario = defaultScenarioForConcept(c.id);
+            const isDb = isDbDemoConcept(c.id);
+            const targetScenario = isDb
+              ? defaultScenarioForConcept(c.id)
+              : "misconception";
             return (
               <button
                 type="button"
                 className={`home-concept-card ${mastered ? "mastered" : ""}`}
                 key={c.id}
-                onClick={() => void start(targetScenario, c.id, "guided", "deep")}
+                onClick={() =>
+                  void start(
+                    targetScenario,
+                    c.id,
+                    isDb ? "guided" : "free",
+                    "deep",
+                    undefined,
+                    undefined,
+                    isDb
+                      ? undefined
+                      : {
+                          subjectId: c.subjectId,
+                          subjectTitleSnapshot: c.course,
+                          conceptTitleSnapshot: c.title,
+                          customQuestionText: c.explainQuestion,
+                          customTransferQuestionText: c.transferQuestion,
+                          sessionEvaluationMode: "self_check",
+                        },
+                  )
+                }
               >
                 <div className="home-concept-top">
                   <span className={`concept-icon ${c.accent}`}>{c.code}</span>
@@ -413,28 +556,32 @@ export default function DashboardPage() {
                     tone={
                       mastered
                         ? "green"
-                        : p.status === "교정 필요"
+                        : p?.status === "교정 필요"
                           ? "amber"
-                          : p.status === "판정 보류"
+                          : p?.status === "판정 보류"
                             ? "slate"
                             : "violet"
                     }
                   >
-                    {mastered ? "응용 정복" : p.status}
+                    {mastered ? "응용 정복" : (p?.status ?? "미시작")}
                   </Badge>
                 </div>
                 <strong>{c.title}</strong>
                 <p>{c.description}</p>
                 <div className="home-concept-foot">
                   <small>
-                    {p.liveMastery !== null
-                      ? `실제 AI ${p.liveMastery}%`
-                      : p.mastery !== null
-                        ? `체험 기록 ${p.mastery}%`
-                        : `${c.course} · ${c.unit ?? "기본"}`}
+                    {p && p.liveMastery !== null
+                      ? `실제 AI 설명 ${p.liveMastery}%`
+                      : p && p.mastery !== null
+                        ? `체험 설명 ${p.mastery}%`
+                        : p && p.quickCheckPercent !== null
+                          ? `빠른 확인 ${p.quickCheckPercent}% (전체 미검증)`
+                          : p?.selfCheckAttempts
+                            ? `자기점검 ${p.selfCheckAttempts}회`
+                            : `${c.course} · ${c.unit ?? "기본"}`}
                   </small>
                   <span>
-                    {mastered ? "다시 복습" : "집중 학습"}{" "}
+                    {mastered ? "다시 복습" : isDb ? "집중 학습" : "자기설명"}{" "}
                     <Icon name="arrow" size={14} />
                   </span>
                 </div>
@@ -470,7 +617,12 @@ export default function DashboardPage() {
                   <Icon name="book" />
                 </span>
                 <span>
-                  <strong>{getConcept(s.conceptId).title}</strong>
+                  <strong>
+                    {resolveConcept(s.conceptId, workspace, {
+                      title: s.conceptTitleSnapshot,
+                      course: s.subjectTitleSnapshot,
+                    }).title}
+                  </strong>
                   <small>
                     {sourceLabel(s)} · {getScenario(s.scenarioId).title} ·{" "}
                     {formatDate(s.updatedAt)}

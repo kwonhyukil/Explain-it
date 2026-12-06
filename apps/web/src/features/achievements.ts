@@ -1,16 +1,21 @@
 import type { IconName } from "../components/Icon";
 import { concepts, scenarios } from "../data/catalog";
-import type { LearningSession, ScenarioId } from "../types";
+import { isLiveConceptSupported } from "../data/liveRubrics";
+import type { Concept, LearningSession, ScenarioId } from "../types";
 import {
   areAttemptsScoreComparable,
   canUseForDemoMastery,
   canUseForLearningMastery,
   canUseForLiveAnalytics,
   compareMisconceptionsByCriterion,
+  deriveSessionVerificationStatus,
   getAttemptSource,
   getEffectiveEvaluation,
   getEvaluationScorePercent,
   getSessionSourceSummary,
+  getSessionStageVerification,
+  isIndependentAttempt,
+  isSelfCheckAttempt,
   isUngradedAttempt,
 } from "./evaluationSource";
 
@@ -28,13 +33,21 @@ export interface Milestone {
 
 export interface MasterySummary {
   totalConcepts: number;
-  /** Strictly Live-AI verified unassisted transfer mastery (NEVER includes Mock or ungraded). */
+  /** Concepts that actually support Live AI evaluation (FIX-05: dynamic denominator, never hardcoded). */
+  liveSupportedConceptIds: string[];
+  liveSupportedCount: number;
+  /** Strictly Live-AI verified independent unassisted transfer mastery (NEVER includes Mock, sample-assisted, or ungraded). */
   masteredConceptIds: string[];
   masteredCount: number;
   liveMasteredCount: number;
+  liveMasteryPercent: number;
   /** Mock demo flow completions (kept strictly separate from real mastery). */
   demoCompletedConceptIds: string[];
   demoCompletedCount: number;
+  /** Self-check completions on user/expanded concepts (kept strictly separate from Live AI mastery). */
+  selfCheckedConceptIds: string[];
+  selfCheckedCount: number;
+  experiencedConceptIds: string[];
   experiencedCount: number;
   milestones: Milestone[];
   achievedMilestoneCount: number;
@@ -53,6 +66,10 @@ export interface SessionGrowthSummary {
   isLiveEvaluated: boolean;
   isMixedSource: boolean;
   hasUngradedOnly: boolean;
+  hasSampleAssistedLive: boolean;
+  verificationStatus: import("../types").LearningVerificationStatus;
+  verifiedStages: string[];
+  unverifiedStages: string[];
   isQuickCheck: boolean;
   isTargetedReview: boolean;
   revisedWithHint: boolean;
@@ -70,18 +87,26 @@ export interface SessionGrowthSummary {
   attemptCount: number;
 }
 
-export function masterySummary(sessions: LearningSession[]): MasterySummary {
+export function masterySummary(
+  sessions: LearningSession[],
+  conceptCatalog: Concept[] = concepts,
+): MasterySummary {
   const actual = sessions.filter((s) => s.origin !== "sample");
   const allAttempts = actual.flatMap((s) => s.attempts);
+  const liveSupportedConceptIds = conceptCatalog
+    .filter((c) => isLiveConceptSupported(c.id))
+    .map((c) => c.id);
+  const liveSupportedSet = new Set(liveSupportedConceptIds);
 
-  // Real mastery: ONLY Live AI verified unassisted TRANSFER pass in non-quick-check session.
+  // Real mastery: ONLY Live AI verified independent unassisted TRANSFER pass in non-quick-check session.
   const isLiveTransferMastered = (s: LearningSession) =>
     s.learningMode !== "quick_check" &&
+    liveSupportedSet.has(s.conceptId) &&
     s.attempts.some(
       (a) =>
         a.phase === "TRANSFER" &&
         !a.assisted &&
-        !a.isSampleAnswer &&
+        isIndependentAttempt(a) &&
         canUseForLearningMastery(a),
     );
 
@@ -98,13 +123,21 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
   const demoCompletedSet = new Set(
     actual.filter(isDemoTransferCompleted).map((s) => s.conceptId),
   );
+  const selfCheckedSet = new Set(
+    actual
+      .filter((s) => s.attempts.some((a) => isSelfCheckAttempt(a)))
+      .map((s) => s.conceptId),
+  );
   const experiencedSet = new Set(
     actual.filter((s) => s.attempts.length > 0).map((s) => s.conceptId),
   );
 
-  // Behavior-based: user wrote their own first explanation (auto-filled sample answers do NOT count as independent self-explanation).
+  // Behavior-based: user wrote their own first explanation (auto-filled or sample-assisted answers do NOT count).
   const hasIndependentFirstExplain = allAttempts.some(
-    (a) => a.phase === "EXPLAIN" && !a.isSampleAnswer && a.answer.trim().length > 0,
+    (a) =>
+      a.phase === "EXPLAIN" &&
+      isIndependentAttempt(a) &&
+      a.answer.trim().length > 0,
   );
 
   // Experience-based: completed a full demo learning flow in Mock mode.
@@ -112,16 +145,23 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
     (s) =>
       s.status === "COMPLETED" &&
       s.learningMode !== "quick_check" &&
+      s.attempts.some((a) => getAttemptSource(a) === "mock_sample") &&
       getSessionSourceSummary(s) !== "live_only",
   );
 
-  // Live-verified: resolved a real Live AI misconception criterion (MISCONCEPTION -> MATCH) and passed revision.
+  // Live-verified: independently resolved a real Live AI misconception criterion (MISCONCEPTION -> MATCH) and passed revision.
   const hasRealFixedMisconception = actual.some((session) => {
     const liveExplains = session.attempts.filter(
-      (a) => a.phase === "EXPLAIN" && canUseForLiveAnalytics(a),
+      (a) =>
+        a.phase === "EXPLAIN" &&
+        canUseForLiveAnalytics(a) &&
+        isIndependentAttempt(a),
     );
     const liveRevises = session.attempts.filter(
-      (a) => a.phase === "REVISE" && canUseForLiveAnalytics(a),
+      (a) =>
+        a.phase === "REVISE" &&
+        canUseForLiveAnalytics(a) &&
+        isIndependentAttempt(a),
     );
     for (const before of liveExplains) {
       for (const after of liveRevises) {
@@ -143,18 +183,20 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
     return false;
   });
 
-  // Live-verified: passed TRANSFER independently without hints using Live AI.
+  // Live-verified: passed TRANSFER independently without hints or sample-assistance using Live AI.
   const hasRealUnassistedTransfer = allAttempts.some(
     (a) =>
       a.phase === "TRANSFER" &&
       !a.assisted &&
-      !a.isSampleAnswer &&
+      isIndependentAttempt(a) &&
       canUseForLearningMastery(a),
   );
 
-  // Live-verified: self-assessment within ±15%p of comparable Live AI score.
+  // Live-verified: independent self-assessment within ±15%p of comparable Live AI score.
   const hasRealCalibratedMeta = allAttempts.some((a) => {
-    if (!canUseForLiveAnalytics(a) || a.selfScore === null) return false;
+    if (!canUseForLiveAnalytics(a) || !isIndependentAttempt(a) || a.selfScore === null) {
+      return false;
+    }
     const scorePct = getEvaluationScorePercent(getEffectiveEvaluation(a));
     return scorePct !== null && Math.abs(a.selfScore - scorePct) <= 15;
   });
@@ -208,19 +250,33 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
   ];
 
   const nextConcept =
-    concepts.find((c) => !liveMasteredSet.has(c.id)) ?? concepts[0];
+    conceptCatalog.find((c) => !liveMasteredSet.has(c.id)) ??
+    conceptCatalog[0] ??
+    concepts[0];
   const recommendedScenario =
     scenarios.find((s) => s.conceptId === nextConcept.id && s.id !== "hold") ??
     scenarios.find((s) => s.conceptId === nextConcept.id) ??
     scenarios[0];
 
+  const liveSupportedCount = liveSupportedConceptIds.length;
+  const liveMasteryPercent =
+    liveSupportedCount > 0
+      ? Math.round((liveMasteredSet.size / liveSupportedCount) * 100)
+      : 0;
+
   return {
-    totalConcepts: concepts.length,
+    totalConcepts: conceptCatalog.length,
+    liveSupportedConceptIds,
+    liveSupportedCount,
     masteredConceptIds: [...liveMasteredSet],
     masteredCount: liveMasteredSet.size,
     liveMasteredCount: liveMasteredSet.size,
+    liveMasteryPercent,
     demoCompletedConceptIds: [...demoCompletedSet],
     demoCompletedCount: demoCompletedSet.size,
+    selfCheckedConceptIds: [...selfCheckedSet],
+    selfCheckedCount: selfCheckedSet.size,
+    experiencedConceptIds: [...experiencedSet],
     experiencedCount: experiencedSet.size,
     milestones,
     achievedMilestoneCount: milestones.filter((m) => m.achieved).length,
@@ -326,6 +382,7 @@ export function sessionGrowthSummary(
     (a) =>
       a.phase === "TRANSFER" &&
       !a.assisted &&
+      isIndependentAttempt(a) &&
       canUseForLearningMastery(a),
   );
   const demoTransferPassed = session.attempts.some(
@@ -337,6 +394,11 @@ export function sessionGrowthSummary(
   const latestTransferEval = latestTransfer
     ? getEffectiveEvaluation(latestTransfer)
     : null;
+  const hasSampleAssistedLive = session.attempts.some(
+    (a) => canUseForLiveAnalytics(a) && !isIndependentAttempt(a),
+  );
+  const stageVerification = getSessionStageVerification(session);
+  const verificationStatus = deriveSessionVerificationStatus(session);
 
   return {
     firstScore,
@@ -347,6 +409,10 @@ export function sessionGrowthSummary(
     isLiveEvaluated,
     isMixedSource,
     hasUngradedOnly,
+    hasSampleAssistedLive,
+    verificationStatus,
+    verifiedStages: stageVerification.verifiedStages,
+    unverifiedStages: stageVerification.unverifiedStages,
     isQuickCheck: session.learningMode === "quick_check",
     isTargetedReview: Boolean(
       session.learningMode === "review" &&
@@ -367,6 +433,7 @@ export function sessionGrowthSummary(
     transferPassed:
       latestTransfer !== undefined &&
       getAttemptSource(latestTransfer) === "live_user" &&
+      isIndependentAttempt(latestTransfer) &&
       latestTransferEval?.passed === true,
     attemptCount: session.attempts.length,
   };

@@ -295,3 +295,30 @@
   - 실제 Gemini API 기반 의미 판정 정확도 검증(승인·키 확보 후 실모델 Smoke Test 필요).
   - 현재 근거 카드는 시연용 로컬 `fixture`이며 실제 교수자 승인 PDF 원문·RAG 연동은 P3 향후 범위.
 
+### 2026-12-06 · Explain-It v3.0 학습 콘텐츠 확장 및 개인 맞춤형 학습 서비스 (Phase 0~7)
+
+- 기준 커밋 / 브랜치: `e1db761` / `v21_stabilization_and_content_expansion`
+- 신규 파일:
+  - 데이터·용어 사전: `apps/web/src/data/expandedContent.ts` (4개 기본 과목 + AI Agent·LangGraph 22종·프로그래밍 기초 3종·Spring·객체지향 3종 총 28개 신규 개념, 루브릭, 공식 문서 참고 근거, 3종 질문, 힌트), `apps/web/src/data/termGlossary.ts`
+  - 인프라·서비스: `apps/web/src/infrastructure/materialStore.ts` (IndexedDB 청크 저장소 + 메모리 폴백), `apps/web/src/infrastructure/retrievalInterface.ts` (RAG 확장 인터페이스 경계), `apps/web/src/services/workspaceService.ts`, `apps/web/src/services/documentService.ts` (`pdfjs-dist` 로컬 PDF·텍스트 추출 및 예외/OCR 처리), `apps/web/scripts/copy-cmaps.mjs` (로컬 CMap 168종 오프라인 동기화)
+  - 도메인·UI 기능: `apps/web/src/features/documents/conceptExtractor.ts`, `apps/web/src/features/evidence/localEvidenceSearch.ts`, `apps/web/src/features/evidence/SelfCheckPanel.tsx`, `apps/web/src/features/studyPlan.ts`, `apps/web/src/features/workspace/MaterialManager.tsx`, `apps/web/src/features/workspace/StudyPlanManager.tsx`, `apps/web/src/pages/WorkspacePage.tsx`
+  - 테스트·문서: `apps/web/src/v30_phase0_fixes.test.ts`, `apps/web/src/services/workspaceService.test.ts`, `apps/web/src/services/documentService.test.ts`, `apps/web/src/features/documents/conceptExtractor.test.ts`, `apps/web/src/features/evidence/localEvidenceSearch.test.ts`, `apps/web/src/features/studyPlan.test.ts`, `apps/web/src/v30_content_and_selfcheck.test.ts`, `apps/web/e2e/v30_personal_learning.spec.ts`, `docs/11_V3_PERSONAL_LEARNING.md`
+- 수정 파일:
+  - 도메인·엔진·스토리지·설정: `apps/web/package.json`, `package-lock.json`, `.gitignore`, `apps/web/vite.config.ts`, `apps/web/src/types.ts`, `apps/web/src/data/catalog.ts`, `apps/web/src/features/evaluationSource.ts`, `apps/web/src/features/analytics.ts`, `apps/web/src/features/achievements.ts`, `apps/web/src/features/review.ts`, `apps/web/src/scenarioEngine.ts`, `apps/web/src/storage.ts`, `apps/web/src/services/mockService.ts`, `apps/web/src/services/learningService.ts`
+  - 화면·스타일·E2E·문서: `apps/web/src/main.tsx`, `apps/web/src/App.tsx`, `apps/web/src/appContext.ts`, `apps/web/src/components/Icon.tsx`, `apps/web/src/components/Shell.tsx`, `apps/web/src/components/EvaluationView.tsx`, `apps/web/src/pages/{DashboardPage,LearnPage,SessionPage,HistoryPage,AnalyticsPage}.tsx`, `apps/web/src/theme.css`, `apps/web/e2e/demo.spec.ts`, `README.md`, `tasks/BACKLOG.md`, `tasks/STATUS.md`
+- 구현 요약:
+  - **Phase 0 (`FIX-01~05`)**: Live AI 예시 답변 자동 입력 제한 및 `draftUsedSampleAnswer`/`usedSampleAnswer` 분리 추적, 혼합 세션 8종+ 세분화 검증 상태(`deriveSessionVerificationStatus`, `getSessionStageVerification`), Live 기반 복습의 Mock 모드 불일치 경고(자동 호출 금지), 빠른 확인·전체 설명·항목 복습·응용 점수 완전 분리, 동적 Live AI 지원 분모(`liveMasteredCount/liveSupportedCount`) 적용.
+  - **Phase 1~6**: 개인 학습 공간(`/workspace` 3탭: 내 과목 / 자료 등록·관리 / 학습 계획), 과목·개념 CRUD 및 삭제 영향 안내·스냅샷 참조 무결성, `pdfjs-dist` 기반 로컬 PDF·텍스트 추출 및 5단계 자료 등록(OCR 미지원 안내·손상/암호화/대용량/중복 처리·IndexedDB 분리 저장), 규칙 기반 개념 후보 검토, 4과목 32개 개념 확장(AI Agent·LangGraph 22종 포함), 로컬 키워드·문단 근거 검색 및 RAG 확장 인터페이스, 신규/사용자 개념 자기설명·자기점검 세션 통합, 개인 학습 계획 및 출처 분리 오늘의 추천 구현.
+- 실제 실행 명령 및 결과:
+  - `npm run typecheck`: **PASS** (`tsc -b --noEmit`)
+  - `npm test`: **PASS (107/107)** — 18개 테스트 파일 (기존 v2.1 87건 + Phase 0 5건 + v3.0 신규 15건)
+  - `npm run build` & `npm run check:secrets`: **PASS** (`index` 102.81 kB, `curated-content` 126.49 kB, `vendor-react` 347.92 kB, `Charts` 443.78 kB, `pdf` 444.23 kB, Vite 500 kB 경고 0건, 번들 시크릿 0건)
+  - `apps/api` `.\.venv\Scripts\pytest.exe -v`: **PASS (9/9)**
+  - `EXPLAIN_IT_E2E_PREVIEW=1 npm run test:e2e`: **PASS (58/58)** — Chromium Desktop + Mobile (기존 46건 + Persona A~F 12건, 외부 네트워크 차단 PDF 추출 검증 및 360·390·768·1024·1440px 7개 페이지 가로 넘침 `0px` 포함)
+  - 시각 QA 스크린샷 점검(8장: 데스크톱 홈·과목·자료 후보·학습 계획·자기점검 세션·학습 분석 + 360px 모바일 공간·큰 글씨 홈): 360px `새 과목 추가` 버튼 세로 찌그러짐, `.ws-card` 패딩 누락, 근거 카드 책 아이콘 줄바꿈, 홈 `.growth-meter` 줄바꿈 4건을 육안 점검에서 포착해 수정 후 재빌드·재캡처 확인 완료.
+  - 실제 Gemini API 실모델 Smoke Test: **BLOCKED** (유료 API 키 및 비용 승인 미확보).
+  - 실제 학생 대상 사용성 평가 / 교육 효과 실측: **SKIP** (자동화 Persona 시나리오 검증을 실사용자 평가로 간주하지 않음).
+- 남은 위험 및 다음 작업:
+  - 실제 API 키 승인 후 Live AI 실모델 Smoke Test 수행.
+  - 이미지 스캔 PDF OCR, 의미 기반 Hybrid RAG/Reranker, 선택형 로컬 LLM 어댑터, 계정 동기화는 향후 확장 범위로 유지.
+

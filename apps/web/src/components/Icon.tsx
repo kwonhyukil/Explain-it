@@ -32,6 +32,14 @@ import {
   Volume2,
   VolumeX,
   ALargeSmall,
+  FolderKanban,
+  FileText,
+  Upload,
+  Plus,
+  Trash2,
+  Pencil,
+  Calendar,
+  CheckSquare,
 } from "lucide-react";
 
 const icons = {
@@ -67,6 +75,14 @@ const icons = {
   volume: Volume2,
   volumeOff: VolumeX,
   textSize: ALargeSmall,
+  workspace: FolderKanban,
+  fileText: FileText,
+  upload: Upload,
+  plus: Plus,
+  trash: Trash2,
+  edit: Pencil,
+  calendar: Calendar,
+  checkSquare: CheckSquare,
 };
 
 export type IconName = keyof typeof icons;

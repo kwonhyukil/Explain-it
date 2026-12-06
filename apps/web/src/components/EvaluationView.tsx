@@ -339,8 +339,16 @@ export function EvaluationView({
               </span>
               <h2>{live ? "진단 대상 내 답변" : "진단 대상 예시 답변"}</h2>
             </div>
-            <Badge tone={attempt.assisted ? "amber" : "slate"}>
-              {attempt.assisted ? "힌트 사용" : "도움 없이 작성"}
+            <Badge
+              tone={
+                attempt.usedSampleAnswer || attempt.assisted ? "amber" : "slate"
+              }
+            >
+              {live && attempt.usedSampleAnswer
+                ? "예시 참고 기록 · 독립 성취 제외"
+                : attempt.assisted
+                  ? "힌트 사용"
+                  : "도움 없이 작성"}
             </Badge>
           </div>
           <p className="answer-copy">

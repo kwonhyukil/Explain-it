@@ -1,4 +1,4 @@
-import { canSubmit, currentStep, submit } from "../scenarioEngine";
+import { canSubmit, currentStep, isSelfCheckSession, submit } from "../scenarioEngine";
 import { liveRubricFor } from "../data/liveRubrics";
 import {
   canUseForLiveAnalytics,
@@ -52,7 +52,9 @@ export function createLearningService(getMode: () => AiMode): LearningService {
       const session = state.sessions.find((value) => value.id === sessionId);
       if (!session) throw new Error("학습 기록을 찾을 수 없습니다.");
       const step = currentStep(session);
-      if (getMode() === "mock")
+      // Phase 5: User-authored and expanded curated concepts without verified Live AI service support
+      // ALWAYS run local self-explanation & self-check (NEVER invoke paid external AI or fake AI grading).
+      if (getMode() === "mock" || isSelfCheckSession(session))
         return mockService.submitAnswer(sessionId, answer, selfScore);
 
       const targetScope: RubricScope =

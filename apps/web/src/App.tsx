@@ -13,7 +13,15 @@ import {
 import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
 import { mockService } from "./services/mockService";
-import type { LearningMode, ReviewSessionOptions, ScenarioId } from "./types";
+import { readWorkspaceState } from "./services/workspaceService";
+import type {
+  Attempt,
+  LearningMode,
+  ReviewSessionOptions,
+  ScenarioId,
+  SessionStartContext,
+  WorkspaceState,
+} from "./types";
 
 export default function App() {
   const path = usePath();
@@ -29,6 +37,10 @@ export default function App() {
   const [aiMode, setAiModeState] = useState<AiMode>("mock");
   const [modeSwitchNotice, setModeSwitchNotice] = useState("");
   const [textScale, setTextScale] = useState<TextScale>(() => readTextScale());
+  const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
+    readWorkspaceState(),
+  );
+  const refreshWorkspace = () => setWorkspace(readWorkspaceState());
 
   useEffect(() => {
     applyTextScale(textScale);
@@ -68,6 +80,7 @@ export default function App() {
     learningMode: LearningMode = "deep",
     parentSessionId?: string,
     reviewOptions?: ReviewSessionOptions,
+    context?: SessionStartContext,
   ) => {
     try {
       setError("");
@@ -79,9 +92,24 @@ export default function App() {
         learningMode,
         parentSessionId,
         reviewOptions,
+        context,
       );
       await refresh();
       navigate(`/session/${s.id}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const saveSelfCheck = async (
+    sessionId: string,
+    attemptId: string,
+    items: NonNullable<Attempt["selfCheckItems"]>,
+    note?: string,
+  ) => {
+    try {
+      await mockService.updateSelfCheck?.(sessionId, attemptId, items, note);
+      await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -167,6 +195,8 @@ export default function App() {
 
   const outletContext: AppOutletContext = {
     state,
+    workspace,
+    refreshWorkspace,
     aiMode,
     setAiMode,
     textScale,
@@ -182,6 +212,7 @@ export default function App() {
     reset,
     loadSamples,
     clearSamples,
+    saveSelfCheck,
     action,
   };
 

@@ -11,21 +11,25 @@ import {
   phaseName,
   statusName,
 } from "../components/UiPrimitives";
-import { getConcept, getScenario } from "../data/catalog";
+import { getScenario } from "../data/catalog";
 import {
   filterSessionsBySource,
   isLiveAttempt,
   isUngradedFreeAttempt,
 } from "../features/analytics";
+import { SelfCheckPanel } from "../features/evidence/SelfCheckPanel";
 import {
   attemptMatchesFilter,
   attemptSourceLabel,
   getAttemptSource,
   getEffectiveEvaluation,
   getSessionSourceSummary,
+  isSelfCheckAttempt,
   sessionSourceSummaryLabel,
+  verificationStatusLabel,
 } from "../features/evaluationSource";
 import { useAppNavigate } from "../navigation";
+import { resolveConcept } from "../services/workspaceService";
 import type { DataFilter, LearningMode } from "../types";
 
 const FILTER_TABS: { id: DataFilter; label: string }[] = [
@@ -42,7 +46,7 @@ const MODE_BADGE: Record<LearningMode, string> = {
 };
 
 export default function HistoryPage() {
-  const { state } = useAppContext();
+  const { state, workspace, saveSelfCheck } = useAppContext();
   const navigate = useAppNavigate();
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<DataFilter>("all");
@@ -112,20 +116,26 @@ export default function HistoryPage() {
             const selectedEntry = all.find(
               (item) => item.attempt.id === selected && item.session.id === s.id,
             );
+            const conceptObj = resolveConcept(s.conceptId, workspace, {
+              title: s.conceptTitleSnapshot,
+              course: s.subjectTitleSnapshot,
+              subjectId: s.subjectId,
+            });
             return (
               <div className="history-card" key={s.id}>
                 <div className="history-head">
-                  <span
-                    className={`concept-icon ${getConcept(s.conceptId).accent}`}
-                  >
-                    {getConcept(s.conceptId).code}
+                  <span className={`concept-icon ${conceptObj.accent}`}>
+                    {conceptObj.code}
                   </span>
                   <span>
-                    <strong>{getConcept(s.conceptId).title}</strong>
+                    <strong>{conceptObj.title}</strong>
                     <small>
-                      {sourceTitle} · {MODE_BADGE[s.learningMode ?? "deep"]} ·{" "}
-                      {getScenario(s.scenarioId).title} ·{" "}
-                      {formatDate(s.updatedAt)}
+                      {conceptObj.course} · {sourceTitle} ·{" "}
+                      {MODE_BADGE[s.learningMode ?? "deep"]} ·{" "}
+                      {s.sessionEvaluationMode === "self_check"
+                        ? "자기점검"
+                        : getScenario(s.scenarioId).title}{" "}
+                      · {formatDate(s.updatedAt)}
                     </small>
                   </span>
                   <div className="history-badges">
@@ -151,7 +161,8 @@ export default function HistoryPage() {
                             : "amber"
                       }
                     >
-                      {statusName[s.status]}
+                      {statusName[s.status]} ·{" "}
+                      {verificationStatusLabel(s.learningVerificationStatus)}
                     </Badge>
                   </div>
                   <Button
@@ -165,13 +176,16 @@ export default function HistoryPage() {
                   {visibleAttempts.length ? (
                     visibleAttempts.map((a, i) => {
                       const ungraded = isUngradedFreeAttempt(a);
+                      const isSelf = isSelfCheckAttempt(a);
                       const isLive = isLiveAttempt(a);
                       const ev = getEffectiveEvaluation(a);
-                      const chipScore = ungraded
-                        ? "미검증"
-                        : !ev || ev.total === null
-                          ? "보류"
-                          : `${ev.total}/${ev.maxScore ?? 10}`;
+                      const chipScore = isSelf
+                        ? "자기점검"
+                        : ungraded
+                          ? "미검증"
+                          : !ev || ev.total === null
+                            ? "보류"
+                            : `${ev.total}/${ev.maxScore ?? 10}`;
                       return (
                         <button
                           className={selected === a.id ? "active" : ""}
@@ -184,7 +198,8 @@ export default function HistoryPage() {
                           {isLive
                             ? "실제 AI"
                             : attemptSourceLabel(getAttemptSource(a))}
-                          ){a.assisted ? " · 힌트" : ""}
+                          ){a.usedSampleAnswer && isLive ? " · 예시 참고" : ""}
+                          {a.assisted ? " · 힌트" : ""}
                         </button>
                       );
                     })
@@ -192,16 +207,26 @@ export default function HistoryPage() {
                     <span>이 출처 조건에 해당하는 답변이 없습니다.</span>
                   )}
                 </div>
-                {selectedEntry && (
-                  <EvaluationView
-                    attempt={selectedEntry.attempt}
-                    before={s.attempts.find((item) => item.phase === "EXPLAIN")}
-                    revisionCount={
-                      s.attempts.filter((item) => item.phase === "REVISE")
-                        .length
-                    }
-                  />
-                )}
+                {selectedEntry &&
+                  (isSelfCheckAttempt(selectedEntry.attempt) ? (
+                    <SelfCheckPanel
+                      session={s}
+                      attempt={selectedEntry.attempt}
+                      workspace={workspace}
+                      onSaveSelfCheck={(items, note) =>
+                        saveSelfCheck(s.id, selectedEntry.attempt.id, items, note)
+                      }
+                    />
+                  ) : (
+                    <EvaluationView
+                      attempt={selectedEntry.attempt}
+                      before={s.attempts.find((item) => item.phase === "EXPLAIN")}
+                      revisionCount={
+                        s.attempts.filter((item) => item.phase === "REVISE")
+                          .length
+                      }
+                    />
+                  ))}
               </div>
             );
           })}

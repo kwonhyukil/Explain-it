@@ -17,6 +17,7 @@ import {
   canUseForLiveAnalytics,
   getEffectiveEvaluation,
   getRubricScope,
+  isIndependentAttempt,
 } from "./evaluationSource";
 
 export type ReviewReasonKind =
@@ -102,9 +103,10 @@ function collectSourceAttemptsForConcept(
   for (const session of sessions) {
     if (session.origin === "sample" || session.conceptId !== conceptId) continue;
     for (const attempt of session.attempts) {
+      // FIX-01 & FIX-03: Sample-assisted Live attempts cannot resolve or override independent Live mastery/review state.
       const eligible =
         source === "live"
-          ? canUseForLiveAnalytics(attempt)
+          ? canUseForLiveAnalytics(attempt) && isIndependentAttempt(attempt)
           : canUseForDemoAnalytics(attempt);
       if (!eligible) continue;
       const evaluation = getEffectiveEvaluation(attempt);

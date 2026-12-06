@@ -7,6 +7,24 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.API_PROXY_TARGET || "http://127.0.0.1:8000";
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "curated-content",
+                test: /[\\/]src[\\/]data[\\/](expandedContent|termGlossary|reviewQuestions|fixtures)\.ts$/,
+              },
+              {
+                name: "vendor-react",
+                test: /[\\/]node_modules[\\/](react|react-dom|react-router|@tanstack)[\\/]/,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: {
       proxy: {
         "/api": {

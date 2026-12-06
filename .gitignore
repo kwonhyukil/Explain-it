@@ -16,3 +16,4 @@ debug.log
 .npm-cache/
 .qa/
 .git-local/
+apps/web/public/pdfjs/
