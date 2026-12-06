@@ -52,7 +52,7 @@ export function DocumentStart({
     <section className="surface document-start">
       <div className="surface-head">
         <div>
-          <span className="eyebrow">LECTURE MATERIAL</span>
+          <span className="eyebrow">강의자료</span>
           <h2>강의자료에서 시작하기</h2>
         </div>
         <span className="badge badge-violet">시연용 샘플</span>
@@ -134,7 +134,7 @@ export function DocumentStart({
             src={document.preview}
             alt={`${document.title} 시연용 미리보기`}
           />
-          <small>{document.title} · 로컬 미리보기 fixture</small>
+          <small>{document.title} · 샘플 미리보기 화면</small>
         </div>
       </div>
       {extracted && (

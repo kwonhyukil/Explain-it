@@ -35,7 +35,7 @@ export function BeforeAfter({
     <section className="surface before-after">
       <div className="surface-head">
         <div>
-          <span className="eyebrow">BEFORE / AFTER · GROWTH</span>
+          <span className="eyebrow">교정 전후 비교</span>
           <h2>최초 설명과 수정 설명 비교</h2>
         </div>
         <div className="growth-pills">

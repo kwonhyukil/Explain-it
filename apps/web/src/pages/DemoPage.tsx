@@ -42,9 +42,9 @@ export default function DemoPage() {
   return (
     <>
       <Heading
-        eyebrow="DEMO CONTROL ROOM"
+        eyebrow="시연 제어"
         title="시연 시나리오"
-        detail="원하는 학습 흐름을 바로 시작하고, 로컬 데모 데이터를 초기화할 수 있습니다."
+        detail="원하는 학습 흐름을 바로 시작하고, 이 기기에 저장된 체험 기록을 초기화할 수 있습니다."
       />
       <div className="demo-intro">
         <Icon name="spark" size={25} />
@@ -107,7 +107,7 @@ export default function DemoPage() {
       </div>
       <div className="reset-section">
         <span>
-          <span className="eyebrow">LOCAL DEMO DATA</span>
+          <span className="eyebrow">체험 기록 관리</span>
           <h2>처음부터 다시 시연하기</h2>
           <p>이 브라우저에 저장된 세션, 답변, 진단 기록을 모두 삭제합니다.</p>
         </span>

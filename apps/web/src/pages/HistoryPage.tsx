@@ -25,9 +25,9 @@ export default function HistoryPage() {
   return (
     <>
       <Heading
-        eyebrow="LEARNING ARCHIVE"
+        eyebrow="학습 기록"
         title="학습 기록"
-        detail="작성한 설명과 시나리오 진단을 시간 순서대로 확인하세요."
+        detail="작성한 설명과 진단 결과를 시간 순서대로 다시 볼 수 있어요."
       />
       <div className="history-metrics">
         <span>

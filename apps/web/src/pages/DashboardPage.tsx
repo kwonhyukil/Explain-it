@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
 import {
@@ -30,6 +31,9 @@ function defaultScenarioForConcept(conceptId: string): ScenarioId {
 export default function DashboardPage() {
   const { state, start } = useAppContext();
   const navigate = useAppNavigate();
+  const [selectedMilestoneId, setSelectedMilestoneId] = useState<string | null>(
+    null,
+  );
   const progress = progressFor(state.sessions);
   const mastery = masterySummary(state.sessions);
   const active = state.sessions.find((s) => s.id === state.activeSessionId);
@@ -37,16 +41,19 @@ export default function DashboardPage() {
   const masteryPercent = Math.round(
     (mastery.masteredCount / mastery.totalConcepts) * 100,
   );
+  const selectedMilestone = mastery.milestones.find(
+    (m) => m.id === selectedMilestoneId,
+  );
 
   return (
     <div className="home-stack">
       <section className="hero hero-compact">
         <div className="hero-copy">
           <Badge tone="light">
-            {isFirstVisit ? "✦ 3분 개념 설명 학습" : "✦ 오늘의 추천 학습"}
+            {isFirstVisit ? "✦ 3분 역설명 학습" : "✦ 오늘의 추천 학습"}
           </Badge>
           <h1>
-            설명할 수 있을 때, <em>진짜 내 것이 됩니다.</em>
+            AI에게 답을 묻기 전에, <em>내 말로 설명해 보세요.</em>
           </h1>
           <div className="hero-flow" aria-label="3단계 학습 순서">
             <span>
@@ -90,48 +97,67 @@ export default function DashboardPage() {
       </section>
 
       <section className="growth-strip" aria-label="나의 학습 성장">
-        <div className="growth-meter">
-          <div className="growth-meter-head">
-            <strong>
-              <Icon name="trophy" size={16} /> 개념 정복{" "}
-              <span>
-                {mastery.masteredCount}/{mastery.totalConcepts}
-              </span>
-            </strong>
-            <small>{masteryPercent}%</small>
-          </div>
-          <div
-            className="mastery-mini-bar"
-            role="progressbar"
-            aria-valuenow={masteryPercent}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="개념 정복률"
-          >
-            <i style={{ width: `${masteryPercent}%` }} />
-          </div>
-        </div>
-        <div className="growth-chips" aria-label="학습 성취 배지">
-          <span className="growth-chips-count">
-            성취 {mastery.achievedMilestoneCount}/{mastery.milestones.length}
-          </span>
-          {mastery.milestones.map((m) => (
-            <span
-              key={m.id}
-              className={`milestone-chip ${m.achieved ? "achieved" : ""}`}
-              title={m.achieved ? m.description : m.nextHint}
+        <div className="growth-strip-row">
+          <div className="growth-meter">
+            <div className="growth-meter-head">
+              <strong>
+                <Icon name="trophy" size={16} /> 개념 정복{" "}
+                <span>
+                  {mastery.masteredCount}/{mastery.totalConcepts}
+                </span>
+              </strong>
+              <small>{masteryPercent}%</small>
+            </div>
+            <div
+              className="mastery-mini-bar"
+              role="progressbar"
+              aria-valuenow={masteryPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="개념 정복률"
             >
-              <Icon name={m.achieved ? "check" : m.icon} size={13} />
-              {m.title}
+              <i style={{ width: `${masteryPercent}%` }} />
+            </div>
+          </div>
+          <div className="growth-chips" aria-label="학습 성취 배지">
+            <span className="growth-chips-count">
+              성취 {mastery.achievedMilestoneCount}/{mastery.milestones.length}
             </span>
-          ))}
+            {mastery.milestones.map((m) => (
+              <button
+                type="button"
+                key={m.id}
+                aria-pressed={selectedMilestoneId === m.id}
+                className={`milestone-chip ${m.achieved ? "achieved" : ""} ${selectedMilestoneId === m.id ? "selected" : ""}`}
+                onClick={() =>
+                  setSelectedMilestoneId((prev) => (prev === m.id ? null : m.id))
+                }
+              >
+                <Icon name={m.achieved ? "check" : m.icon} size={14} />
+                {m.title}
+              </button>
+            ))}
+          </div>
         </div>
+        {selectedMilestone && (
+          <div className="milestone-detail" role="status">
+            <strong>
+              {selectedMilestone.title} ·{" "}
+              {selectedMilestone.achieved ? "달성 완료" : "도전 방법"}
+            </strong>
+            <span>
+              {selectedMilestone.achieved
+                ? selectedMilestone.description
+                : selectedMilestone.nextHint}
+            </span>
+          </div>
+        )}
       </section>
 
       <section aria-label="개념 바로 시작">
         <div className="section-heading tight">
           <div>
-            <span className="eyebrow">QUICK START</span>
+            <span className="eyebrow">빠른 시작</span>
             <h2>바로 시작할 개념을 고르세요</h2>
           </div>
           <button
@@ -191,7 +217,7 @@ export default function DashboardPage() {
         <section aria-label="최근 학습 기록">
           <div className="section-heading tight">
             <div>
-              <span className="eyebrow">RECENT</span>
+              <span className="eyebrow">최근 기록</span>
               <h2>최근 학습 기록</h2>
             </div>
             <button

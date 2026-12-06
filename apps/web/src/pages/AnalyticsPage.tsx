@@ -59,18 +59,16 @@ export default function AnalyticsPage() {
   return (
     <>
       <Heading
-        eyebrow="LEARNING ANALYTICS"
+        eyebrow="학습 분석"
         title="나의 학습 분석"
-        detail="예상과 시연 진단의 차이를 살펴보고 다음에 집중할 개념을 찾아보세요."
+        detail="내가 예상한 이해도와 진단 점수의 차이를 살펴보고 집중할 개념을 찾아보세요."
       />
       <div className="caution">
-        <Icon name="info" size={18} /> 모든 점수는 예시 답변의 시연 fixture입니다.
-        샘플 이력과 체험 기록은 아래에서 구분합니다. 실제 학습 효과나 AI
-        정확도를 나타내지 않습니다.
+        <Icon name="info" size={18} /> 체험 모드의 점수는 시연 예시 기준이며, 샘플 이력과 내 체험 기록은 아래에서 구분해 보여줍니다.
       </div>
       <div className="analytics-feature-grid">
         <div className="surface analytics-feature">
-          <span className="eyebrow">FOCUS AREA</span>
+          <span className="eyebrow">집중 추천</span>
           <span className="feature-icon">
             <Icon name="target" size={25} />
           </span>
@@ -90,15 +88,15 @@ export default function AnalyticsPage() {
           </Button>
         </div>
         <div className="surface analytics-feature">
-          <span className="eyebrow">LEARNING MOMENTUM</span>
+          <span className="eyebrow">학습 활동</span>
           <span className="feature-icon teal">
             <Icon name="chart" size={25} />
           </span>
           <h2>나의 학습 활동</h2>
           <strong>{metrics.totalAttempts}개 답변 기록</strong>
           <p>
-            {metrics.completed}개 여정 완료 · {metrics.active}개 진행 중. 로컬
-            기록 기준입니다.
+            {metrics.completed}개 여정 완료 · {metrics.active}개 진행 중. 이
+            기기에 저장된 기록 기준입니다.
           </p>
           <Button kind="secondary" onClick={() => navigate("/history")}>
             기록 살펴보기 <Icon name="arrow" size={16} />
@@ -109,10 +107,10 @@ export default function AnalyticsPage() {
         <section className="surface">
           <div className="surface-head">
             <div>
-              <span className="eyebrow">CONCEPT MAP</span>
+              <span className="eyebrow">개념별 이해도</span>
               <h2>최초 독립 설명 점수</h2>
             </div>
-            <Badge tone="slate">시연 fixture · 미학습 제외</Badge>
+            <Badge tone="slate">시연 예시 · 미학습 제외</Badge>
           </div>
           <div className="chart bar">
             <Suspense fallback={<div className="chart-empty">차트 준비 중</div>}>
@@ -129,7 +127,7 @@ export default function AnalyticsPage() {
         <section className="surface">
           <div className="surface-head">
             <div>
-              <span className="eyebrow">CALIBRATION</span>
+              <span className="eyebrow">예상과 실제 비교</span>
               <h2>자기평가 격차</h2>
             </div>
           </div>
@@ -143,7 +141,7 @@ export default function AnalyticsPage() {
             <div className="chart-empty">
               <Icon name="chart" size={28} />
               <strong>답변을 작성하면 비교가 시작됩니다</strong>
-              <p>자기평가와 시뮬레이션 점수를 나란히 볼 수 있어요.</p>
+              <p>예상한 이해도와 진단 점수를 나란히 볼 수 있어요.</p>
             </div>
           )}
           <p className="legend">
@@ -153,14 +151,14 @@ export default function AnalyticsPage() {
             </span>
             <span>
               <i />
-              시뮬레이션
+              진단 점수
             </span>
           </p>
         </section>
       </div>
       <div className="section-heading">
         <div>
-          <span className="eyebrow">PROGRESS BY CONCEPT</span>
+          <span className="eyebrow">개념별 진행 상태</span>
           <h2>개념별 상태</h2>
         </div>
       </div>
@@ -204,14 +202,17 @@ export default function AnalyticsPage() {
       <section className="surface matrix-section">
         <div className="surface-head">
           <div>
-            <span className="eyebrow">ACID VERIFICATION MATRIX</span>
+            <span className="eyebrow">ACID 단계별 확인표</span>
             <h2>개념별 검증 상태</h2>
           </div>
         </div>
         <p>
-          각 칸은 시연 fixture의 해당 단계 판정입니다. 응용 루브릭에 포함되지
-          않은 특성은 해당 없음으로 표시합니다.
+          각 칸은 단계별 통과 결과입니다. 응용 채점 기준에 포함되지 않은 특성은
+          해당 없음으로 표시합니다.
         </p>
+        <small className="scroll-cue">
+          표가 넓으면 좌우로 밀어 전체를 볼 수 있어요 ↔
+        </small>
         <div className="matrix-scroll">
           <table>
             <thead>

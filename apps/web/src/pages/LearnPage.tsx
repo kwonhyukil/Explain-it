@@ -33,11 +33,11 @@ export default function LearnPage() {
   return (
     <>
       <Heading
-        eyebrow="LEARNING STUDIO"
+        eyebrow="학습 시작"
         title="무엇을 설명해 볼까요?"
         detail={
           aiMode === "live"
-            ? "Live AI 모드에서는 ACID·인덱스 답변이 서버 프록시로 평가됩니다."
+            ? "실제 AI 모드에서는 작성한 ACID·인덱스 설명을 서버 AI가 평가합니다."
             : "원하는 개념이나 샘플 강의자료를 골라 바로 학습을 시작하세요."
         }
       />
@@ -79,7 +79,7 @@ export default function LearnPage() {
           <div>
             <div className="section-heading tight">
               <div>
-                <span className="eyebrow">SELECT CONCEPT</span>
+                <span className="eyebrow">개념 고르기</span>
                 <h2>학습 개념 선택</h2>
               </div>
               <small>
@@ -120,7 +120,7 @@ export default function LearnPage() {
                 <span>
                   <strong>세부 설정</strong>
                   <small>
-                    체험 방식({mode === "guided" ? "Guided Demo" : "Free Experience"}) · 시나리오({getScenario(state.selectedScenarioId).title}) 변경
+                    체험 방식({mode === "guided" ? "예시로 익히기" : "직접 써보기"}) · 시나리오({getScenario(state.selectedScenarioId).title}) 변경
                   </small>
                 </span>
                 <Icon name="chevron" size={16} className="advanced-chevron" />
@@ -138,16 +138,16 @@ export default function LearnPage() {
                       aria-pressed={mode === "guided"}
                       onClick={() => setMode("guided")}
                     >
-                      <strong>Guided Demo · 예시 답변과 고정 진단</strong>
-                      <small>예시 답변 자동 입력으로 3단계 흐름을 빠르게 체험</small>
+                      <strong>예시로 익히기 · 예시 답변 자동 입력</strong>
+                      <small>처음이라면 예시 답변으로 3단계 흐름을 편하게 익혀보세요</small>
                     </button>
                     <button
                       type="button"
                       aria-pressed={mode === "free"}
                       onClick={() => setMode("free")}
                     >
-                      <strong>Free Experience · 자유 입력과 샘플 진단</strong>
-                      <small>내 문장으로 직접 작성 (Live AI 시 실제 평가)</small>
+                      <strong>직접 써보기 · 내 문장으로 자유 입력</strong>
+                      <small>내 말로 직접 설명 작성 (실제 AI 모드 시 바로 채점)</small>
                     </button>
                   </div>
                 </div>
@@ -205,7 +205,7 @@ export default function LearnPage() {
           </div>
 
           <aside className="start-card">
-            <span className="eyebrow">READY TO START</span>
+            <span className="eyebrow">시작 준비</span>
             <h2>선택한 학습 여정</h2>
             <div className="selection">
               <b>01</b>
@@ -240,8 +240,8 @@ export default function LearnPage() {
             <p>
               <Icon name="info" size={15} />{" "}
               {aiMode === "live"
-                ? "Live AI 모드에서는 서버 프록시로 답변을 평가합니다."
-                : "기본 Mock 모드는 시연용 가상 데이터로 흐름을 체험합니다."}
+                ? "실제 AI 모드에서는 서버 AI가 내 설명을 분석합니다."
+                : "체험 모드는 시연용 예시 결과로 학습 흐름을 연습합니다."}
             </p>
           </aside>
         </div>
