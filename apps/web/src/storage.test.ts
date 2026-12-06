@@ -68,7 +68,7 @@ describe("LocalStorage 복원력 및 백업 정책", () => {
     expect(() => writeState(initialState())).toThrow("브라우저 저장 공간이 부족");
   });
 
-  it("v1 출처 미상 레거시 기록을 v3로 마이그레이션하고 legacy_unverified로 표시한다", () => {
+  it("v1 출처 미상 레거시 기록을 v4로 마이그레이션하고 legacy_unverified 및 evaluation null로 분리한다", () => {
     const legacy = createSession("first_success");
     const legacyAttempt = {
       id: "legacy-a1",
@@ -102,13 +102,19 @@ describe("LocalStorage 복원력 및 백업 정책", () => {
     );
 
     const migrated = readState();
-    expect(migrated.version).toBe(3);
+    expect(migrated.version).toBe(4);
     expect(migrated.sessions[0].learningMode).toBe("deep");
     expect(migrated.sessions[0].attempts[0].evaluationSource).toBe(
       "legacy_unverified",
     );
     expect(migrated.sessions[0].attempts[0].verificationStatus).toBe(
       "legacy_unverified",
+    );
+    expect(migrated.sessions[0].attempts[0].userEvaluation).toBeNull();
+    expect(migrated.sessions[0].attempts[0].evaluation).toBeNull();
+    expect(migrated.sessions[0].attempts[0].demoEvaluation?.total).toBe(10);
+    expect(migrated.sessions[0].attempts[0].answer).toBe(
+      "과거 브라우저에서 저장한 자유 입력",
     );
   });
 });

@@ -13,7 +13,7 @@ import {
 import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
 import { mockService } from "./services/mockService";
-import type { LearningMode, ScenarioId } from "./types";
+import type { LearningMode, ReviewSessionOptions, ScenarioId } from "./types";
 
 export default function App() {
   const path = usePath();
@@ -67,6 +67,7 @@ export default function App() {
     mode: "guided" | "free" = "guided",
     learningMode: LearningMode = "deep",
     parentSessionId?: string,
+    reviewOptions?: ReviewSessionOptions,
   ) => {
     try {
       setError("");
@@ -77,6 +78,7 @@ export default function App() {
         mode,
         learningMode,
         parentSessionId,
+        reviewOptions,
       );
       await refresh();
       navigate(`/session/${s.id}`);

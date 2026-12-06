@@ -14,7 +14,15 @@ import {
 } from "../components/UiPrimitives";
 import { getConcept, getScenario, hintsFor } from "../data/catalog";
 import { liveRubricFor } from "../data/liveRubrics";
+import { getReviewQuestionById } from "../data/reviewQuestions";
+import { allCriteriaList } from "../data/rubrics";
 import { masterySummary, sessionGrowthSummary } from "../features/achievements";
+import {
+  getEffectiveEvaluation,
+  getSessionSourceSummary,
+  isUngradedAttempt,
+  sessionSourceSummaryLabel,
+} from "../features/evaluationSource";
 import { buildRevisionCoach } from "../features/followUp";
 import { buildReviewRecommendations } from "../features/review";
 import {
@@ -117,7 +125,18 @@ export default function SessionPage() {
   const step = currentStep(session);
   const attempt = latestAttemptForCurrentStep(session);
   const mastery = masterySummary(state.sessions);
-  const reviews = buildReviewRecommendations(state.sessions);
+  const sessionSource = getSessionSourceSummary(session);
+  const reviewFilter =
+    sessionSource === "live_only"
+      ? ("live" as const)
+      : sessionSource === "mock_only"
+        ? ("mock" as const)
+        : ("all" as const);
+  const reviews = buildReviewRecommendations(
+    state.sessions,
+    new Date(),
+    reviewFilter,
+  );
   const nextReview =
     reviews.find((r) => r.conceptId !== session.conceptId) ?? reviews[0];
   const growth =
@@ -127,7 +146,23 @@ export default function SessionPage() {
   const canListen = supportsSpeechRecognition();
   const learningMode: LearningMode = session.learningMode ?? "deep";
   const isQuickCheck = learningMode === "quick_check";
-  const totalSteps = isQuickCheck ? 1 : scenario.steps.length;
+  const isTargetedReview =
+    learningMode === "review" &&
+    (step?.rubricScope === "targeted_review" ||
+      Boolean(
+        session.reviewQuestionId &&
+          getReviewQuestionById(session.reviewQuestionId),
+      ));
+  const targetedReviewFallback =
+    learningMode === "review" &&
+    !isTargetedReview &&
+    Boolean(session.reviewTargetCriterionIds?.length);
+  const reviewCriterionTitles = (session.reviewTargetCriterionIds ?? []).map(
+    (cid) =>
+      allCriteriaList().find((entry) => entry.criterion.criterionId === cid)
+        ?.criterion.title ?? cid,
+  );
+  const totalSteps = isQuickCheck || isTargetedReview ? 1 : scenario.steps.length;
   const completedSteps =
     session.status === "COMPLETED"
       ? totalSteps
@@ -141,7 +176,10 @@ export default function SessionPage() {
   const liveUnsupportedForStep =
     aiMode === "live" &&
     Boolean(step) &&
-    !liveRubricFor(session.conceptId, step!.phase);
+    !liveRubricFor(session.conceptId, step!.phase, {
+      rubricId: step!.rubricId,
+      scope: step!.rubricScope,
+    });
 
   const previousAttempt =
     step?.phase === "REVISE" ? session.attempts.at(-1) : undefined;
@@ -343,7 +381,7 @@ export default function SessionPage() {
         </div>
       )}
 
-      {!isQuickCheck && (
+      {!isQuickCheck && !isTargetedReview && (
         <div className="stepper">
           {(["EXPLAIN", "REVISE", "TRANSFER"] as Phase[]).map((phase, index) => (
             <div
@@ -398,7 +436,7 @@ export default function SessionPage() {
                 : `${LEARNING_MODE_LABEL[learningMode]} 완주`}
             </Badge>
             <Badge tone="slate">
-              {growth.isLiveEvaluated ? "실제 AI 평가" : "체험 시연 기준"}
+              {sessionSourceSummaryLabel(getSessionSourceSummary(session))}
             </Badge>
           </div>
           <h2>학습 여정을 완료했어요</h2>
@@ -413,16 +451,20 @@ export default function SessionPage() {
               <small>
                 {growth.sameRubricCompared
                   ? "동일 기준 점수 변화"
-                  : "최초 설명 결과"}
+                  : growth.hasUngradedOnly
+                    ? "평가 상태"
+                    : "최초 설명 결과"}
               </small>
               <strong>
-                {growth.sameRubricCompared &&
-                growth.firstScore !== null &&
-                growth.finalScore !== null
-                  ? `${growth.firstScore}/10 → ${growth.finalScore}/10`
-                  : growth.firstScore !== null
-                    ? `${growth.firstScore}/10`
-                    : "완료"}
+                {growth.hasUngradedOnly
+                  ? "미평가"
+                  : growth.sameRubricCompared &&
+                      growth.firstScore !== null &&
+                      growth.finalScore !== null
+                    ? `${growth.firstScore}/${growth.maxScore} → ${growth.finalScore}/${growth.maxScore}`
+                    : growth.firstScore !== null
+                      ? `${growth.firstScore}/${growth.maxScore}`
+                      : "완료"}
               </strong>
               {growth.sameRubricCompared &&
                 growth.delta !== null &&
@@ -430,24 +472,38 @@ export default function SessionPage() {
                   <Badge tone="green">+{growth.delta}점 성장!</Badge>
                 )}
               {!growth.sameRubricCompared && (
-                <span>다른 단계 점수는 단순 합산하지 않아요</span>
+                <span>
+                  {growth.isMixedSource
+                    ? "출처가 다른 평가 점수는 비교하지 않아요"
+                    : growth.hasUngradedOnly
+                      ? "자유 입력 답변은 원문만 저장됐어요"
+                      : "다른 단계 점수는 단순 합산하지 않아요"}
+                </span>
               )}
             </div>
             <div className="completion-stat">
               <small>교정 및 이해 항목</small>
               <strong>
-                {growth.correctedMisconceptions > 0
-                  ? `오개념 ${growth.correctedMisconceptions}건 교정`
-                  : `이해 확인 ${growth.verifiedItems.length}항목`}
+                {growth.hasUngradedOnly
+                  ? "미검증 답변"
+                  : growth.correctedMisconceptions > 0
+                    ? `오개념 ${growth.correctedMisconceptions}건 교정`
+                    : `이해 확인 ${growth.verifiedItems.length}항목`}
               </strong>
               <span>
-                {growth.correctedItems.length > 0
-                  ? `보완: ${growth.correctedItems.slice(0, 2).join(", ")}`
-                  : growth.remainingMisconceptions > 0
-                    ? `미해결 오개념 ${growth.remainingMisconceptions}건 · 교정 필요`
-                    : growth.correctedMisconceptions > 0
-                      ? "스스로 바로잡았어요"
-                      : "오개념 없이 통과"}
+                {growth.hasUngradedOnly
+                  ? "실제 평가 점수·오개념 없음"
+                  : growth.newlyIntroducedMisconceptionItems.length > 0
+                    ? `새 오개념: ${growth.newlyIntroducedMisconceptionItems.slice(0, 2).join(", ")}`
+                    : growth.correctedItems.length > 0
+                      ? `보완: ${growth.correctedItems.slice(0, 2).join(", ")}`
+                      : growth.remainingMisconceptions > 0
+                        ? `미해결 오개념 ${growth.remainingMisconceptions}건 · 교정 필요`
+                        : growth.correctedMisconceptions > 0
+                          ? growth.revisedWithHint
+                            ? "힌트를 참고해 바로잡았어요"
+                            : "도움 없이 바로잡았어요"
+                          : "오개념 없이 통과"}
               </span>
             </div>
             <div className="completion-stat">
@@ -455,14 +511,16 @@ export default function SessionPage() {
               <strong>
                 {growth.isQuickCheck
                   ? "미검증 (빠른 확인)"
-                  : growth.passedTransferUnassisted
-                    ? "도움 없이 통과"
-                    : growth.transferPassed
-                      ? "통과"
-                      : "미검증"}
+                  : growth.isTargetedReview
+                    ? "개별 항목 복습"
+                    : growth.liveTransferPassed
+                      ? "실제 AI 통과"
+                      : growth.demoTransferPassed
+                        ? "체험 흐름 완료"
+                        : "미검증"}
               </strong>
               <span>
-                전체 응용 정복 {mastery.masteredCount}/{mastery.totalConcepts}
+                실제 AI 응용 정복 {mastery.masteredCount}/{mastery.totalConcepts}
               </span>
             </div>
           </div>
@@ -495,6 +553,12 @@ export default function SessionPage() {
                     "guided",
                     "review",
                     nextReview.parentSessionId,
+                    {
+                      targetCriterionIds: nextReview.targetCriterionIds,
+                      reviewQuestionId: nextReview.reviewQuestionId,
+                      basisSource: nextReview.source,
+                      reasonText: nextReview.reasonText,
+                    },
                   )
                 }
               >
@@ -522,37 +586,89 @@ export default function SessionPage() {
                 <Icon name="arrow" size={16} />
               </Button>
             )}
-            <Button kind="ghost" onClick={() => navigate("/analytics")}>
-              학습 분석 보기
-            </Button>
+            {(growth.isQuickCheck || (nextReview && nextReview.isDue)) && (
+              <Button kind="ghost" onClick={() => navigate("/analytics")}>
+                학습 분석 보기
+              </Button>
+            )}
           </div>
           <div className="completed-attempts">
-            {session.attempts.map((a, index) => (
-              <details key={a.id}>
-                <summary>
-                  {index + 1}. {phaseName[a.phase]} ·{" "}
-                  {a.evaluation.total === null
-                    ? "판정 보류"
-                    : `${a.evaluation.total}/10`}
-                </summary>
-                <EvaluationView
-                  attempt={a}
-                  before={session.attempts.find(
-                    (item) => item.phase === "EXPLAIN",
-                  )}
-                  revisionCount={
-                    session.attempts.filter((item) => item.phase === "REVISE")
-                      .length
-                  }
-                />
-              </details>
-            ))}
+            {session.attempts.map((a, index) => {
+              const ev = getEffectiveEvaluation(a);
+              const ungraded = isUngradedAttempt(a);
+              return (
+                <details key={a.id}>
+                  <summary>
+                    {index + 1}. {phaseName[a.phase]} ·{" "}
+                    {ungraded
+                      ? "미검증"
+                      : !ev || ev.total === null
+                        ? "판정 보류"
+                        : `${ev.total}/${ev.maxScore ?? 10}`}
+                  </summary>
+                  <EvaluationView
+                    attempt={a}
+                    before={session.attempts.find(
+                      (item) => item.phase === "EXPLAIN",
+                    )}
+                    revisionCount={
+                      session.attempts.filter((item) => item.phase === "REVISE")
+                        .length
+                    }
+                  />
+                </details>
+              );
+            })}
           </div>
         </div>
       ) : (
         <div className="session-column">
           {session.status === "WAITING_INPUT" && step && (
             <>
+              {learningMode === "review" &&
+                (isTargetedReview || targetedReviewFallback) && (
+                  <section
+                    className="surface targeted-review-banner"
+                    aria-label="맞춤형 복습 안내"
+                  >
+                    <div className="review-rec-head">
+                      <Badge
+                        tone={
+                          session.reviewBasisSource === "live"
+                            ? "green"
+                            : "amber"
+                        }
+                      >
+                        {session.reviewBasisSource === "live"
+                          ? "실제 AI 기준 복습"
+                          : "체험용 복습"}
+                      </Badge>
+                      <Badge tone="violet">
+                        {isTargetedReview
+                          ? "평가 항목별 맞춤형 복습"
+                          : "전체 개념 복습 대체"}
+                      </Badge>
+                    </div>
+                    <p>
+                      <strong>
+                        {getConcept(session.conceptId).title}
+                        {reviewCriterionTitles.length > 0
+                          ? ` · 보충 항목: ${reviewCriterionTitles.join(", ")}`
+                          : ""}
+                      </strong>
+                    </p>
+                    {session.reviewReasonText && (
+                      <small>{session.reviewReasonText}</small>
+                    )}
+                    {targetedReviewFallback && (
+                      <small>
+                        해당 항목의 전용 복습 질문이 아직 등록되지 않아 전체 개념
+                        복습으로 대체 진행합니다.
+                      </small>
+                    )}
+                  </section>
+                )}
+
               <section className="question">
                 <div>
                   <span>질문 {String(session.stepIndex + 1).padStart(2, "0")}</span>
@@ -980,11 +1096,14 @@ export default function SessionPage() {
                       >
                         {isQuickCheck
                           ? "빠른 진단 마치기"
-                          : nextTransition?.kind === "RETRY_SAME_STEP"
-                            ? "다시 설명하기"
-                            : nextTransition?.kind === "ADVANCE"
-                              ? "다음 단계로"
-                              : "여정 마치기"}{" "}
+                          : isTargetedReview &&
+                              nextTransition?.kind === "COMPLETE"
+                            ? "맞춤형 복습 마치기"
+                            : nextTransition?.kind === "RETRY_SAME_STEP"
+                              ? "다시 설명하기"
+                              : nextTransition?.kind === "ADVANCE"
+                                ? "다음 단계로"
+                                : "여정 마치기"}{" "}
                         <Icon name="arrow" size={16} />
                       </Button>
                     </div>

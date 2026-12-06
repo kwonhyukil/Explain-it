@@ -1,34 +1,50 @@
 import { concepts } from "../data/catalog";
+import {
+  attemptMatchesFilter,
+  canUseForDemoAnalytics,
+  canUseForLiveAnalytics,
+  getAttemptSource,
+  getEffectiveEvaluation,
+  getEvaluationScorePercent,
+  getSessionSourceSummary,
+  isHoldAttempt,
+  isUngradedAttempt,
+  sessionMatchesFilter,
+} from "./evaluationSource";
 import type {
   Attempt,
   ConceptProgress,
   DataFilter,
   LearningSession,
+  SessionSourceSummary,
 } from "../types";
 
 export function isLiveAttempt(attempt: Attempt): boolean {
-  return (
-    attempt.evaluationSource === "live_user" ||
-    attempt.evaluation.origin === "live"
-  );
+  return canUseForLiveAnalytics(attempt);
 }
 
 export function isUngradedFreeAttempt(attempt: Attempt): boolean {
-  if (isLiveAttempt(attempt)) return false;
-  return (
-    attempt.evaluationSource === "mock_free_ungraded" ||
-    attempt.evaluationSource === "legacy_unverified" ||
-    attempt.verificationStatus === "ungraded_free" ||
-    attempt.verificationStatus === "legacy_unverified" ||
-    !attempt.isSampleAnswer
-  );
+  return isUngradedAttempt(attempt);
 }
 
+export function sessionSourceSummary(
+  session: LearningSession,
+): SessionSourceSummary {
+  return getSessionSourceSummary(session);
+}
+
+/**
+ * Legacy coarse session classifier preserved for display metadata only.
+ * For mixed sessions, returns `"mixed"`. NEVER use this to decide individual attempt inclusion in stats!
+ */
 export function sessionSourceKind(
   session: LearningSession,
-): "sample" | "live" | "mock" {
-  if (session.origin === "sample") return "sample";
-  if (session.attempts.some(isLiveAttempt)) return "live";
+): "sample" | "live" | "mock" | "mixed" | "ungraded" {
+  const summary = getSessionSourceSummary(session);
+  if (summary === "sample") return "sample";
+  if (summary === "live_only") return "live";
+  if (summary === "mixed") return "mixed";
+  if (summary === "ungraded_only") return "ungraded";
   return "mock";
 }
 
@@ -36,8 +52,27 @@ export function filterSessionsBySource(
   sessions: LearningSession[],
   filter: DataFilter,
 ): LearningSession[] {
-  if (filter === "all") return sessions;
-  return sessions.filter((s) => sessionSourceKind(s) === filter);
+  return sessions.filter((s) => sessionMatchesFilter(s, filter));
+}
+
+export function collectScopedAttempts(
+  sessions: LearningSession[],
+  filter: DataFilter,
+): { session: LearningSession; attempt: Attempt; order: number }[] {
+  const result: { session: LearningSession; attempt: Attempt; order: number }[] = [];
+  let order = 0;
+  for (const session of sessions) {
+    if (filter === "sample" && session.origin !== "sample") continue;
+    if ((filter === "live" || filter === "mock") && session.origin === "sample") {
+      continue;
+    }
+    for (const attempt of session.attempts) {
+      if (attemptMatchesFilter(session, attempt, filter)) {
+        result.push({ session, attempt, order: order++ });
+      }
+    }
+  }
+  return result;
 }
 
 export interface RecurringIssue {
@@ -53,39 +88,45 @@ export function recurringWeaknesses(
   sessions: LearningSession[],
   filter: DataFilter = "all",
 ): RecurringIssue[] {
-  const scoped = filterSessionsBySource(sessions, filter);
+  const entries = collectScopedAttempts(sessions, filter);
   const map = new Map<string, RecurringIssue>();
-  for (const session of scoped) {
-    const kind = sessionSourceKind(session);
-    const basis =
-      kind === "live"
-        ? "live"
-        : kind === "sample"
-          ? "sample"
+  for (const { session, attempt } of entries) {
+    const src = getAttemptSource(attempt);
+    // Ungraded free input and legacy_unverified NEVER produce real or demo weaknesses!
+    if (src !== "live_user" && src !== "mock_sample") continue;
+    const ev = getEffectiveEvaluation(attempt);
+    if (!ev || ev.passed === null) continue;
+
+    const basis: RecurringIssue["basis"] =
+      session.origin === "sample"
+        ? "sample"
+        : src === "live_user"
+          ? "live"
           : "mock_experience";
-    for (const attempt of session.attempts) {
-      if (attempt.evaluation.passed === null) continue;
-      for (const j of attempt.evaluation.judgments) {
-        if (j.verdict !== "MISCONCEPTION" && j.verdict !== "MISSING") continue;
-        const key = `${session.conceptId}:${j.code}:${j.verdict}`;
-        const prev = map.get(key);
-        if (prev) {
-          prev.count += 1;
-          if (basis === "live") prev.basis = "live";
-        } else {
-          map.set(key, {
-            conceptId: session.conceptId,
-            code: j.code,
-            title: j.title,
-            verdict: j.verdict,
-            count: 1,
-            basis,
-          });
-        }
+
+    for (const j of ev.judgments) {
+      if (j.verdict !== "MISCONCEPTION" && j.verdict !== "MISSING") continue;
+      const key = `${session.conceptId}:${basis}:${j.code}:${j.verdict}`;
+      const prev = map.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        map.set(key, {
+          conceptId: session.conceptId,
+          code: j.code,
+          title: j.title,
+          verdict: j.verdict,
+          count: 1,
+          basis,
+        });
       }
     }
   }
   return [...map.values()].sort((a, b) => {
+    if (a.basis !== b.basis) {
+      const rank = { live: 0, mock_experience: 1, sample: 2 };
+      return rank[a.basis] - rank[b.basis];
+    }
     if (a.verdict !== b.verdict) {
       return a.verdict === "MISCONCEPTION" ? -1 : 1;
     }
@@ -93,114 +134,240 @@ export function recurringWeaknesses(
   });
 }
 
+function latestEvaluatedByPhase(
+  attempts: Attempt[],
+  phase: "EXPLAIN" | "REVISE" | "TRANSFER",
+): Attempt | undefined {
+  return attempts
+    .filter((a) => a.phase === phase && getEffectiveEvaluation(a) !== null)
+    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+}
+
 export function progressFor(
   sessions: LearningSession[],
   filter: DataFilter = "all",
 ): ConceptProgress[] {
-  const scoped = filterSessionsBySource(sessions, filter);
+  const scopedEntries = collectScopedAttempts(sessions, filter);
   return concepts.map((concept) => {
-    const liveSessions = scoped.filter(
-      (s) => s.conceptId === concept.id && sessionSourceKind(s) === "live",
-    );
-    const mockExperience = scoped.filter(
-      (s) => s.conceptId === concept.id && sessionSourceKind(s) === "mock",
-    );
-    const samples = scoped.filter(
-      (s) => s.conceptId === concept.id && sessionSourceKind(s) === "sample",
+    const conceptEntries = scopedEntries.filter(
+      (entry) => entry.session.conceptId === concept.id,
     );
 
-    const actual = [...liveSessions, ...mockExperience];
-    const matching = actual.length ? actual : samples;
-    const source: ConceptProgress["source"] = liveSessions.length
-      ? "live"
-      : mockExperience.length
-        ? "experience"
-        : samples.length
-          ? "sample"
-          : "none";
+    const liveEntries = conceptEntries.filter(
+      (entry) =>
+        entry.session.origin !== "sample" && canUseForLiveAnalytics(entry.attempt),
+    );
+    const mockSampleEntries = conceptEntries.filter(
+      (entry) =>
+        entry.session.origin !== "sample" && canUseForDemoAnalytics(entry.attempt),
+    );
+    const ungradedEntries = conceptEntries.filter(
+      (entry) =>
+        entry.session.origin !== "sample" && isUngradedAttempt(entry.attempt),
+    );
+    const sampleEntries = conceptEntries.filter(
+      (entry) =>
+        entry.session.origin === "sample" &&
+        getEffectiveEvaluation(entry.attempt) !== null,
+    );
 
-    const attempts = matching.flatMap((session) => session.attempts);
-    const liveAttempts = liveSessions
-      .flatMap((session) => session.attempts)
-      .filter(isLiveAttempt);
-    const latest = [...matching].sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt),
-    )[0];
+    // Choose pool strictly by provenance priority (never mix Live and Mock attempts into one score!)
+    const activePoolEntries =
+      filter === "live"
+        ? liveEntries
+        : filter === "mock"
+          ? mockSampleEntries
+          : filter === "sample"
+            ? sampleEntries
+            : liveEntries.length > 0
+              ? liveEntries
+              : mockSampleEntries.length > 0
+                ? mockSampleEntries
+                : sampleEntries;
+
+    const source: ConceptProgress["source"] =
+      filter === "live"
+        ? liveEntries.length > 0
+          ? "live"
+          : "none"
+        : filter === "sample"
+          ? sampleEntries.length > 0
+            ? "sample"
+            : "none"
+          : filter === "mock"
+            ? mockSampleEntries.length > 0
+              ? "experience"
+              : ungradedEntries.length > 0
+                ? "unverified"
+                : "none"
+            : liveEntries.length > 0 && mockSampleEntries.length > 0
+              ? "mixed"
+              : liveEntries.length > 0
+                ? "live"
+                : mockSampleEntries.length > 0
+                  ? "experience"
+                  : ungradedEntries.length > 0
+                    ? "unverified"
+                    : sampleEntries.length > 0
+                      ? "sample"
+                      : "none";
+
+    const poolAttempts = activePoolEntries.map((e) => e.attempt);
+    const liveAttempts = liveEntries.map((e) => e.attempt);
+
+    const compareLatest = (
+      a: { attempt: Attempt; order: number },
+      b: { attempt: Attempt; order: number },
+    ) =>
+      b.attempt.submittedAt.localeCompare(a.attempt.submittedAt) ||
+      b.attempt.stepIndex - a.attempt.stepIndex ||
+      (b.attempt.round ?? 0) - (a.attempt.round ?? 0) ||
+      b.order - a.order;
+
+    const latestAttemptEntry = [...activePoolEntries].sort(compareLatest)[0];
+
+    const latestAnyEntry = [...conceptEntries].sort(compareLatest)[0];
 
     let status: ConceptProgress["status"] = "미시작";
-    if (latest) {
-      status =
-        latest.learningStatus === "REVIEW_REQUIRED"
-          ? "판정 보류"
-          : latest.learningStatus === "TRANSFER_PASSED"
-            ? "응용 통과"
-            : latest.learningStatus === "REVISION_PASSED"
-              ? "재설명 통과"
-              : latest.learningStatus === "EXPLANATION_PASSED"
-                ? "설명 통과"
-                : latest.learningStatus === "NEEDS_CORRECTION"
-                  ? "교정 필요"
-                  : latest.status === "REVIEW_REQUIRED"
-                    ? "판정 보류"
-                    : latest.status === "COMPLETED" &&
-                        latest.learningMode !== "quick_check"
-                      ? "응용 통과"
-                      : "학습 중";
+    let verificationStatus: ConceptProgress["verificationStatus"] = "unlearned";
+
+    if (latestAttemptEntry) {
+      const ev = getEffectiveEvaluation(latestAttemptEntry.attempt);
+      const isQuickCheck =
+        latestAttemptEntry.session.learningMode === "quick_check" ||
+        latestAttemptEntry.attempt.rubricScope === "quick_check";
+      const isTargetedReview =
+        latestAttemptEntry.attempt.rubricScope === "targeted_review";
+
+      if (!ev) {
+        status = "미평가";
+        verificationStatus = "ungraded";
+      } else if (ev.passed === null) {
+        status = "판정 보류";
+        verificationStatus = "hold";
+      } else if (ev.passed === false) {
+        status = "교정 필요";
+        verificationStatus = "failed";
+      } else if (
+        latestAttemptEntry.attempt.phase === "TRANSFER" &&
+        !isQuickCheck &&
+        !isTargetedReview
+      ) {
+        status = "응용 통과";
+        verificationStatus =
+          getAttemptSource(latestAttemptEntry.attempt) === "live_user"
+            ? "passed"
+            : "demo_completed";
+      } else if (latestAttemptEntry.attempt.phase === "REVISE") {
+        status = "재설명 통과";
+        verificationStatus =
+          getAttemptSource(latestAttemptEntry.attempt) === "live_user"
+            ? "passed"
+            : "demo_completed";
+      } else {
+        status = "설명 통과";
+        verificationStatus =
+          getAttemptSource(latestAttemptEntry.attempt) === "live_user"
+            ? "passed"
+            : "demo_completed";
+      }
+    } else if (ungradedEntries.length > 0) {
+      status = "미평가";
+      verificationStatus = "ungraded";
     }
 
-    const latestFor = (
-      pool: Attempt[],
-      phase: "EXPLAIN" | "REVISE" | "TRANSFER",
-    ) =>
-      pool
-        .filter((a) => a.phase === phase)
-        .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+    // Separate full explanation vs quick check for mastery scores so quick_check isn't conflated with full explanation if full exists
+    const fullExplainPool = poolAttempts.filter(
+      (a) =>
+        a.phase === "EXPLAIN" &&
+        a.rubricScope !== "quick_check" &&
+        a.rubricScope !== "targeted_review" &&
+        getEffectiveEvaluation(a) !== null,
+    );
+    const explanation =
+      fullExplainPool.sort((a, b) =>
+        b.submittedAt.localeCompare(a.submittedAt),
+      )[0] ?? latestEvaluatedByPhase(poolAttempts, "EXPLAIN");
 
-    const explanation = latestFor(attempts, "EXPLAIN");
-    const liveExplanation = latestFor(liveAttempts, "EXPLAIN");
-    const revision = latestFor(attempts, "REVISE");
-    const transfer = latestFor(attempts, "TRANSFER");
+    const liveFullExplain = liveAttempts.filter(
+      (a) =>
+        a.phase === "EXPLAIN" &&
+        a.rubricScope !== "quick_check" &&
+        a.rubricScope !== "targeted_review" &&
+        getEffectiveEvaluation(a) !== null,
+    );
+    const liveExplanation =
+      liveFullExplain.sort((a, b) =>
+        b.submittedAt.localeCompare(a.submittedAt),
+      )[0] ?? latestEvaluatedByPhase(liveAttempts, "EXPLAIN");
 
-    const explanationScore = explanation?.evaluation.total ?? null;
-    const revisionScore = revision?.evaluation.total ?? null;
-    const transferScore = transfer?.evaluation.total ?? null;
-    const liveMastery =
-      liveExplanation?.evaluation.total !== null &&
-      liveExplanation?.evaluation.total !== undefined
-        ? liveExplanation.evaluation.total * 10
-        : null;
+    const revision = latestEvaluatedByPhase(poolAttempts, "REVISE");
+    const transfer = latestEvaluatedByPhase(poolAttempts, "TRANSFER");
+
+    const explainEval = explanation ? getEffectiveEvaluation(explanation) : null;
+    const liveExplainEval = liveExplanation
+      ? getEffectiveEvaluation(liveExplanation)
+      : null;
+    const reviseEval = revision ? getEffectiveEvaluation(revision) : null;
+    const transferEval = transfer ? getEffectiveEvaluation(transfer) : null;
+
+    const explanationScore = explainEval?.total ?? null;
+    const revisionScore = reviseEval?.total ?? null;
+    const transferScore = transferEval?.total ?? null;
+
+    const masteryPercent = getEvaluationScorePercent(explainEval);
+    const liveMastery = getEvaluationScorePercent(liveExplainEval);
     const selfScore = explanation?.selfScore ?? null;
-    const unresolved = revision?.evaluation.passed ? [] : attempts;
-    const misconceptionCount = unresolved
-      .flatMap((a) => a.evaluation.judgments)
-      .filter((j) => j.verdict === "MISCONCEPTION").length;
-    const missingCoreCount = unresolved
-      .flatMap((a) => a.evaluation.judgments)
-      .filter(
-        (j) =>
-          j.verdict === "MISSING" &&
-          ["R2", "R3", "R4", "R5"].some((code) => j.code.endsWith(code)),
-      ).length;
+
+    // Evaluate unresolved misconceptions/missing from the latest evaluated attempt of the same source pool
+    const latestEval = latestAttemptEntry
+      ? getEffectiveEvaluation(latestAttemptEntry.attempt)
+      : null;
+    const unresolvedJudgments =
+      latestEval && latestEval.passed !== null ? latestEval.judgments : [];
+
+    const misconceptionCount = unresolvedJudgments.filter(
+      (j) => j.verdict === "MISCONCEPTION",
+    ).length;
+    const missingCoreCount = unresolvedJudgments.filter(
+      (j) =>
+        j.verdict === "MISSING" &&
+        ["R2", "R3", "R4", "R5", "Q2", "Q3", "T2", "T3"].some((code) =>
+          j.code.endsWith(code),
+        ),
+    ).length;
+
+    const displayedAttemptCount =
+      filter === "live"
+        ? liveAttempts.length
+        : filter === "sample"
+          ? sampleEntries.length
+          : conceptEntries.length;
 
     return {
       conceptId: concept.id,
       status,
+      verificationStatus,
       source,
-      mastery: explanationScore === null ? null : explanationScore * 10,
+      mastery: masteryPercent,
       liveMastery,
       explanationScore,
       revisionScore,
       transferScore,
       selfScore,
       gap:
-        explanationScore === null || selfScore === null
+        masteryPercent === null || selfScore === null
           ? null
-          : selfScore - explanationScore * 10,
+          : selfScore - masteryPercent,
       misconceptionCount,
       missingCoreCount,
-      attempts: attempts.length,
+      attempts: displayedAttemptCount,
       liveAttempts: liveAttempts.length,
-      lastAt: latest?.updatedAt ?? null,
+      ungradedAttempts: ungradedEntries.length,
+      lastAt:
+        latestAttemptEntry?.attempt.submittedAt ??
+        latestAnyEntry?.attempt.submittedAt ??
+        null,
     };
   });
 }
@@ -209,29 +376,39 @@ export function gapData(
   sessions: LearningSession[],
   filter: DataFilter = "all",
 ) {
-  const scoped = filterSessionsBySource(sessions, filter);
-  return scoped
-    .flatMap((session) =>
-      session.attempts
-        .filter((attempt) => attempt.phase === "EXPLAIN")
-        .map((attempt) => ({
-          id: attempt.id,
-          conceptId: session.conceptId,
-          scenarioId: session.scenarioId,
-          source: sessionSourceKind(session),
-          isLive: isLiveAttempt(attempt),
-          self: attempt.selfScore,
-          evaluated:
-            attempt.evaluation.total === null
-              ? null
-              : attempt.evaluation.total * 10,
-          gap:
-            attempt.evaluation.total === null || attempt.selfScore === null
-              ? null
-              : attempt.selfScore - attempt.evaluation.total * 10,
-          date: attempt.submittedAt,
-        })),
-    )
+  const entries = collectScopedAttempts(sessions, filter);
+  return entries
+    .filter(({ attempt }) => {
+      if (attempt.phase !== "EXPLAIN") return false;
+      const src = getAttemptSource(attempt);
+      // Exclude ungraded free inputs and legacy_unverified from metacognitive gap statistics!
+      if (src !== "live_user" && src !== "mock_sample") return false;
+      return getEffectiveEvaluation(attempt) !== null;
+    })
+    .map(({ session, attempt }) => {
+      const ev = getEffectiveEvaluation(attempt)!;
+      const evaluated = getEvaluationScorePercent(ev);
+      const isLive = getAttemptSource(attempt) === "live_user";
+      return {
+        id: attempt.id,
+        conceptId: session.conceptId,
+        scenarioId: session.scenarioId,
+        source:
+          session.origin === "sample"
+            ? ("sample" as const)
+            : isLive
+              ? ("live" as const)
+              : ("mock" as const),
+        isLive,
+        self: attempt.selfScore,
+        evaluated,
+        gap:
+          evaluated === null || attempt.selfScore === null
+            ? null
+            : attempt.selfScore - evaluated,
+        date: attempt.submittedAt,
+      };
+    })
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -239,31 +416,46 @@ export function summaryMetrics(
   sessions: LearningSession[],
   filter: DataFilter = "all",
 ) {
-  const scoped = filterSessionsBySource(sessions, filter);
-  const completed = scoped.filter(
+  const scopedSessions = filterSessionsBySource(sessions, filter);
+  const scopedEntries = collectScopedAttempts(sessions, filter);
+
+  const completed = scopedSessions.filter(
     (session) => session.status === "COMPLETED",
   ).length;
-  const allAttempts = scoped.flatMap((session) => session.attempts);
-  const totalAttempts = allAttempts.length;
-  const liveScored = allAttempts.filter(
-    (attempt) =>
-      isLiveAttempt(attempt) &&
-      attempt.phase === "EXPLAIN" &&
-      attempt.evaluation.total !== null,
-  );
-  const demoScored = allAttempts.filter(
-    (attempt) =>
-      !isLiveAttempt(attempt) &&
-      attempt.phase === "EXPLAIN" &&
-      attempt.evaluation.total !== null &&
-      !isUngradedFreeAttempt(attempt),
-  );
-  const ungradedFreeCount = allAttempts.filter(isUngradedFreeAttempt).length;
-  const calcAvg = (list: Attempt[]) =>
+  const totalAttempts = scopedEntries.length;
+
+  const liveScored = scopedEntries.filter(({ attempt }) => {
+    if (!canUseForLiveAnalytics(attempt) || attempt.phase !== "EXPLAIN") {
+      return false;
+    }
+    const ev = getEffectiveEvaluation(attempt);
+    return ev !== null && ev.total !== null && !isHoldAttempt(attempt);
+  });
+
+  const demoScored = scopedEntries.filter(({ attempt }) => {
+    if (!canUseForDemoAnalytics(attempt) || attempt.phase !== "EXPLAIN") {
+      return false;
+    }
+    const ev = getEffectiveEvaluation(attempt);
+    return ev !== null && ev.total !== null && !isHoldAttempt(attempt);
+  });
+
+  const ungradedFreeCount = scopedEntries.filter(({ attempt }) =>
+    isUngradedAttempt(attempt),
+  ).length;
+
+  const holdCount = scopedEntries.filter(({ attempt }) =>
+    isHoldAttempt(attempt),
+  ).length;
+
+  const calcAvg = (list: { attempt: Attempt }[]) =>
     list.length
       ? Math.round(
-          list.reduce((sum, attempt) => sum + attempt.evaluation.total! * 10, 0) /
-            list.length,
+          list.reduce(
+            (sum, { attempt }) =>
+              sum + (getEvaluationScorePercent(getEffectiveEvaluation(attempt)) ?? 0),
+            0,
+          ) / list.length,
         )
       : null;
 
@@ -276,8 +468,10 @@ export function summaryMetrics(
     liveAvg,
     demoAvg,
     liveAttemptCount: liveScored.length,
+    demoAttemptCount: demoScored.length,
     ungradedFreeCount,
-    active: scoped.filter(
+    holdCount,
+    active: scopedSessions.filter(
       (session) =>
         session.status === "PAUSED" ||
         session.status === "WAITING_INPUT" ||

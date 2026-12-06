@@ -5,13 +5,18 @@ import { Badge, Button, Heading } from "../components/UiPrimitives";
 import { getConcept } from "../data/catalog";
 import { rubrics } from "../data/rubrics";
 import {
+  collectScopedAttempts,
   filterSessionsBySource,
   gapData,
   progressFor,
   recurringWeaknesses,
   summaryMetrics,
 } from "../features/analytics";
-import { buildReviewRecommendations } from "../features/review";
+import { getEffectiveEvaluation } from "../features/evaluationSource";
+import {
+  buildReviewRecommendations,
+  computeConceptCriterionStates,
+} from "../features/review";
 import { useAppNavigate } from "../navigation";
 import type { Attempt, DataFilter, Phase, ScenarioId } from "../types";
 
@@ -39,10 +44,10 @@ export default function AnalyticsPage() {
   const filteredSessions = filterSessionsBySource(state.sessions, filter);
   const progress = progressFor(state.sessions, filter);
   const metrics = summaryMetrics(state.sessions, filter);
-  const reviews = buildReviewRecommendations(state.sessions);
+  const reviews = buildReviewRecommendations(state.sessions, new Date(), filter);
   const weaknesses = recurringWeaknesses(state.sessions, filter);
 
-  const hasAnyRecord = filteredSessions.some((s) => s.attempts.length > 0);
+  const hasAnyRecord = progress.some((p) => p.attempts > 0);
   const priority = (p: (typeof progress)[number]) =>
     p.status === "판정 보류"
       ? -1
@@ -67,16 +72,17 @@ export default function AnalyticsPage() {
       evaluated: v.evaluated,
     }));
 
-  const acidAttempts = filteredSessions
-    .filter((s) => s.conceptId === "acid")
-    .flatMap((s) => s.attempts);
+  const acidAttempts = collectScopedAttempts(state.sessions, filter)
+    .filter(({ session }) => session.conceptId === "acid")
+    .map(({ attempt }) => attempt)
+    .filter((attempt) => getEffectiveEvaluation(attempt) !== null);
   const lastAcid = (phase: Phase) =>
     [...acidAttempts].reverse().find((a) => a.phase === phase);
   const matrixStatus = (attempt: Attempt | undefined, code: string) => {
     if (!attempt) return "미검증";
-    const verdict = attempt.evaluation.judgments.find(
-      (j) => j.code === code,
-    )?.verdict;
+    const ev = getEffectiveEvaluation(attempt);
+    if (!ev) return "미검증";
+    const verdict = ev.judgments.find((j) => j.code === code)?.verdict;
     return verdict === "MATCH"
       ? "검증 성공"
       : verdict === "HOLD"
@@ -86,11 +92,51 @@ export default function AnalyticsPage() {
           : "해당 없음";
   };
 
+  const acidCriterionStates =
+    filter === "sample"
+      ? new Map()
+      : computeConceptCriterionStates(
+          state.sessions,
+          "acid",
+          filter === "live"
+            ? "live"
+            : filter === "mock"
+              ? "mock_experience"
+              : state.sessions.some(
+                    (s) =>
+                      s.origin !== "sample" &&
+                      s.conceptId === "acid" &&
+                      s.attempts.some(
+                        (a) =>
+                          a.evaluationSource === "live_user" &&
+                          getEffectiveEvaluation(a) !== null,
+                      ),
+                  )
+                ? "live"
+                : "mock_experience",
+        );
+  const reviewCellStatus = (criterionId: string) => {
+    const rec = acidCriterionStates.get(criterionId);
+    if (!rec) return "미검증";
+    if (rec.scope === "targeted_review" && rec.verdict === "MATCH") {
+      return "복습 통과";
+    }
+    if (rec.verdict === "MISCONCEPTION" || rec.verdict === "MISSING") {
+      return "교정 필요";
+    }
+    if (rec.verdict === "HOLD") return "판정 보류";
+    return "미검증";
+  };
+
   const countBy = (f: DataFilter) =>
     filterSessionsBySource(state.sessions, f).length;
 
-  const intervalLabel = (days: number) =>
-    days === 0 ? "당일 재학습 권장" : `${days}일 뒤 복습 권장`;
+  const intervalLabel = (days: number | null) =>
+    days === null
+      ? "보류 · 재평가 필요"
+      : days === 0
+        ? "당일 재학습 권장"
+        : `${days}일 뒤 복습 권장`;
 
   return (
     <>
@@ -187,12 +233,15 @@ export default function AnalyticsPage() {
         {reviews.length > 0 ? (
           <div className="review-rec-list">
             {reviews.map((rec) => (
-              <div className="review-rec-row" key={rec.conceptId}>
+              <div
+                className="review-rec-row"
+                key={`${rec.conceptId}-${rec.source}`}
+              >
                 <div>
                   <div className="review-rec-head">
                     <strong>{getConcept(rec.conceptId).title}</strong>
-                    <Badge tone={rec.basis === "live" ? "green" : "amber"}>
-                      {rec.basis === "live" ? "실제 AI 기준" : "체험용 복습"}
+                    <Badge tone={rec.source === "live" ? "green" : "amber"}>
+                      {rec.source === "live" ? "실제 AI 기준" : "체험용 복습"}
                     </Badge>
                     <Badge tone={rec.isDue ? "violet" : "slate"}>
                       {intervalLabel(rec.intervalDays)}
@@ -209,6 +258,12 @@ export default function AnalyticsPage() {
                       "guided",
                       "review",
                       rec.parentSessionId,
+                      {
+                        targetCriterionIds: rec.targetCriterionIds,
+                        reviewQuestionId: rec.reviewQuestionId,
+                        basisSource: rec.source,
+                        reasonText: rec.reasonText,
+                      },
                     )
                   }
                 >
@@ -219,8 +274,11 @@ export default function AnalyticsPage() {
           </div>
         ) : (
           <p className="review-empty-inline">
-            사용자 체험 기록이 쌓이면 미해결 오개념·핵심 누락·권장 복습일 순으로
-            복습 일정을 안내해 드립니다. (샘플 이력은 자동 제외)
+            {filter === "live"
+              ? "실제 AI 평가 기록이 아직 없어 실제 AI 기준 복습 추천이 없습니다."
+              : filter === "sample"
+                ? "샘플 학습 이력은 실제 취약 개념이나 복습 추천을 생성하지 않습니다."
+                : "평가된 학습 기록이 쌓이면 미해결 오개념·핵심 누락·권장 복습일 순으로 복습 일정을 안내해 드립니다. (샘플 이력·미평가 자유 입력 자동 제외)"}
           </p>
         )}
       </section>
@@ -238,10 +296,25 @@ export default function AnalyticsPage() {
             {weaknesses.slice(0, 5).map((item) => (
               <div
                 className="weakness-row"
-                key={`${item.conceptId}-${item.code}-${item.verdict}`}
+                key={`${item.conceptId}-${item.basis}-${item.code}-${item.verdict}`}
               >
                 <div>
                   <div className="review-rec-head">
+                    <Badge
+                      tone={
+                        item.basis === "live"
+                          ? "green"
+                          : item.basis === "sample"
+                            ? "slate"
+                            : "amber"
+                      }
+                    >
+                      {item.basis === "live"
+                        ? "실제 AI"
+                        : item.basis === "sample"
+                          ? "샘플"
+                          : "체험 예시"}
+                    </Badge>
                     <Badge
                       tone={item.verdict === "MISCONCEPTION" ? "amber" : "slate"}
                     >
@@ -262,10 +335,17 @@ export default function AnalyticsPage() {
                       item.conceptId,
                       "guided",
                       "review",
+                      undefined,
+                      {
+                        targetCriterionIds: [item.code],
+                        basisSource:
+                          item.basis === "live" ? "live" : "mock_experience",
+                        reasonText: `${item.title} (${item.verdict === "MISCONCEPTION" ? "오개념" : "누락"}) 맞춤형 복습`,
+                      },
                     )
                   }
                 >
-                  해당 개념 복습하기 <Icon name="arrow" size={14} />
+                  해당 항목 복습하기 <Icon name="arrow" size={14} />
                 </button>
               </div>
             ))}
@@ -362,11 +442,15 @@ export default function AnalyticsPage() {
               <small>
                 {p.source === "live"
                   ? "실제 AI 평가"
-                  : p.source === "sample"
-                    ? "샘플 이력"
-                    : p.source === "experience"
-                      ? "체험 기록"
-                      : "미학습"}
+                  : p.source === "mixed"
+                    ? "실제 AI · 체험 혼합"
+                    : p.source === "sample"
+                      ? "샘플 이력"
+                      : p.source === "unverified"
+                        ? "미평가 자유 입력"
+                        : p.source === "experience"
+                          ? "체험 기록"
+                          : "미학습"}
               </small>
               <div className="progress-track">
                 <i style={{ width: `${scoreShown ?? 0}%` }} />
@@ -437,11 +521,7 @@ export default function AnalyticsPage() {
                       ? matrixStatus(lastAcid("TRANSFER"), `ACID-T${index + 1}`)
                       : "해당 없음"}
                   </td>
-                  <td>
-                    {acidAttempts.some((a) => a.evaluation.passed === false)
-                      ? "교정 필요"
-                      : "미검증"}
-                  </td>
+                  <td>{reviewCellStatus(criterion.criterionId)}</td>
                 </tr>
               ))}
             </tbody>

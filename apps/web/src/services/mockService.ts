@@ -67,6 +67,7 @@ export const mockService: LearningService = {
     mode: "guided" | "free" = "guided",
     learningMode: LearningSession["learningMode"] = "deep",
     parentSessionId?: string,
+    reviewOptions?: import("../types").ReviewSessionOptions,
   ) {
     const scenario = getScenario(scenarioId);
     if (conceptId && conceptId !== scenario.conceptId)
@@ -77,6 +78,7 @@ export const mockService: LearningService = {
       mode,
       learningMode,
       parentSessionId,
+      reviewOptions,
     );
     updateState((state) => ({
       ...state,

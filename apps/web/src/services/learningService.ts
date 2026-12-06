@@ -1,11 +1,48 @@
 import { canSubmit, currentStep, submit } from "../scenarioEngine";
 import { liveRubricFor } from "../data/liveRubrics";
+import {
+  canUseForLiveAnalytics,
+  getEffectiveEvaluation,
+  getRubricScope,
+} from "../features/evaluationSource";
 import { readState, writeState } from "../storage";
-import type { LearningService } from "../types";
+import type { LearningService, LearningSession, RubricScope } from "../types";
 import { evaluateLive } from "./LiveAIService";
 import { mockService } from "./mockService";
 
 export type AiMode = "mock" | "live";
+
+/**
+ * Counts consecutive unresolved Live AI RETRY attempts for the same concept & rubric scope
+ * AFTER the latest Live AI PASS for that (conceptId, scope).
+ * Previously resolved failures in earlier sessions do NOT penalize new learning (Spec 9.4).
+ */
+export function countConsecutiveLiveRetries(
+  sessions: LearningSession[],
+  conceptId: string,
+  targetScope: RubricScope,
+): number {
+  const liveAttempts = sessions
+    .filter((s) => s.origin !== "sample" && s.conceptId === conceptId)
+    .flatMap((s) => s.attempts)
+    .filter(
+      (a) =>
+        canUseForLiveAnalytics(a) && getRubricScope(a) === targetScope,
+    )
+    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+
+  let retriesSincePass = 0;
+  for (const attempt of liveAttempts) {
+    const ev = getEffectiveEvaluation(attempt);
+    if (!ev || ev.origin !== "live") continue;
+    if (ev.decision === "PASS") {
+      retriesSincePass = 0;
+    } else if (ev.decision === "RETRY") {
+      retriesSincePass += 1;
+    }
+  }
+  return retriesSincePass;
+}
 
 export function createLearningService(getMode: () => AiMode): LearningService {
   return {
@@ -17,30 +54,50 @@ export function createLearningService(getMode: () => AiMode): LearningService {
       const step = currentStep(session);
       if (getMode() === "mock")
         return mockService.submitAnswer(sessionId, answer, selfScore);
-      if (!step || !liveRubricFor(session.conceptId, step.phase))
+
+      const targetScope: RubricScope =
+        step?.rubricScope ??
+        (session.learningMode === "quick_check"
+          ? "quick_check"
+          : step?.phase === "TRANSFER"
+            ? "transfer"
+            : "full_explanation");
+
+      if (
+        !step ||
+        !liveRubricFor(session.conceptId, step.phase, {
+          rubricId: step.rubricId,
+          scope: targetScope,
+        })
+      ) {
         throw new Error(
           "이 단계는 Live AI 지원 대상이 아닙니다. Mock 모드로 전환해 주세요.",
         );
+      }
       if (!canSubmit(session) || !answer.trim())
         throw new Error("현재 답변을 제출할 수 없습니다.");
-      const priorRetries = state.sessions
-        .filter(
-          (value) =>
-            value.conceptId === session.conceptId && value.origin !== "sample",
-        )
-        .flatMap((value) => value.attempts)
-        .filter(
-          (value) =>
-            value.evaluation.origin === "live" &&
-            value.evaluation.decision === "RETRY",
-        ).length;
+
+      const priorRetries = countConsecutiveLiveRetries(
+        state.sessions,
+        session.conceptId,
+        targetScope,
+      );
+
       const evaluation = await evaluateLive(
         session.conceptId,
         step.phase,
         answer,
         selfScore,
         priorRetries + 1,
+        undefined,
+        {
+          question: step.question,
+          questionId: step.questionId,
+          rubricId: step.rubricId,
+          rubricScope: targetScope,
+        },
       );
+
       const latest = readState();
       const index = latest.sessions.findIndex(
         (value) => value.id === sessionId,

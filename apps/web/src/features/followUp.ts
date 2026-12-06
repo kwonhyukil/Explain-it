@@ -1,10 +1,12 @@
 import type { Attempt } from "../types";
+import { getFlowEvaluation, isUngradedAttempt } from "./evaluationSource";
 
 export interface RevisionCoach {
   misconceptions: { code: string; title: string; reason: string }[];
   missing: { code: string; title: string }[];
   followUpQuestion: string;
   liveHint?: string;
+  isReferenceOnly: boolean;
 }
 
 const FOLLOW_UP_BY_CODE: Record<string, string> = {
@@ -18,6 +20,10 @@ const FOLLOW_UP_BY_CODE: Record<string, string> = {
     "방금 진단에서 '격리성'을 다른 성질과 헷갈리셨어요. 두 사람이 동시에 같은 계좌나 좌석을 건드릴 때 격리성은 어떤 문제를 막아줄까요?",
   "ACID-R5":
     "이체가 확정(저장)된 직후 서버 전원이 꺼져도 결과가 사라지지 않게 지키는 성질은 무엇인가요?",
+  "ACID-Q2":
+    "출금만 성공하고 입금이 실패한 상황에서, 출금을 그대로 두지 않고 전체를 취소해야 하는 이유를 설명해 볼까요?",
+  "ACID-Q3":
+    "부분 완료를 허용했을 때 데이터에 어떤 문제가 생기며 원자성이 이를 어떻게 막는지 설명해 볼까요?",
   "ACID-T2":
     "주문만 저장되고 재고 차감이 실패한 상황에서, 부분 완료를 그대로 두면 어떤 문제가 생기고 어떻게 되돌려야 할까요?",
   "ACID-T3":
@@ -46,12 +52,28 @@ const FOLLOW_UP_BY_CODE: Record<string, string> = {
     "격리성이 동시에 실행되는 두 작업 사이의 간섭을 어떻게 막아주는지 쉽게 풀어 설명해 볼까요?",
 };
 
+export function followUpQuestionForCriterion(
+  code: string,
+  title: string,
+  verdict: "MISCONCEPTION" | "MISSING" = "MISSING",
+): string {
+  return (
+    FOLLOW_UP_BY_CODE[code] ??
+    (verdict === "MISCONCEPTION"
+      ? `방금 진단에서 '${title}' 부분에 오개념이 있었어요. 이 개념의 핵심 역할을 쉬운 예와 함께 다시 설명해 볼까요?`
+      : `'${title}' 내용이 빠져 있었어요. 이 부분이 왜 필요한지 한두 문장으로 덧붙여 설명해 볼까요?`)
+  );
+}
+
 export function buildRevisionCoach(
   previousAttempt: Attempt | undefined,
 ): RevisionCoach | null {
   if (!previousAttempt) return null;
 
-  const judgments = previousAttempt.evaluation.judgments;
+  const ev = getFlowEvaluation(previousAttempt);
+  if (!ev) return null;
+
+  const judgments = ev.judgments;
   const misconceptions = judgments
     .filter((j) => j.verdict === "MISCONCEPTION")
     .map((j) => ({ code: j.code, title: j.title, reason: j.reason }));
@@ -62,18 +84,18 @@ export function buildRevisionCoach(
   if (!misconceptions.length && !missing.length) return null;
 
   const primary = misconceptions[0] ?? missing[0];
-  const liveHint = previousAttempt.evaluation.hintForNextStep?.trim() || undefined;
-
-  const followUpQuestion =
-    FOLLOW_UP_BY_CODE[primary.code] ??
-    (misconceptions.length > 0
-      ? `방금 진단에서 '${primary.title}' 부분에 오개념이 있었어요. 이 개념의 핵심 역할을 쉬운 예와 함께 다시 설명해 볼까요?`
-      : `'${primary.title}' 내용이 빠져 있었어요. 이 부분이 왜 필요한지 한두 문장으로 덧붙여 설명해 볼까요?`);
+  const liveHint = ev.hintForNextStep?.trim() || undefined;
+  const followUpQuestion = followUpQuestionForCriterion(
+    primary.code,
+    primary.title,
+    misconceptions.length > 0 ? "MISCONCEPTION" : "MISSING",
+  );
 
   return {
     misconceptions,
     missing,
     followUpQuestion,
     liveHint,
+    isReferenceOnly: isUngradedAttempt(previousAttempt),
   };
 }

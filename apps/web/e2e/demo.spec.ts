@@ -191,34 +191,37 @@ test("외부 네트워크를 차단해도 샘플 학습 흐름이 동작한다",
   expect(blocked).toBe(0);
 });
 
-test("초보자 온보딩, 빠른 자기평가, 맞춤형 꼬리 질문, 완료 성과 요약 및 마일스톤 해금 흐름", async ({ page }) => {
+test("초보자 온보딩, 빠른 자기평가, 맞춤형 꼬리 질문, 완료 성과 요약 및 체험·실제 성취 분리 흐름", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".hero-flow").getByText("내 말로 설명")).toBeVisible();
   await expect(page.getByText("성취 0/5")).toBeVisible();
   await page.getByRole("button", { name: "첫 목소리" }).click();
-  await expect(page.locator(".milestone-detail")).toContainText("첫 설명을 제출");
+  await expect(page.locator(".milestone-detail")).toContainText("첫 설명을 작성");
   await page.getByRole("button", { name: /ACID 트랜잭션/ }).click();
   await page.getByRole("button", { name: /어느 정도/ }).click();
   await expect(page.locator(".confidence-score")).toContainText("70%");
-  await page.getByRole("textbox", { name: "나의 설명" }).fill("원자성과 격리성을 처음 설명해 봅니다.");
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
   await page.getByRole("textbox", { name: "나의 설명" }).press("Control+Enter");
   await expect(page.getByText("다시 설명해 볼까요?")).toBeVisible();
   await expect(page.getByText(/데모용 근거 예시/).first()).toBeVisible();
   await page.getByRole("button", { name: /다음 단계로/ }).click();
   await expect(page.locator(".revision-coach")).toContainText("맞춤형 꼬리 질문");
   await expect(page.locator(".revision-coach")).toContainText("격리성");
-  await page.getByRole("textbox", { name: "나의 설명" }).fill("원자성과 격리성의 차이를 근거와 함께 수정했습니다.");
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByText("+6점 성장")).toBeVisible();
   await page.getByRole("button", { name: /다음 단계로/ }).click();
-  await page.getByRole("textbox", { name: "나의 설명" }).fill("부분 처리된 예약을 취소하고 원자성과 일관성을 지킵니다.");
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await page.getByRole("button", { name: /여정 마치기/ }).click();
   await expect(page.getByText("4/10 → 10/10")).toBeVisible();
   await expect(page.getByText("+6점 성장!")).toBeVisible();
+  await expect(page.getByText("체험 흐름 완료")).toBeVisible();
   await page.goto("/");
-  await expect(page.getByText("성취 3/5")).toBeVisible();
-  await expect(page.locator(".milestone-chip.achieved")).toHaveCount(3);
+  // 체험 예시 완주는 '체험 흐름 완주' 성취 1개만 달성하며 실제 AI 응용 정복(0/4)이나 실제 AI 배지에 합산되지 않는다
+  await expect(page.getByText("성취 1/5")).toBeVisible();
+  await expect(page.locator(".milestone-chip.achieved")).toHaveCount(1);
+  await expect(page.getByText("응용 정복 0/4")).toBeVisible();
   await expect(page.getByText("최근 학습 기록")).toBeVisible();
 });
 
@@ -237,7 +240,8 @@ test("큰 글씨 모드가 유지되고 360px 모바일에서도 가로 넘침�
   }
 });
 
-test("빠른 이해도 확인은 자유 입력을 미검증으로 구분하고 재방문 홈에 복습을 추천한다", async ({ page }) => {
+test("빠른 이해도 확인 전용 루브릭, 미검증 자유 입력 복습 제외 및 평가 항목별 맞춤형 복습 흐름", async ({ page }) => {
+  // 1. 빠른 이해도 확인에서 자유 입력은 미검증으로 구분되고 취약 개념·복습 추천을 생성하지 않는다
   await page.goto("/");
   await expect(page.getByText("이해했다고 생각한 개념")).toBeVisible();
   await page.getByRole("button", { name: /빠른 이해도 확인/ }).click();
@@ -246,14 +250,33 @@ test("빠른 이해도 확인은 자유 입력을 미검증으로 구분하고 �
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByText("미검증 · 실제 평가 없음")).toBeVisible();
   await expect(page.getByText("정확하게 설명한 개념")).toBeVisible();
+  // 빠른 확인 전용 3항목 루브릭(DEMO-ACID-QUICK-R1)이 적용되며 격리성·지속성이 포함되지 않는다
+  await expect(page.locator(".rubric-foot")).toContainText("DEMO-ACID-QUICK-R1");
+  await expect(page.locator(".judgments")).not.toContainText("Durability · 지속성");
   await expect(page.getByRole("button", { name: "집중 학습으로 이어가기" })).toBeVisible();
   await page.getByRole("button", { name: /빠른 진단 마치기/ }).click();
   await expect(page.getByText("미검증 (빠른 확인)")).toBeVisible();
 
   await page.goto("/");
-  await expect(page.getByText("오늘 복습할 개념")).toBeVisible();
-  await expect(page.getByText("체험용 복습")).toBeVisible();
+  await expect(page.getByText("아직 완료된 평가 기록이 없어요")).toBeVisible();
   await expect(page.getByText("응용 정복 0/4")).toBeVisible();
+
+  // 2. 사전 등록 예시 답변으로 빠른 확인 진행 시 체험용 복습이 생성되고 평가 항목별 맞춤형 복습 질문으로 진입한다
+  await page.goto("/learn?mode=quick_check");
+  await page.getByRole("button", { name: /이 여정 시작하기/ }).click();
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
+  await page.getByRole("button", { name: /설명 제출하기/ }).click();
+  await page.getByRole("button", { name: /빠른 진단 마치기/ }).click();
+
+  await page.goto("/");
+  await expect(page.getByText("오늘 복습할 개념")).toBeVisible();
+  await expect(page.getByText("체험용 복습", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /이 개념 복습하기/ }).click();
+  await expect(page.locator(".targeted-review-banner")).toContainText("평가 항목별 맞춤형 복습");
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
+  await page.getByRole("button", { name: /설명 제출하기/ }).click();
+  await page.getByRole("button", { name: /맞춤형 복습 마치기/ }).click();
+  await expect(page.getByText("개별 항목 복습")).toBeVisible();
 
   await page.goto("/analytics");
   await expect(page.getByText("다음 복습 권장 개념")).toBeVisible();
@@ -267,7 +290,7 @@ test("빠른 이해도 확인은 자유 입력을 미검증으로 구분하고 �
 test("주요 반응형 폭(360·390·768·1024·1440px)에서 가로 넘침이 없다", async ({ page }) => {
   for (const width of [360, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 820 });
-    for (const path of ["/", "/learn", "/analytics", "/guide"]) {
+    for (const path of ["/", "/learn", "/history", "/analytics", "/instructor", "/guide"]) {
       await page.goto(path);
       await expect(page.locator("main")).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);

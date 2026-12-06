@@ -1,15 +1,26 @@
 import { expect, test } from "@playwright/test";
 
-test("체험 모드 기본값과 교수자 리포트의 로컬 오개념 반영", async ({ page }) => {
+test("체험 모드 기본값: 미평가 자유 입력은 제외하고 평가된 체험 예시 오개념만 교수자 리포트에 반영한다", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "체험 모드", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /학습 시작하기/ }).click();
-  await page.getByRole("textbox", { name: "나의 설명" }).fill("원자성과 격리성을 설명합니다.");
+  // 1. 자유 입력(미평가)은 교수자 리포트 평균·참여 수에서 제외되어야 한다 (TC-11)
+  await page.getByRole("textbox", { name: "나의 설명" }).fill("미평가 자유 입력 답변입니다.");
+  await page.getByRole("button", { name: /설명 제출하기/ }).click();
+  await expect(page.getByText("미검증 · 실제 평가 없음")).toBeVisible();
+  await page.goto("/instructor");
+  await expect(page.getByText("29명", { exact: true })).toBeVisible();
+  await expect(page.getByText(/미평가 1건 제외/)).toBeVisible();
+
+  // 2. 사전 등록 예시 답변(mock_sample)은 시연 합산 기록으로 반영되며 출처가 표시된다
+  await page.goto("/demo");
+  await page.locator(".demo-card").filter({ hasText: "오개념 탐지와 교정" }).getByRole("button", { name: /시작/ }).click();
+  await page.getByRole("button", { name: "이 단계의 예시 답변 자동 입력" }).click();
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByText("다시 설명해 볼까요?")).toBeVisible();
   await page.goto("/instructor");
-  await expect(page.getByText("30명")).toBeVisible();
-  await expect(page.getByText("가상 29명 + 내 기록 1명")).toBeVisible();
+  await expect(page.getByText("30명", { exact: true })).toBeVisible();
+  await expect(page.getByText(/가상 29명 \+ 내 기록 1명/)).toBeVisible();
   await expect(page.getByText("Isolation · 격리성", { exact: true })).toBeVisible();
 });
 

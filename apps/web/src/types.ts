@@ -1,7 +1,15 @@
 export type Phase = "EXPLAIN" | "REVISE" | "TRANSFER";
 export type Verdict = "MATCH" | "MISSING" | "MISCONCEPTION" | "HOLD";
-export type MetacognitiveRisk = "OVERCONFIDENT" | "CALIBRATED" | "UNDERCONFIDENT";
+export type MetacognitiveRisk =
+  | "OVERCONFIDENT"
+  | "CALIBRATED"
+  | "UNDERCONFIDENT";
 export type LearningMode = "quick_check" | "deep" | "review";
+export type RubricScope =
+  | "quick_check"
+  | "full_explanation"
+  | "transfer"
+  | "targeted_review";
 export type EvaluationSource =
   | "live_user"
   | "mock_sample"
@@ -13,6 +21,27 @@ export type VerificationStatus =
   | "ungraded_free"
   | "hold"
   | "legacy_unverified";
+export type LearningVerificationStatus =
+  | "unlearned"
+  | "ungraded"
+  | "hold"
+  | "passed"
+  | "failed"
+  | "demo_completed";
+export type DemoFlowStatus =
+  | "NOT_STARTED"
+  | "NEEDS_CORRECTION"
+  | "EXPLANATION_PASSED"
+  | "REVISION_PASSED"
+  | "TRANSFER_PASSED"
+  | "REVIEW_REQUIRED";
+export type SessionSourceSummary =
+  | "live_only"
+  | "mock_only"
+  | "mixed"
+  | "ungraded_only"
+  | "sample"
+  | "empty";
 export type DataFilter = "all" | "live" | "mock" | "sample";
 export type SessionStatus =
   | "WAITING_INPUT"
@@ -37,6 +66,7 @@ export interface Concept {
   course: string;
   unit?: string;
   quickQuestion?: string;
+  quickQuestionId?: string;
   description: string;
   accent: string;
 }
@@ -62,9 +92,45 @@ export interface Criterion {
   title: string;
   description: string;
   maxScore: number;
+  weight?: number;
   isCore: boolean;
   evidenceIds: string[];
   partialScoreRule: string;
+}
+
+export interface RubricDefinition {
+  id: string;
+  conceptId: string;
+  scope: RubricScope;
+  version: string;
+  maxScore: number;
+  passThreshold: number;
+  criteria: Criterion[];
+}
+
+export interface LearningQuestion {
+  id: string;
+  conceptId: string;
+  scope: RubricScope;
+  phase: Phase;
+  question: string;
+  rubricId: string;
+  targetCriterionIds: string[];
+  sampleAnswerId?: string;
+}
+
+export interface ReviewQuestion {
+  id: string;
+  conceptId: string;
+  targetCriterionIds: string[];
+  question: string;
+  rubricId: string;
+  difficulty: "basic" | "intermediate" | "transfer";
+  approvedEvidenceIds: string[];
+  evidenceKind: "fixture" | "verified";
+  sampleAnswerId?: string;
+  sampleAnswer?: string;
+  evaluationKey?: string;
 }
 
 export interface Judgment {
@@ -73,6 +139,8 @@ export interface Judgment {
   criterionId: string;
   verdict: Verdict;
   score: number | null;
+  maxScore?: number;
+  weight?: number;
   reason: string;
   evidence: Evidence[];
   highlight?: string;
@@ -82,7 +150,11 @@ export interface Judgment {
 export interface BaseEvaluation {
   id: string;
   phase: Phase;
+  rubricId?: string;
+  rubricScope?: RubricScope;
   rubricVersion: string;
+  maxScore?: number;
+  scorePercent?: number | null;
   total: number | null;
   passed: boolean | null;
   judgments: Judgment[];
@@ -115,6 +187,8 @@ export type Evaluation = MockEvaluation | LiveEvaluation;
 export interface ScenarioStep {
   questionId?: string;
   rubricId?: string;
+  rubricScope?: RubricScope;
+  targetCriterionIds?: string[];
   phase: Phase;
   question: string;
   sampleAnswer?: string;
@@ -138,18 +212,39 @@ export interface Attempt {
   stepIndex: number;
   round?: number;
   phase: Phase;
+  questionId?: string;
+  rubricId?: string;
+  rubricScope?: RubricScope;
+  targetCriterionIds?: string[];
   question: string;
   answer: string;
   selfScore: number | null;
   evaluatedAnswer: string;
+  demoSampleAnswer?: string;
   isSampleAnswer: boolean;
-  evaluationSource?: EvaluationSource;
-  rubricId?: string;
-  verificationStatus?: VerificationStatus;
+  evaluationSource: EvaluationSource;
+  verificationStatus: VerificationStatus;
   assisted: boolean;
   hintCount?: number;
   submittedAt: string;
-  evaluation: Evaluation;
+  /** Actual Live AI evaluation of the user's own answer (null unless evaluationSource === "live_user"). */
+  userEvaluation: LiveEvaluation | null;
+  /** Demo/simulation evaluation for mock sample answers or reference-only display on ungraded free input. */
+  demoEvaluation?: MockEvaluation;
+  /**
+   * Effective evaluation for analytics/scoring of this attempt's source:
+   * - live_user: equals userEvaluation
+   * - mock_sample: equals demoEvaluation
+   * - mock_free_ungraded / legacy_unverified: null (NEVER attaches demo evaluation as user score!)
+   */
+  evaluation: Evaluation | null;
+}
+
+export interface ReviewSessionOptions {
+  targetCriterionIds?: string[];
+  reviewQuestionId?: string;
+  basisSource?: "live" | "mock_experience";
+  reasonText?: string;
 }
 
 export interface LearningSession {
@@ -158,6 +253,10 @@ export interface LearningSession {
   conceptId: string;
   learningMode?: LearningMode;
   parentSessionId?: string;
+  reviewTargetCriterionIds?: string[];
+  reviewQuestionId?: string;
+  reviewBasisSource?: "live" | "mock_experience";
+  reviewReasonText?: string;
   stepIndex: number;
   stepRound?: number;
   status: SessionStatus;
@@ -166,14 +265,16 @@ export interface LearningSession {
   selfScore: number | null;
   mode?: "guided" | "free";
   origin?: "sample" | "user";
-  learningStatus?: "NOT_STARTED" | "NEEDS_CORRECTION" | "EXPLANATION_PASSED" | "REVISION_PASSED" | "TRANSFER_PASSED" | "REVIEW_REQUIRED";
+  learningStatus?: DemoFlowStatus;
+  demoFlowStatus?: DemoFlowStatus;
+  learningVerificationStatus?: LearningVerificationStatus;
   attempts: Attempt[];
   startedAt: string;
   updatedAt: string;
 }
 
 export interface DemoState {
-  version: 2 | 3;
+  version: 2 | 3 | 4;
   sessions: LearningSession[];
   activeSessionId: string | null;
   selectedScenarioId: ScenarioId;
@@ -184,13 +285,16 @@ export interface ConceptProgress {
   conceptId: string;
   status:
     | "미시작"
+    | "미평가"
     | "학습 중"
     | "교정 필요"
     | "판정 보류"
     | "설명 통과"
     | "재설명 통과"
-    | "응용 통과";
-  source: "live" | "experience" | "sample" | "unverified" | "none";
+    | "응용 통과"
+    | "체험 완료";
+  verificationStatus?: LearningVerificationStatus;
+  source: "live" | "experience" | "mixed" | "sample" | "unverified" | "none";
   mastery: number | null;
   liveMastery: number | null;
   explanationScore: number | null;
@@ -202,6 +306,7 @@ export interface ConceptProgress {
   missingCoreCount: number;
   attempts: number;
   liveAttempts: number;
+  ungradedAttempts?: number;
   lastAt: string | null;
 }
 
@@ -215,6 +320,7 @@ export interface LearningService {
     mode?: "guided" | "free",
     learningMode?: LearningMode,
     parentSessionId?: string,
+    reviewOptions?: ReviewSessionOptions,
   ): Promise<LearningSession>;
   saveDraft(
     sessionId: string,

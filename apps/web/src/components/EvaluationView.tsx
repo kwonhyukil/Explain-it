@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { BeforeAfter } from "../features/correction/BeforeAfter";
 import {
+  getAttemptSource,
+  getDemoReferenceEvaluation,
+  getEffectiveEvaluation,
+  getEvaluationScorePercent,
+  isUngradedAttempt,
+} from "../features/evaluationSource";
+import {
   speakKorean,
   stopSpeaking,
   supportsSpeechSynthesis,
@@ -25,9 +32,16 @@ export function EvaluationView({
   before?: Attempt;
   revisionCount?: number;
 }) {
-  const e = attempt.evaluation;
+  const source = getAttemptSource(attempt);
+  const live = source === "live_user";
+  const isUngradedFreeInput = isUngradedAttempt(attempt);
+  const effectiveEval = getEffectiveEvaluation(attempt);
+  const referenceEval = getDemoReferenceEvaluation(attempt);
+  // Display effective evaluation if verified/demo-sample; otherwise display reference demo evaluation clearly separated.
+  const e = effectiveEval ?? referenceEval;
+
   const firstPriorityIssue =
-    e.judgments.find(
+    e?.judgments.find(
       (j) => j.verdict === "MISCONCEPTION" || j.verdict === "HOLD",
     )?.code ?? null;
   const [open, setOpen] = useState<string | null>(firstPriorityIssue);
@@ -41,12 +55,28 @@ export function EvaluationView({
 
   useEffect(() => () => stopSpeaking(), []);
 
-  const live = e.origin === "live";
+  if (!e) {
+    return (
+      <div className="evaluation">
+        <section className="surface ungraded-user-card" role="status">
+          <div className="surface-head">
+            <div>
+              <span className="eyebrow">내 답변 · 미평가</span>
+              <h2>작성한 답변을 안전하게 보관 중이에요</h2>
+            </div>
+            <Badge tone="slate">미검증 · 실제 평가 없음</Badge>
+          </div>
+          <p className="ungraded-copy">
+            이 답변에 연결된 평가 결과가 없어 실제 점수나 오개념으로 계산하지
+            않습니다.
+          </p>
+          <p className="answer-copy">{attempt.answer}</p>
+        </section>
+      </div>
+    );
+  }
+
   const canSpeak = supportsSpeechSynthesis();
-  const isUngradedFreeInput =
-    attempt.evaluationSource === "mock_free_ungraded" ||
-    attempt.evaluationSource === "legacy_unverified" ||
-    (!live && !attempt.isSampleAnswer);
   const counts = { MATCH: 0, MISSING: 0, MISCONCEPTION: 0, HOLD: 0 };
   e.judgments.forEach((j) => counts[j.verdict]++);
 
@@ -56,17 +86,22 @@ export function EvaluationView({
   );
   const missingItems = e.judgments.filter((j) => j.verdict === "MISSING");
 
+  const maxTotal = e.maxScore ?? 10;
+  const scorePercent = getEvaluationScorePercent(e);
+
   const mood = e.passed === null ? "hold" : e.passed ? "pass" : "revise";
   const gap =
-    e.total === null || attempt.selfScore === null
+    isUngradedFreeInput || scorePercent === null || attempt.selfScore === null
       ? null
-      : attempt.selfScore - e.total * 10;
+      : attempt.selfScore - scorePercent;
 
   const statusBadge =
-    e.passed === null
-      ? { label: "판정 보류", tone: "slate" }
-      : isUngradedFreeInput
-        ? { label: "미검증 · 자유 입력", tone: "slate" }
+    isUngradedFreeInput
+      ? source === "legacy_unverified"
+        ? { label: "출처 미상 · 미검증", tone: "slate" }
+        : { label: "미검증 · 자유 입력", tone: "slate" }
+      : e.passed === null
+        ? { label: "판정 보류", tone: "slate" }
         : misconceptionItems.length > 0
           ? { label: "오개념 발견", tone: "amber" }
           : e.passed
@@ -112,7 +147,7 @@ export function EvaluationView({
       ? "자유 입력 답변은 체험 모드에서 채점되지 않고 그대로 저장되었습니다."
       : e.total === null
         ? "점수는 보류되었습니다."
-        : `진단 점수는 10점 만점에 ${e.total}점입니다.`;
+        : `진단 점수는 ${maxTotal}점 만점에 ${e.total}점입니다.`;
     const ok = speakKorean(
       `${bannerHeadline}. ${constructiveFeedback} ${scoreText}`,
       () => setSpeaking(false),
@@ -120,21 +155,30 @@ export function EvaluationView({
     setSpeaking(ok);
   };
 
+  const displayAnswerSource = live
+    ? attempt.evaluatedAnswer || attempt.answer
+    : attempt.demoSampleAnswer || attempt.evaluatedAnswer || attempt.answer;
+
   return (
     <div className="evaluation">
       {isUngradedFreeInput && (
         <section className="surface ungraded-user-card" role="status">
           <div className="surface-head">
             <div>
-              <span className="eyebrow">내 자유 입력 · 미검증</span>
+              <span className="eyebrow">
+                {source === "legacy_unverified"
+                  ? "이전 기록 · 출처 미상"
+                  : "내 자유 입력 · 미검증"}
+              </span>
               <h2>작성한 답변을 안전하게 저장했어요</h2>
             </div>
             <Badge tone="slate">미검증 · 실제 평가 없음</Badge>
           </div>
           <p className="ungraded-copy">
             체험 모드에서는 직접 작성한 자유 입력의 의미를 AI가 채점하지 않아요.
-            내 답변의 점수·오개념 개수·실제 이해도 통계에는 반영되지 않으며,
-            아래에는 <strong>참고용 시연 예시 진단</strong>이 함께 제공됩니다.
+            내 답변의 점수·오개념 개수·실제 이해도 통계 및 취약 개념 추천에는
+            반영되지 않으며, 아래에는{" "}
+            <strong>참고용 시연 예시 진단</strong>이 별도로 제공됩니다.
           </p>
           <details className="user-answer-details">
             <summary>내가 작성한 답변 보기</summary>
@@ -158,7 +202,9 @@ export function EvaluationView({
             <small>
               {live
                 ? "실제 AI가 내 답변에서 추출한 진단 · 시연용 근거 카드 기준"
-                : "사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"}
+                : isUngradedFreeInput
+                  ? "참고용 · 사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"
+                  : "사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"}
             </small>
           </div>
           <h2>{bannerHeadline}</h2>
@@ -196,13 +242,15 @@ export function EvaluationView({
           ) : isUngradedFreeInput ? (
             <>
               <strong>—</strong>
-              <span>참고 예시 {e.total}/10</span>
+              <span>
+                참고 예시 {e.total}/{maxTotal}
+              </span>
             </>
           ) : (
             <>
               <strong>
                 {e.total}
-                <small>/10</small>
+                <small>/{maxTotal}</small>
               </strong>
               <span>진단 점수</span>
             </>
@@ -297,20 +345,22 @@ export function EvaluationView({
           </div>
           <p className="answer-copy">
             {(() => {
-              const source = attempt.evaluatedAnswer || attempt.answer;
               const marked = e.judgments
                 .filter((j) => j.highlightRange)
                 .sort(
                   (a, b) => a.highlightRange!.start - b.highlightRange!.start,
                 );
-              if (!marked.length) return source;
+              if (!marked.length) return displayAnswerSource;
               let cursor = 0;
               return (
                 <>
                   {marked.map((j) => {
                     const range = j.highlightRange!;
                     if (range.start < cursor) return null;
-                    const beforeText = source.slice(cursor, range.start);
+                    const beforeText = displayAnswerSource.slice(
+                      cursor,
+                      range.start,
+                    );
                     cursor = range.end;
                     return (
                       <span key={j.code}>
@@ -324,12 +374,12 @@ export function EvaluationView({
                           <em className="highlight-tag" aria-hidden="true">
                             {highlightMarker[j.verdict]}
                           </em>
-                          {source.slice(range.start, range.end)}
+                          {displayAnswerSource.slice(range.start, range.end)}
                         </button>
                       </span>
                     );
                   })}
-                  {source.slice(cursor)}
+                  {displayAnswerSource.slice(cursor)}
                 </>
               );
             })()}
@@ -369,7 +419,7 @@ export function EvaluationView({
             <span>
               <small>{isUngradedFreeInput ? "참고 예시 점수" : "진단 점수"}</small>
               <strong>
-                {e.total === null ? "보류" : `${e.total * 10}%`}
+                {scorePercent === null ? "보류" : `${scorePercent}%`}
               </strong>
             </span>
           </div>
@@ -402,93 +452,96 @@ export function EvaluationView({
           </Badge>
         </div>
         <div className="judgments">
-          {e.judgments.map((j, index) => (
-            <div className="judgment" key={j.code}>
-              <button
-                type="button"
-                onClick={() => setOpen(open === j.code ? null : j.code)}
-                aria-expanded={open === j.code}
-              >
-                <span className="judgment-index">
-                  {String(index + 1).padStart(2, "0")}
-                </span>
-                <span className="judgment-name">
-                  <strong>{j.title}</strong>
-                  <small>{j.reason}</small>
-                  {j.evidence.length > 0 && (
-                    <small className="citation-badge">
-                      [근거: {j.evidence[0].locator}]
-                    </small>
-                  )}
-                </span>
-                <span className={`verdict ${j.verdict.toLowerCase()}`}>
-                  <Icon
-                    name={
-                      j.verdict === "MATCH"
-                        ? "check"
-                        : j.verdict === "HOLD"
-                          ? "info"
-                          : "alert"
-                    }
-                    size={14}
-                  />
-                  {verdictName[j.verdict]}
-                </span>
-                <b>{j.score === null ? "—" : `${j.score}/2`}</b>
-                <span className="judgment-toggle-label">
-                  {open === j.code ? "닫기" : "근거 보기"}
-                  <Icon
-                    name="chevron"
-                    size={16}
-                    className={open === j.code ? "rotated" : ""}
-                  />
-                </span>
-              </button>
-              {open === j.code && (
-                <div className="evidence">
-                  <p>{j.reason}</p>
-                  {j.evidence.length ? (
-                    j.evidence.map((source) => (
-                      <blockquote key={source.id}>
-                        <small>
-                          <Icon name="book" size={14} /> {source.source} ·{" "}
-                          {source.locator}
-                        </small>
-                        <span>“{source.quote}”</span>
-                        {source.sourceUrl ? (
-                          <a
-                            href={source.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            출처 URL
-                          </a>
-                        ) : (
-                          <small>시연용 개념 카드 근거</small>
-                        )}
-                        <em>
-                          {source.kind === "verified"
-                            ? "확인된 자료"
-                            : "데모용 근거 예시"}{" "}
-                          · 실제 강의자료 원문 검증은 향후 적용 예정입니다.
-                        </em>
-                      </blockquote>
-                    ))
-                  ) : (
-                    <div className="no-evidence">
-                      <Icon name="info" size={15} /> 충분한 근거가 없어 판정을
-                      보류했습니다.
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
+          {e.judgments.map((j, index) => {
+            const itemMax = j.maxScore ?? 2;
+            return (
+              <div className="judgment" key={j.code}>
+                <button
+                  type="button"
+                  onClick={() => setOpen(open === j.code ? null : j.code)}
+                  aria-expanded={open === j.code}
+                >
+                  <span className="judgment-index">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <span className="judgment-name">
+                    <strong>{j.title}</strong>
+                    <small>{j.reason}</small>
+                    {j.evidence.length > 0 && (
+                      <small className="citation-badge">
+                        [근거: {j.evidence[0].locator}]
+                      </small>
+                    )}
+                  </span>
+                  <span className={`verdict ${j.verdict.toLowerCase()}`}>
+                    <Icon
+                      name={
+                        j.verdict === "MATCH"
+                          ? "check"
+                          : j.verdict === "HOLD"
+                            ? "info"
+                            : "alert"
+                      }
+                      size={14}
+                    />
+                    {verdictName[j.verdict]}
+                  </span>
+                  <b>{j.score === null ? "—" : `${j.score}/${itemMax}`}</b>
+                  <span className="judgment-toggle-label">
+                    {open === j.code ? "닫기" : "근거 보기"}
+                    <Icon
+                      name="chevron"
+                      size={16}
+                      className={open === j.code ? "rotated" : ""}
+                    />
+                  </span>
+                </button>
+                {open === j.code && (
+                  <div className="evidence">
+                    <p>{j.reason}</p>
+                    {j.evidence.length ? (
+                      j.evidence.map((srcItem) => (
+                        <blockquote key={srcItem.id}>
+                          <small>
+                            <Icon name="book" size={14} /> {srcItem.source} ·{" "}
+                            {srcItem.locator}
+                          </small>
+                          <span>“{srcItem.quote}”</span>
+                          {srcItem.sourceUrl ? (
+                            <a
+                              href={srcItem.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              출처 URL
+                            </a>
+                          ) : (
+                            <small>시연용 개념 카드 근거</small>
+                          )}
+                          <em>
+                            {srcItem.kind === "verified"
+                              ? "확인된 자료"
+                              : "데모용 근거 예시"}{" "}
+                            · 실제 강의자료 원문 검증은 향후 적용 예정입니다.
+                          </em>
+                        </blockquote>
+                      ))
+                    ) : (
+                      <div className="no-evidence">
+                        <Icon name="info" size={15} /> 충분한 근거가 없어 판정을
+                        보류했습니다.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
         <p className="rubric-foot">
-          <Icon name="shield" size={16} /> 일치 2점 · 누락 0~1점 · 오개념 0점 ·
-          근거 부족 시 점수 보류 (통과 기준: 8/10 이상 · 핵심 항목 충족 · 오개념
-          0건)
+          <Icon name="shield" size={16} /> 적용 기준({e.rubricVersion}) · 통과
+          기준: 80%(8/{maxTotal}) 이상 · 필수 항목 충족 · 오개념 0건 · 근거 부족
+          시 점수 보류
         </p>
       </section>
     </div>

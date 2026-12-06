@@ -16,8 +16,15 @@ import {
   filterSessionsBySource,
   isLiveAttempt,
   isUngradedFreeAttempt,
-  sessionSourceKind,
 } from "../features/analytics";
+import {
+  attemptMatchesFilter,
+  attemptSourceLabel,
+  getAttemptSource,
+  getEffectiveEvaluation,
+  getSessionSourceSummary,
+  sessionSourceSummaryLabel,
+} from "../features/evaluationSource";
 import { useAppNavigate } from "../navigation";
 import type { DataFilter, LearningMode } from "../types";
 
@@ -42,7 +49,9 @@ export default function HistoryPage() {
 
   const filteredSessions = filterSessionsBySource(state.sessions, filter);
   const all = filteredSessions.flatMap((s) =>
-    s.attempts.map((a) => ({ session: s, attempt: a })),
+    s.attempts
+      .filter((a) => attemptMatchesFilter(s, a, filter))
+      .map((a) => ({ session: s, attempt: a })),
   );
 
   const countBy = (f: DataFilter) =>
@@ -53,7 +62,7 @@ export default function HistoryPage() {
       <Heading
         eyebrow="학습 기록"
         title="학습 기록"
-        detail="실제 AI 평가, 체험 기록, 샘플 이력을 구분해 답변과 진단 결과를 다시 볼 수 있어요."
+        detail="실제 AI 평가, 체험 기록, 혼합 평가, 미평가 기록, 샘플 이력을 답변 단위로 구분해 다시 볼 수 있어요."
       />
 
       <div
@@ -80,7 +89,7 @@ export default function HistoryPage() {
           <strong>{filteredSessions.length}</strong>표시된 세션
         </span>
         <span>
-          <strong>{all.length}</strong>작성한 답변
+          <strong>{all.length}</strong>표시된 답변
         </span>
         <span>
           <strong>
@@ -92,13 +101,17 @@ export default function HistoryPage() {
       {filteredSessions.length ? (
         <div className="history-list">
           {filteredSessions.map((s) => {
-            const kind = sessionSourceKind(s);
+            const summary = getSessionSourceSummary(s);
             const sourceTitle =
-              kind === "sample"
+              summary === "sample"
                 ? "샘플 학습 이력"
-                : kind === "live"
-                  ? "실제 AI 평가"
-                  : "체험 기록";
+                : sessionSourceSummaryLabel(summary);
+            const visibleAttempts = s.attempts.filter((a) =>
+              attemptMatchesFilter(s, a, filter),
+            );
+            const selectedEntry = all.find(
+              (item) => item.attempt.id === selected && item.session.id === s.id,
+            );
             return (
               <div className="history-card" key={s.id}>
                 <div className="history-head">
@@ -110,8 +123,7 @@ export default function HistoryPage() {
                   <span>
                     <strong>{getConcept(s.conceptId).title}</strong>
                     <small>
-                      {sourceTitle} ·{" "}
-                      {MODE_BADGE[s.learningMode ?? "deep"]} ·{" "}
+                      {sourceTitle} · {MODE_BADGE[s.learningMode ?? "deep"]} ·{" "}
                       {getScenario(s.scenarioId).title} ·{" "}
                       {formatDate(s.updatedAt)}
                     </small>
@@ -119,11 +131,13 @@ export default function HistoryPage() {
                   <div className="history-badges">
                     <Badge
                       tone={
-                        kind === "live"
+                        summary === "live_only"
                           ? "green"
-                          : kind === "sample"
-                            ? "slate"
-                            : "violet"
+                          : summary === "mixed"
+                            ? "amber"
+                            : summary === "sample" || summary === "ungraded_only"
+                              ? "slate"
+                              : "violet"
                       }
                     >
                       {sourceTitle}
@@ -148,15 +162,16 @@ export default function HistoryPage() {
                   </Button>
                 </div>
                 <div className="attempt-links">
-                  {s.attempts.length ? (
-                    s.attempts.map((a, i) => {
+                  {visibleAttempts.length ? (
+                    visibleAttempts.map((a, i) => {
                       const ungraded = isUngradedFreeAttempt(a);
                       const isLive = isLiveAttempt(a);
+                      const ev = getEffectiveEvaluation(a);
                       const chipScore = ungraded
                         ? "미검증"
-                        : a.evaluation.total === null
+                        : !ev || ev.total === null
                           ? "보류"
-                          : `${a.evaluation.total}/10`;
+                          : `${ev.total}/${ev.maxScore ?? 10}`;
                       return (
                         <button
                           className={selected === a.id ? "active" : ""}
@@ -165,22 +180,21 @@ export default function HistoryPage() {
                             setSelected(selected === a.id ? null : a.id)
                           }
                         >
-                          {i + 1}. {phaseName[a.phase]} · {chipScore}
-                          {isLive ? " (AI)" : ""}
-                          {a.assisted ? " · 힌트" : ""}
+                          {i + 1}. {phaseName[a.phase]} · {chipScore} (
+                          {isLive
+                            ? "실제 AI"
+                            : attemptSourceLabel(getAttemptSource(a))}
+                          ){a.assisted ? " · 힌트" : ""}
                         </button>
                       );
                     })
                   ) : (
-                    <span>아직 제출한 답변이 없습니다.</span>
+                    <span>이 출처 조건에 해당하는 답변이 없습니다.</span>
                   )}
                 </div>
-                {all.find((item) => item.attempt.id === selected)?.session.id ===
-                  s.id && (
+                {selectedEntry && (
                   <EvaluationView
-                    attempt={
-                      all.find((item) => item.attempt.id === selected)!.attempt
-                    }
+                    attempt={selectedEntry.attempt}
                     before={s.attempts.find((item) => item.phase === "EXPLAIN")}
                     revisionCount={
                       s.attempts.filter((item) => item.phase === "REVISE")

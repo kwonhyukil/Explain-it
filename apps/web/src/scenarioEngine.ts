@@ -1,19 +1,36 @@
-import { getConcept, getScenario } from "./data/catalog";
+import { getScenario, quickCheckStepFor } from "./data/catalog";
 import { evaluationFor } from "./data/evaluations";
+import {
+  canonicalCriterionId,
+  getReviewQuestionById,
+  selectReviewQuestionForCriteria,
+} from "./data/reviewQuestions";
+import {
+  getAttemptSource,
+  getEffectiveEvaluation,
+  getFlowEvaluation,
+} from "./features/evaluationSource";
 import type {
   Attempt,
+  DemoFlowStatus,
   DemoState,
   Evaluation,
   EvaluationSource,
   LearningMode,
   LearningSession,
+  LearningVerificationStatus,
+  LiveEvaluation,
+  MockEvaluation,
   Phase,
+  ReviewSessionOptions,
+  RubricScope,
   ScenarioId,
+  ScenarioStep,
   VerificationStatus,
 } from "./types";
 
 export const initialState = (): DemoState => ({
-  version: 3,
+  version: 4,
   sessions: [],
   activeSessionId: null,
   selectedScenarioId: "misconception",
@@ -29,6 +46,7 @@ export function createSession(
   mode: "guided" | "free" = "guided",
   learningMode: LearningMode = "deep",
   parentSessionId?: string,
+  reviewOptions?: ReviewSessionOptions,
 ): LearningSession {
   const scenario = getScenario(scenarioId);
   const timestamp = now();
@@ -38,6 +56,10 @@ export function createSession(
     conceptId: conceptId ?? scenario.conceptId,
     learningMode,
     parentSessionId,
+    reviewTargetCriterionIds: reviewOptions?.targetCriterionIds,
+    reviewQuestionId: reviewOptions?.reviewQuestionId,
+    reviewBasisSource: reviewOptions?.basisSource,
+    reviewReasonText: reviewOptions?.reasonText,
     stepIndex: 0,
     stepRound: 0,
     status: "WAITING_INPUT",
@@ -47,6 +69,8 @@ export function createSession(
     mode,
     origin: "user",
     learningStatus: "NOT_STARTED",
+    demoFlowStatus: "NOT_STARTED",
+    learningVerificationStatus: "unlearned",
     attempts: [],
     startedAt: timestamp,
     updatedAt: timestamp,
@@ -71,6 +95,66 @@ export function canSubmit(session: LearningSession): boolean {
     (attempt) =>
       attempt.stepIndex === session.stepIndex && (attempt.round ?? 0) === round,
   );
+}
+
+function deriveFlowStatus(
+  ev: Evaluation,
+  phase: Phase,
+  learningMode: LearningMode,
+): DemoFlowStatus {
+  if (ev.passed === null) return "REVIEW_REQUIRED";
+  if (ev.passed === false) return "NEEDS_CORRECTION";
+  if (learningMode === "quick_check") return "EXPLANATION_PASSED";
+  if (phase === "TRANSFER") return "TRANSFER_PASSED";
+  if (phase === "REVISE") return "REVISION_PASSED";
+  return "EXPLANATION_PASSED";
+}
+
+function deriveCompletionVerificationStatus(
+  session: LearningSession,
+): LearningVerificationStatus {
+  if (session.attempts.length === 0) return "unlearned";
+  const hasLive = session.attempts.some(
+    (a) => getAttemptSource(a) === "live_user",
+  );
+  const allLive =
+    hasLive &&
+    session.attempts.every((a) => getAttemptSource(a) === "live_user");
+  const hasMockSample = session.attempts.some(
+    (a) => getAttemptSource(a) === "mock_sample",
+  );
+  const latest = session.attempts.at(-1);
+  const latestEv = latest ? getEffectiveEvaluation(latest) : null;
+
+  if (allLive) {
+    if (!latestEv) return "ungraded";
+    if (latestEv.passed === null) return "hold";
+    return latestEv.passed ? "passed" : "failed";
+  }
+
+  if (hasLive) {
+    // Mixed session: never treat a mock-passed final step as live-verified completion.
+    if (session.learningMode === "deep") {
+      const liveTransferPassed = session.attempts.some((a) => {
+        if (getAttemptSource(a) !== "live_user" || a.phase !== "TRANSFER") {
+          return false;
+        }
+        return getEffectiveEvaluation(a)?.passed === true;
+      });
+      if (liveTransferPassed) return "passed";
+    }
+    if (hasMockSample) return "demo_completed";
+    return "ungraded";
+  }
+
+  if (hasMockSample) {
+    const anyHold = session.attempts.some(
+      (a) => getAttemptSource(a) === "mock_sample" && getEffectiveEvaluation(a)?.passed === null,
+    );
+    return anyHold ? "hold" : "demo_completed";
+  }
+
+  return "ungraded";
 }
 
 export function submit(
@@ -101,67 +185,127 @@ export function submit(
 
   const attemptId = id();
   const trimmedAnswer = answer.trim();
-  const isLive = Boolean(liveEvaluation);
-  const isExactSample = trimmedAnswer === step.sampleAnswer?.trim();
+  const isLive = Boolean(liveEvaluation && liveEvaluation.origin === "live");
+  const isExactSample =
+    !isLive &&
+    Boolean(step.sampleAnswer?.trim()) &&
+    trimmedAnswer === step.sampleAnswer!.trim();
   const evaluationSource: EvaluationSource = isLive
     ? "live_user"
     : isExactSample
       ? "mock_sample"
       : "mock_free_ungraded";
 
-  const evaluation: Evaluation = liveEvaluation
-    ? { ...liveEvaluation, id: `${attemptId}-evaluation` }
-    : evaluationFor(
-        step.evaluationKey,
-        attemptId,
-        session.conceptId,
-        step.sampleAnswer,
-      );
+  const learningMode: LearningMode = session.learningMode ?? "deep";
+  const scope: RubricScope =
+    step.rubricScope ??
+    (learningMode === "quick_check"
+      ? "quick_check"
+      : step.phase === "TRANSFER"
+        ? "transfer"
+        : "full_explanation");
 
-  const verificationStatus: VerificationStatus =
-    evaluation.passed === null
-      ? "hold"
-      : isLive
-        ? "verified_live"
-        : isExactSample
-          ? "demo_simulated"
-          : "ungraded_free";
+  let userEvaluation: LiveEvaluation | null = null;
+  let demoEvaluation: MockEvaluation | undefined;
+  let effectiveEvaluation: Evaluation | null = null;
+  let verificationStatus: VerificationStatus;
+
+  if (isLive && liveEvaluation && liveEvaluation.origin === "live") {
+    userEvaluation = {
+      ...liveEvaluation,
+      id: `${attemptId}-evaluation`,
+      rubricId: liveEvaluation.rubricId ?? step.rubricId,
+      rubricScope: liveEvaluation.rubricScope ?? scope,
+    };
+    effectiveEvaluation = userEvaluation;
+    verificationStatus =
+      userEvaluation.passed === null ? "hold" : "verified_live";
+  } else {
+    const simulated = evaluationFor(
+      step.evaluationKey,
+      attemptId,
+      session.conceptId,
+      step.sampleAnswer,
+      step.rubricId,
+    );
+    demoEvaluation = {
+      ...simulated,
+      origin: "mock",
+      rubricId: simulated.rubricId ?? step.rubricId,
+      rubricScope: simulated.rubricScope ?? scope,
+    };
+    if (isExactSample) {
+      effectiveEvaluation = demoEvaluation;
+      verificationStatus =
+        demoEvaluation.passed === null ? "hold" : "demo_simulated";
+    } else {
+      // Ungraded free input: NEVER attach demo evaluation as userEvaluation or effective evaluation.
+      effectiveEvaluation = null;
+      verificationStatus = "ungraded_free";
+    }
+  }
+
+  const flowEval = effectiveEvaluation ?? demoEvaluation!;
 
   const attempt: Attempt = {
     id: attemptId,
     stepIndex: session.stepIndex,
     round,
     phase: step.phase,
+    questionId: step.questionId,
+    rubricId: step.rubricId ?? flowEval.rubricId,
+    rubricScope: scope,
+    targetCriterionIds: step.targetCriterionIds,
     question: step.question,
     answer: trimmedAnswer,
-    evaluatedAnswer: isLive ? trimmedAnswer : step.sampleAnswer ?? "",
-    isSampleAnswer: isLive ? false : isExactSample,
+    evaluatedAnswer: isLive
+      ? trimmedAnswer
+      : isExactSample
+        ? (step.sampleAnswer ?? "")
+        : "",
+    demoSampleAnswer: isLive ? undefined : (step.sampleAnswer ?? ""),
+    isSampleAnswer: isExactSample,
     evaluationSource,
-    rubricId: step.rubricId,
     verificationStatus,
     selfScore,
     assisted: session.hintLevel > 0,
     hintCount: session.hintLevel,
     submittedAt: now(),
-    evaluation,
+    userEvaluation,
+    demoEvaluation,
+    evaluation: effectiveEvaluation,
   };
+
+  const nextDemoFlowStatus = deriveFlowStatus(flowEval, step.phase, learningMode);
+  const nextLearningStatus: DemoFlowStatus =
+    evaluationSource === "mock_free_ungraded"
+      ? (session.learningStatus ?? "NOT_STARTED")
+      : deriveFlowStatus(effectiveEvaluation!, step.phase, learningMode);
+
+  const nextVerificationStatus: LearningVerificationStatus =
+    evaluationSource === "live_user"
+      ? userEvaluation!.passed === null
+        ? "hold"
+        : userEvaluation!.passed
+          ? "passed"
+          : "failed"
+      : evaluationSource === "mock_free_ungraded"
+        ? "ungraded"
+        : demoEvaluation!.passed === null
+          ? "hold"
+          : demoEvaluation!.passed
+            ? "demo_completed"
+            : "failed";
 
   return {
     ...session,
     draft: answer,
     selfScore,
     attempts: [...session.attempts, attempt],
-    status: evaluation.passed === null ? "REVIEW_REQUIRED" : "SHOWING_RESULT",
-    learningStatus:
-      evaluation.passed === null
-        ? "REVIEW_REQUIRED"
-        : evaluation.passed === false
-          ? "NEEDS_CORRECTION"
-          : step.phase === "TRANSFER"
-            ? "TRANSFER_PASSED"
-            : step.phase === "REVISE"
-              ? "REVISION_PASSED"
-              : "EXPLANATION_PASSED",
+    status: flowEval.passed === null ? "REVIEW_REQUIRED" : "SHOWING_RESULT",
+    learningStatus: nextLearningStatus,
+    demoFlowStatus: nextDemoFlowStatus,
+    learningVerificationStatus: nextVerificationStatus,
     updatedAt: now(),
   };
 }
@@ -177,14 +321,33 @@ export function resolveNextTransition(
 ): NextTransition {
   const scenario = getScenario(session.scenarioId);
   const latest = latestAttemptForCurrentStep(session);
-  const nextAction = latest?.evaluation.nextAction;
-  const current = scenario.steps[session.stepIndex];
+  const flowEval = latest ? getFlowEvaluation(latest) : null;
+  const nextAction = flowEval?.nextAction;
+  const current = currentStep(session);
 
-  if (nextAction === "REQUEST_REVIEW" || latest?.evaluation.passed === null) {
+  if (nextAction === "REQUEST_REVIEW" || flowEval?.passed === null) {
     throw new Error("판정 보류 상태에서는 다음 단계로 이동할 수 없습니다.");
   }
 
   if (session.learningMode === "quick_check") {
+    return {
+      kind: "COMPLETE",
+      nextStepIndex: Math.max(1, session.stepIndex + 1),
+      nextPhase: null,
+    };
+  }
+
+  if (
+    session.learningMode === "review" &&
+    current?.rubricScope === "targeted_review"
+  ) {
+    if (nextAction === "REVISE") {
+      return {
+        kind: "RETRY_SAME_STEP",
+        nextStepIndex: session.stepIndex,
+        nextPhase: current.phase,
+      };
+    }
     return {
       kind: "COMPLETE",
       nextStepIndex: Math.max(1, session.stepIndex + 1),
@@ -259,6 +422,7 @@ export function advance(session: LearningSession): LearningSession {
       stepIndex: transition.nextStepIndex,
       stepRound: 0,
       status: "COMPLETED",
+      learningVerificationStatus: deriveCompletionVerificationStatus(session),
       hintLevel: 0,
       draft: "",
       selfScore: null,
@@ -311,7 +475,7 @@ export function resume(session: LearningSession): LearningSession {
   };
 }
 
-export function currentStep(session: LearningSession) {
+export function currentStep(session: LearningSession): ScenarioStep | undefined {
   const step = getScenario(session.scenarioId).steps[session.stepIndex];
   if (!step) return undefined;
   if (
@@ -319,9 +483,45 @@ export function currentStep(session: LearningSession) {
     session.stepIndex === 0 &&
     step.phase === "EXPLAIN"
   ) {
-    const quickQuestion = getConcept(session.conceptId).quickQuestion;
-    if (quickQuestion) {
-      return { ...step, question: quickQuestion };
+    const quickStep = quickCheckStepFor(session.conceptId, session.scenarioId);
+    if (quickStep) return quickStep;
+  }
+  if (
+    session.learningMode === "review" &&
+    session.stepIndex === 0 &&
+    (session.reviewQuestionId ||
+      (session.reviewTargetCriterionIds &&
+        session.reviewTargetCriterionIds.length > 0))
+  ) {
+    const reviewQuestion =
+      (session.reviewQuestionId
+        ? getReviewQuestionById(session.reviewQuestionId)
+        : undefined) ??
+      selectReviewQuestionForCriteria(
+        session.conceptId,
+        session.reviewTargetCriterionIds ?? [],
+      );
+    if (reviewQuestion) {
+      const targetIds = new Set(reviewQuestion.targetCriterionIds);
+      for (const reqId of session.reviewTargetCriterionIds ?? []) {
+        if (
+          reviewQuestion.targetCriterionIds.includes(
+            canonicalCriterionId(reqId),
+          )
+        ) {
+          targetIds.add(reqId);
+        }
+      }
+      return {
+        questionId: reviewQuestion.id,
+        rubricId: reviewQuestion.rubricId,
+        rubricScope: "targeted_review",
+        targetCriterionIds: [...targetIds],
+        phase: "EXPLAIN",
+        question: reviewQuestion.question,
+        sampleAnswer: reviewQuestion.sampleAnswer,
+        evaluationKey: reviewQuestion.evaluationKey ?? "review_pass",
+      };
     }
   }
   return step;

@@ -116,4 +116,47 @@ describe("Server-side Gemini proxy adapter", () => {
       evaluateLive("acid", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
+
+  it("빠른 이해도 확인 요청 시 질문 내용과 quick_check 루브릭(3항목)을 서버로 전달한다", async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidate: {
+          rubricResults: [
+            { rubricId: "ACID-Q1", status: "MATCHED", evidenceId: "transaction", detail: "상황 이해" },
+            { rubricId: "ACID-Q2", status: "MATCHED", evidenceId: "atomicity", detail: "전체 취소 판단" },
+            { rubricId: "ACID-Q3", status: "MATCHED", evidenceId: "atomicity", detail: "부분 완료 불가 설명" },
+          ],
+          hasUnsupportedClaim: false,
+          evidenceConflict: false,
+          hintForNextStep: "",
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const result = await evaluateLive(
+      "acid",
+      "EXPLAIN",
+      "출금은 성공했지만 입금이 실패했으므로 전체 작업을 취소해야 합니다. 부분 완료는 불일치를 만듭니다.",
+      85,
+      1,
+      5000,
+      {
+        question: "은행에서 출금은 성공했지만 상대방 계좌에 입금되지 않았다면 어떻게 처리해야 할까요?",
+        questionId: "acid-quick-Q1",
+        rubricId: "acid-quick_check",
+        rubricScope: "quick_check",
+      },
+    );
+    expect(result.decision).toBe("PASS");
+    expect(result.judgments).toHaveLength(3);
+    expect(result.rubricScope).toBe("quick_check");
+    const parsedBody = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(parsedBody.rubric_id).toBe("acid-quick_check");
+    expect(parsedBody.rubric_scope).toBe("quick_check");
+    expect(parsedBody.question_id).toBe("acid-quick-Q1");
+    expect(parsedBody.question).toContain("출금은 성공했지만");
+    expect(parsedBody.rubric_items).toHaveLength(3);
+  });
 });

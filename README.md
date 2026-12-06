@@ -1,5 +1,13 @@
 # Explain-It · Knowledge Lab
 
+## v2.1 안정화 및 데이터 신뢰성 개선 (FIX-01~05)
+
+- **빠른 이해도 확인 전용 루브릭 (`FIX-01`)**: 4개 지원 개념 모두 빠른 질문과 1:1 연결된 3항목 전용 루브릭(가중치 합 100)과 전용 예시·하이라이트를 적용해 질문이 요구하지 않은 개념 누락 감점을 제거했습니다. `PolicyEngine`과 FastAPI `/api/v1/evaluate`가 가변 평가 항목 및 `question`·`rubric_id`·`rubric_scope`를 지원합니다.
+- **Attempt 단위 평가 출처 분리 (`FIX-02`)**: `features/evaluationSource.ts` 중앙 도메인 로직으로 혼합 세션을 포함한 모든 통계·기록·분석·성취·복습·교수자 리포트를 개별 Attempt 출처(`live_user` / `mock_sample` / `mock_free_ungraded` / `legacy_unverified`) 기준으로 집계합니다.
+- **출처 일관 복습 추천 (`FIX-03`)**: 실제 AI(`live`)와 체험 예시(`mock_experience`) 복습 풀을 완전 분리하고, 판정 보류(`HOLD_REVIEW`) 분리, 유효 평가 시각(`submittedAt`) 기준 복습 예정일 고정, 화면 간 출처 필터 일관성을 확보했습니다.
+- **미검증 자유 입력·시연 평가 객체 분리 및 v4 마이그레이션 (`FIX-04`)**: Mock 자유 입력은 `userEvaluation: null`, `evaluation: null`로 격리하고 참고용 `demoEvaluation`만 별도 보관합니다. 기존 v1/v2/v3 저장 데이터는 원본 답변과 출처를 보존하며 v4로 멱등 마이그레이션합니다.
+- **평가 항목별 맞춤형 복습 (`FIX-05`)**: 4개 개념 16개 평가 항목의 로컬 질문 은행과 전용 루브릭(`data/reviewQuestions.ts`)으로 부족한 항목만 집중 복습하고 해당 항목 상태만 갱신합니다. 자세한 내역은 [v2.1 안정화 기록](docs/10_V2_1_STABILIZATION.md)을 참고하세요.
+
 ## v2.0 사용자 중심 UX 주요 개선
 
 - **신규·재방문 홈 분리**: 신규 사용자에게는 핵심 가치·1클릭 시작·3가지 학습 방식(빠른 이해도 확인/집중 학습/취약 개념 복습)을, 재방문 사용자에게는 중단 학습 이어하기·오늘 복습할 개념·최근 부족 개념·최근 기록을 우선 배치합니다.
@@ -79,5 +87,6 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [결정 기록](docs/07_DECISIONS.md)
 - [Demo First 범위와 검증](docs/08_DEMO_FIRST.md)
 - [v1.1 Zero-Cost Demo First 개선](docs/09_DEMO_ENHANCEMENT.md)
+- [v2.1 안정화 및 데이터 신뢰성 개선](docs/10_V2_1_STABILIZATION.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.

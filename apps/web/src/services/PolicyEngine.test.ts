@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluatePolicy, type Candidate } from "./PolicyEngine";
-import { liveRubrics } from "../data/liveRubrics";
+import { liveRubricFor, liveRubrics } from "../data/liveRubrics";
 
 const matched = (): Candidate => ({ hasUnsupportedClaim: false, evidenceConflict: false, hintForNextStep: "다시 생각해 보세요.",
   rubricResults: liveRubrics.acid.rubricItems.map(item => ({ rubricId: item.id, status: "MATCHED", evidenceId: item.evidenceIds[0], detail: "근거에 맞음" })) });
@@ -104,5 +104,75 @@ describe("Live AI 결정론적 정책", () => {
     expect(result80.decision).toBe("PASS");
     expect(result80.passed).toBe(true);
     expect(result80.hintForNextStep).toBe("다시 생각해 보세요.");
+  });
+
+  it("가변 평가 항목(3항목 20/40/40 빠른 확인 루브릭)의 통과·미통과와 배점 합계 검증을 처리한다", () => {
+    const quickRubric = liveRubricFor("acid", "EXPLAIN", {
+      rubricId: "acid-quick_check",
+      scope: "quick_check",
+    })!;
+    expect(quickRubric.rubricItems).toHaveLength(3);
+    expect(quickRubric.rubricItems.map((i) => i.weight)).toEqual([20, 40, 40]);
+
+    // TC-01: 선택 항목(20점) 누락이어도 필수 2개(40+40=80점) 충족 + 오개념 0건 -> PASS!
+    const coreOnlyPass: Candidate = {
+      hasUnsupportedClaim: false,
+      evidenceConflict: false,
+      hintForNextStep: "",
+      rubricResults: [
+        { rubricId: "ACID-Q1", status: "MISSING", evidenceId: null, detail: "상황 요약 생략" },
+        { rubricId: "ACID-Q2", status: "MATCHED", evidenceId: "atomicity", detail: "전체 취소 판단" },
+        { rubricId: "ACID-Q3", status: "MATCHED", evidenceId: "atomicity", detail: "부분 완료 불가 이유 설명" },
+      ],
+    };
+    const passRes = evaluatePolicy({
+      candidate: coreOnlyPass,
+      rubric: quickRubric,
+      answerLength: 42,
+      selfScore: 80,
+      phase: "EXPLAIN",
+    });
+    expect(passRes.decision).toBe("PASS");
+    expect(passRes.total).toBe(8);
+    expect(passRes.scorePercent).toBe(80);
+    expect(passRes.rubricScope).toBe("quick_check");
+    expect(passRes.nextAction).toBe("FINISH");
+
+    // TC-02: 부분 완료를 확정해야 한다는 오개념 -> RETRY!
+    const miscCandidate: Candidate = {
+      hasUnsupportedClaim: false,
+      evidenceConflict: false,
+      hintForNextStep: "원자성의 전체 취소 원칙을 떠올려 보세요.",
+      rubricResults: [
+        { rubricId: "ACID-Q1", status: "MATCHED", evidenceId: "transaction", detail: "상황 인식" },
+        { rubricId: "ACID-Q2", status: "MISCONCEPTION", evidenceId: "atomicity", detail: "출금만 확정해도 된다고 오해" },
+        { rubricId: "ACID-Q3", status: "MISSING", evidenceId: null, detail: "부분 완료 불가 이유 누락" },
+      ],
+    };
+    const failRes = evaluatePolicy({
+      candidate: miscCandidate,
+      rubric: quickRubric,
+      answerLength: 40,
+      selfScore: 90,
+      phase: "EXPLAIN",
+    });
+    expect(failRes.decision).toBe("RETRY");
+    expect(failRes.passed).toBe(false);
+    expect(failRes.total).toBe(2);
+
+    // 배점 합계가 100이 아닌 잘못된 루브릭은 거부한다
+    const brokenRubric = {
+      ...quickRubric,
+      rubricItems: quickRubric.rubricItems.map((item) => ({ ...item, weight: 30 })),
+    };
+    expect(() =>
+      evaluatePolicy({
+        candidate: coreOnlyPass,
+        rubric: brokenRubric,
+        answerLength: 40,
+        selfScore: 80,
+        phase: "EXPLAIN",
+      }),
+    ).toThrow("합계가 100");
   });
 });

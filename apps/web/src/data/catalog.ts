@@ -1,5 +1,13 @@
-import type { Concept, PlannedCourseTrack, Scenario } from "../types";
+import type {
+  Concept,
+  LearningQuestion,
+  PlannedCourseTrack,
+  Scenario,
+  ScenarioId,
+  ScenarioStep,
+} from "../types";
 import { sampleAnswerFor } from "./fixtures";
+import { quickCheckRubrics, rubrics, transferRubrics } from "./rubrics";
 
 export const concepts: Concept[] = [
   {
@@ -275,13 +283,118 @@ const scenarioDefinitions: Scenario[] = [
 
 export const scenarios: Scenario[] = scenarioDefinitions.map((scenario) => ({
   ...scenario,
-  steps: scenario.steps.map((step, index) => ({
-    ...step,
-    questionId: `${scenario.id}-Q${index + 1}`,
-    rubricId: `${scenario.conceptId}-${step.phase === "TRANSFER" ? "transfer" : "explain"}`,
-    sampleAnswer: sampleAnswerFor(scenario.conceptId, step.evaluationKey, step.question),
-  })),
+  steps: scenario.steps.map((step, index) => {
+    const rubricScope =
+      step.phase === "TRANSFER" ? ("transfer" as const) : ("full_explanation" as const);
+    const rubricId = `${scenario.conceptId}-${step.phase === "TRANSFER" ? "transfer" : "explain"}`;
+    const def =
+      step.phase === "TRANSFER"
+        ? transferRubrics[scenario.conceptId]
+        : rubrics[scenario.conceptId];
+    return {
+      ...step,
+      questionId: `${scenario.id}-Q${index + 1}`,
+      rubricId,
+      rubricScope,
+      targetCriterionIds: def?.criteria.map((c) => c.criterionId) ?? [],
+      sampleAnswer: sampleAnswerFor(
+        scenario.conceptId,
+        step.evaluationKey,
+        step.question,
+      ),
+    };
+  }),
 }));
+
+export const quickCheckQuestions: Record<string, LearningQuestion> =
+  Object.fromEntries(
+    concepts.map((concept) => {
+      const rubric = quickCheckRubrics[concept.id];
+      const questionId = `${concept.id}-quick-Q1`;
+      return [
+        concept.id,
+        {
+          id: questionId,
+          conceptId: concept.id,
+          scope: "quick_check" as const,
+          phase: "EXPLAIN" as const,
+          question: concept.quickQuestion ?? concept.description,
+          rubricId: rubric.id,
+          targetCriterionIds: rubric.criteria.map((c) => c.criterionId),
+          sampleAnswerId: `${concept.id}:quick_pass`,
+        },
+      ];
+    }),
+  );
+
+export function quickCheckEvaluationKeyFor(
+  conceptId: string,
+  scenarioId: ScenarioId,
+): string {
+  if (scenarioId === "first_success" || scenarioId === "pause_resume") {
+    return "quick_pass";
+  }
+  if (scenarioId === "hold" && conceptId === "isolation") {
+    return "quick_hold";
+  }
+  if (
+    (scenarioId === "misconception" || scenarioId === "transfer_retry") &&
+    conceptId === "acid"
+  ) {
+    return "quick_misconception";
+  }
+  if (
+    scenarioId === "missing" ||
+    scenarioId === "gap_analysis" ||
+    scenarioId === "weak_concept"
+  ) {
+    return sampleAnswerFor(conceptId, "quick_missing", "")
+      ? "quick_missing"
+      : "quick_pass";
+  }
+  return "quick_pass";
+}
+
+export function quickCheckStepFor(
+  conceptId: string,
+  scenarioId: ScenarioId,
+): ScenarioStep | undefined {
+  const q = quickCheckQuestions[conceptId];
+  if (!q) return undefined;
+  const evaluationKey = quickCheckEvaluationKeyFor(conceptId, scenarioId);
+  const sampleAnswer =
+    sampleAnswerFor(conceptId, evaluationKey, q.question) ||
+    sampleAnswerFor(conceptId, "quick_pass", q.question);
+  return {
+    questionId: q.id,
+    rubricId: q.rubricId,
+    rubricScope: "quick_check",
+    targetCriterionIds: q.targetCriterionIds,
+    phase: "EXPLAIN",
+    question: q.question,
+    evaluationKey,
+    sampleAnswer,
+  };
+}
+
+export const learningQuestions: LearningQuestion[] = [
+  ...Object.values(quickCheckQuestions),
+  ...scenarios.flatMap((scenario) =>
+    scenario.steps.map((step) => ({
+      id: step.questionId!,
+      conceptId: scenario.conceptId,
+      scope: step.rubricScope ?? "full_explanation",
+      phase: step.phase,
+      question: step.question,
+      rubricId: step.rubricId!,
+      targetCriterionIds: step.targetCriterionIds ?? [],
+      sampleAnswerId: `${scenario.conceptId}:${step.evaluationKey}`,
+    })),
+  ),
+];
+
+export const getQuestionById = (questionId: string) =>
+  learningQuestions.find((q) => q.id === questionId);
 
 export const getConcept = (id: string) =>
   concepts.find((item) => item.id === id) ?? concepts[0];

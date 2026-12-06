@@ -62,7 +62,11 @@ export default function LearnPage() {
     useState<LearningMode>(initialLearningMode);
   const [inputMode, setInputMode] = useState<"guided" | "free">("guided");
   const mastery = masterySummary(state.sessions);
-  const reviews = buildReviewRecommendations(state.sessions);
+  const reviews = buildReviewRecommendations(
+    state.sessions,
+    new Date(),
+    aiMode === "live" ? "live" : "all",
+  );
   const activeModeMeta =
     LEARNING_MODES.find((m) => m.id === learningMode) ?? LEARNING_MODES[1];
   const matchingReview = reviews.find(
@@ -187,17 +191,26 @@ export default function LearnPage() {
                 {reviews.length > 0 ? (
                   <div className="review-rec-list">
                     {reviews.map((rec) => (
-                      <div className="review-rec-row" key={rec.conceptId}>
+                      <div
+                        className="review-rec-row"
+                        key={`${rec.conceptId}-${rec.source}`}
+                      >
                         <div>
                           <div className="review-rec-head">
                             <strong>{getConcept(rec.conceptId).title}</strong>
                             <Badge
-                              tone={rec.basis === "live" ? "green" : "amber"}
+                              tone={rec.source === "live" ? "green" : "amber"}
                             >
-                              {rec.basis === "live"
+                              {rec.source === "live"
                                 ? "실제 AI 기준"
                                 : "체험용 복습"}
                             </Badge>
+                            {rec.targetedReviewAvailable &&
+                              rec.weakItems.length > 0 && (
+                                <Badge tone="violet">
+                                  맞춤 항목: {rec.weakItems[0]}
+                                </Badge>
+                              )}
                           </div>
                           <p>{rec.reasonText}</p>
                         </div>
@@ -210,6 +223,12 @@ export default function LearnPage() {
                               inputMode,
                               "review",
                               rec.parentSessionId,
+                              {
+                                targetCriterionIds: rec.targetCriterionIds,
+                                reviewQuestionId: rec.reviewQuestionId,
+                                basisSource: rec.source,
+                                reasonText: rec.reasonText,
+                              },
                             )
                           }
                         >
@@ -449,6 +468,14 @@ export default function LearnPage() {
                   learningMode,
                   learningMode === "review"
                     ? matchingReview?.parentSessionId
+                    : undefined,
+                  learningMode === "review" && matchingReview
+                    ? {
+                        targetCriterionIds: matchingReview.targetCriterionIds,
+                        reviewQuestionId: matchingReview.reviewQuestionId,
+                        basisSource: matchingReview.source,
+                        reasonText: matchingReview.reasonText,
+                      }
                     : undefined,
                 )
               }

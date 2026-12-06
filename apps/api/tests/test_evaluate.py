@@ -167,3 +167,90 @@ def test_call_gemini_parses_upstream_json(monkeypatch):
     response = client.post("/api/v1/evaluate", json=_sample_payload())
     assert response.status_code == 200
     assert response.json()["candidate"]["rubricResults"][0]["rubricId"] == "ACID-R1"
+
+
+def test_evaluate_forwards_question_and_rubric_scope_to_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-server-key")
+    captured: dict = {}
+
+    class _FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "rubricResults": [
+                                                {
+                                                    "rubricId": "ACID-Q2",
+                                                    "status": "MATCHED",
+                                                    "evidenceId": "atomicity",
+                                                    "detail": "전체 취소 판단",
+                                                }
+                                            ],
+                                            "hasUnsupportedClaim": False,
+                                            "evidenceConflict": False,
+                                            "hintForNextStep": "",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    class _FakeAsyncClient:
+        def __init__(self, timeout: float):
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, url: str, headers: dict, json: dict):
+            captured["body"] = json
+            return _FakeResponse()
+
+    monkeypatch.setattr("app.main.httpx.AsyncClient", _FakeAsyncClient)
+    payload = {
+        "concept_id": "acid",
+        "phase": "EXPLAIN",
+        "question": "출금은 성공했지만 입금이 실패했다면 어떻게 처리해야 할까요?",
+        "question_id": "acid-quick-Q1",
+        "rubric_id": "acid-quick_check",
+        "rubric_scope": "quick_check",
+        "answer": "원자성에 따라 출금을 포함한 전체 작업을 취소해야 합니다.",
+        "approved_sources": [
+            {
+                "id": "atomicity",
+                "page": "개념 카드 2",
+                "text": "원자성은 작업 전체가 성공하거나 전체가 취소되도록 한다.",
+            }
+        ],
+        "rubric_items": [
+            {
+                "id": "ACID-Q2",
+                "keyword": "전체 작업 취소 판단",
+                "weight": 40,
+                "required": True,
+                "evidenceIds": ["atomicity"],
+            }
+        ],
+    }
+    response = client.post("/api/v1/evaluate", json=payload)
+    assert response.status_code == 200
+    forwarded_text = captured["body"]["contents"][0]["parts"][0]["text"]
+    forwarded = json.loads(forwarded_text)
+    assert forwarded["question"] == payload["question"]
+    assert forwarded["questionId"] == "acid-quick-Q1"
+    assert forwarded["rubricId"] == "acid-quick_check"
+    assert forwarded["rubricScope"] == "quick_check"
+

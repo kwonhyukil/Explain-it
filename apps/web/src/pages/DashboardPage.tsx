@@ -9,7 +9,11 @@ import {
 } from "../components/UiPrimitives";
 import { concepts, getConcept, getScenario, scenarios } from "../data/catalog";
 import { masterySummary } from "../features/achievements";
-import { progressFor, sessionSourceKind } from "../features/analytics";
+import { progressFor } from "../features/analytics";
+import {
+  getSessionSourceSummary,
+  sessionSourceSummaryLabel,
+} from "../features/evaluationSource";
 import { buildReviewRecommendations } from "../features/review";
 import { useAppNavigate } from "../navigation";
 import type { ScenarioId } from "../types";
@@ -30,14 +34,18 @@ function defaultScenarioForConcept(conceptId: string): ScenarioId {
 }
 
 export default function DashboardPage() {
-  const { state, start } = useAppContext();
+  const { state, aiMode, start } = useAppContext();
   const navigate = useAppNavigate();
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string | null>(
     null,
   );
   const progress = progressFor(state.sessions);
   const mastery = masterySummary(state.sessions);
-  const reviewList = buildReviewRecommendations(state.sessions);
+  const reviewList = buildReviewRecommendations(
+    state.sessions,
+    new Date(),
+    aiMode === "live" ? "live" : "all",
+  );
   const topReview = reviewList[0] ?? null;
   const weakConcepts = reviewList.filter(
     (r) =>
@@ -55,14 +63,8 @@ export default function DashboardPage() {
     (m) => m.id === selectedMilestoneId,
   );
 
-  const sourceLabel = (s: (typeof state.sessions)[number]) => {
-    const kind = sessionSourceKind(s);
-    return kind === "live"
-      ? "실제 AI"
-      : kind === "sample"
-        ? "샘플"
-        : "체험 기록";
-  };
+  const sourceLabel = (s: (typeof state.sessions)[number]) =>
+    sessionSourceSummaryLabel(getSessionSourceSummary(s));
 
   return (
     <div className="home-stack">
@@ -209,8 +211,15 @@ export default function DashboardPage() {
               <p className="returning-copy">
                 {topReview
                   ? topReview.reasonText
-                  : "첫 설명을 제출하면 규칙 기반 복습 일정을 추천해 드려요."}
+                  : "평가된 첫 설명을 제출하면 규칙 기반 복습 일정을 추천해 드려요."}
               </p>
+              {topReview && topReview.weakItems.length > 0 && (
+                <small className="returning-copy">
+                  {topReview.targetedReviewAvailable
+                    ? `맞춤 복습 항목: ${topReview.weakItems[0]}`
+                    : `보완 항목: ${topReview.weakItems.join(", ")}`}
+                </small>
+              )}
               {topReview ? (
                 <div className="returning-actions">
                   <Button
@@ -221,6 +230,12 @@ export default function DashboardPage() {
                         "guided",
                         "review",
                         topReview.parentSessionId,
+                        {
+                          targetCriterionIds: topReview.targetCriterionIds,
+                          reviewQuestionId: topReview.reviewQuestionId,
+                          basisSource: topReview.source,
+                          reasonText: topReview.reasonText,
+                        },
                       )
                     }
                   >
@@ -254,10 +269,11 @@ export default function DashboardPage() {
               {weakConcepts.length > 0 ? (
                 <ul className="weak-inline-list">
                   {weakConcepts.slice(0, 2).map((item) => (
-                    <li key={item.conceptId}>
+                    <li key={`${item.conceptId}-${item.source}`}>
                       <div>
                         <strong>{getConcept(item.conceptId).title}</strong>
                         <small>
+                          [{item.source === "live" ? "실제 AI" : "체험용"}]{" "}
                           {item.weakItems.length
                             ? item.weakItems.join(", ")
                             : item.reasonText}
@@ -273,6 +289,12 @@ export default function DashboardPage() {
                             "guided",
                             "review",
                             item.parentSessionId,
+                            {
+                              targetCriterionIds: item.targetCriterionIds,
+                              reviewQuestionId: item.reviewQuestionId,
+                              basisSource: item.source,
+                              reasonText: item.reasonText,
+                            },
                           )
                         }
                       >
@@ -303,10 +325,10 @@ export default function DashboardPage() {
                 </span>
               </strong>
               <small>
-                {mastery.liveMasteredCount > 0
-                  ? `실제 AI ${mastery.liveMasteredCount} · `
+                {mastery.demoCompletedCount > 0
+                  ? `체험 완료 ${mastery.demoCompletedCount} · `
                   : ""}
-                {masteryPercent}%
+                실제 AI {masteryPercent}%
               </small>
             </div>
             <div

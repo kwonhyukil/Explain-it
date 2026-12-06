@@ -1,7 +1,20 @@
 import type { IconName } from "../components/Icon";
 import { concepts, scenarios } from "../data/catalog";
 import type { LearningSession, ScenarioId } from "../types";
-import { isLiveAttempt } from "./analytics";
+import {
+  areAttemptsScoreComparable,
+  canUseForDemoMastery,
+  canUseForLearningMastery,
+  canUseForLiveAnalytics,
+  compareMisconceptionsByCriterion,
+  getAttemptSource,
+  getEffectiveEvaluation,
+  getEvaluationScorePercent,
+  getSessionSourceSummary,
+  isUngradedAttempt,
+} from "./evaluationSource";
+
+export type MilestoneCategory = "behavior" | "experience" | "live_verified";
 
 export interface Milestone {
   id: string;
@@ -9,17 +22,24 @@ export interface Milestone {
   description: string;
   nextHint: string;
   icon: IconName;
+  category: MilestoneCategory;
   achieved: boolean;
 }
 
 export interface MasterySummary {
   totalConcepts: number;
+  /** Strictly Live-AI verified unassisted transfer mastery (NEVER includes Mock or ungraded). */
   masteredConceptIds: string[];
   masteredCount: number;
   liveMasteredCount: number;
+  /** Mock demo flow completions (kept strictly separate from real mastery). */
+  demoCompletedConceptIds: string[];
+  demoCompletedCount: number;
   experiencedCount: number;
   milestones: Milestone[];
   achievedMilestoneCount: number;
+  liveMilestoneCount: number;
+  experienceMilestoneCount: number;
   nextConceptId: string;
   nextScenarioId: ScenarioId;
 }
@@ -28,14 +48,23 @@ export interface SessionGrowthSummary {
   firstScore: number | null;
   finalScore: number | null;
   delta: number | null;
+  maxScore: number;
   sameRubricCompared: boolean;
   isLiveEvaluated: boolean;
+  isMixedSource: boolean;
+  hasUngradedOnly: boolean;
   isQuickCheck: boolean;
+  isTargetedReview: boolean;
+  revisedWithHint: boolean;
   verifiedItems: string[];
   correctedItems: string[];
+  resolvedMisconceptionItems: string[];
+  newlyIntroducedMisconceptionItems: string[];
   correctedMisconceptions: number;
   remainingMisconceptions: number;
   passedTransferUnassisted: boolean;
+  liveTransferPassed: boolean;
+  demoTransferPassed: boolean;
   transferAttempted: boolean;
   transferPassed: boolean;
   attemptCount: number;
@@ -45,111 +74,141 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
   const actual = sessions.filter((s) => s.origin !== "sample");
   const allAttempts = actual.flatMap((s) => s.attempts);
 
-  // Quick Check (1-step explain only) MUST NOT be counted as full transfer-verified concept mastery.
-  const isTransferMasteredSession = (s: LearningSession) =>
+  // Real mastery: ONLY Live AI verified unassisted TRANSFER pass in non-quick-check session.
+  const isLiveTransferMastered = (s: LearningSession) =>
     s.learningMode !== "quick_check" &&
-    (s.learningStatus === "TRANSFER_PASSED" ||
-      (s.status === "COMPLETED" &&
-        s.attempts.some(
-          (a) => a.phase === "TRANSFER" && a.evaluation.passed === true,
-        )));
+    s.attempts.some(
+      (a) =>
+        a.phase === "TRANSFER" &&
+        !a.assisted &&
+        !a.isSampleAnswer &&
+        canUseForLearningMastery(a),
+    );
 
-  const masteredSet = new Set(
-    actual.filter(isTransferMasteredSession).map((s) => s.conceptId),
-  );
+  // Demo experience completion: Mock sample TRANSFER pass (never counted as real mastery).
+  const isDemoTransferCompleted = (s: LearningSession) =>
+    s.learningMode !== "quick_check" &&
+    s.attempts.some(
+      (a) => a.phase === "TRANSFER" && canUseForDemoMastery(a),
+    );
 
   const liveMasteredSet = new Set(
-    actual
-      .filter(
-        (s) =>
-          isTransferMasteredSession(s) &&
-          s.attempts.some(
-            (a) =>
-              a.phase === "TRANSFER" &&
-              a.evaluation.passed === true &&
-              isLiveAttempt(a),
-          ),
-      )
-      .map((s) => s.conceptId),
+    actual.filter(isLiveTransferMastered).map((s) => s.conceptId),
   );
-
+  const demoCompletedSet = new Set(
+    actual.filter(isDemoTransferCompleted).map((s) => s.conceptId),
+  );
   const experiencedSet = new Set(
     actual.filter((s) => s.attempts.length > 0).map((s) => s.conceptId),
   );
 
-  const hasFirstExplain = allAttempts.some((a) => a.phase === "EXPLAIN");
+  // Behavior-based: user wrote their own first explanation (auto-filled sample answers do NOT count as independent self-explanation).
+  const hasIndependentFirstExplain = allAttempts.some(
+    (a) => a.phase === "EXPLAIN" && !a.isSampleAnswer && a.answer.trim().length > 0,
+  );
 
-  const hasFixedMisconception = actual.some((session) => {
-    const hadMisconception = session.attempts.some((a) =>
-      a.evaluation.judgments.some((j) => j.verdict === "MISCONCEPTION"),
+  // Experience-based: completed a full demo learning flow in Mock mode.
+  const hasCompletedDemoFlow = actual.some(
+    (s) =>
+      s.status === "COMPLETED" &&
+      s.learningMode !== "quick_check" &&
+      getSessionSourceSummary(s) !== "live_only",
+  );
+
+  // Live-verified: resolved a real Live AI misconception criterion (MISCONCEPTION -> MATCH) and passed revision.
+  const hasRealFixedMisconception = actual.some((session) => {
+    const liveExplains = session.attempts.filter(
+      (a) => a.phase === "EXPLAIN" && canUseForLiveAnalytics(a),
     );
-    const passedRevision = session.attempts.some(
-      (a) => a.phase === "REVISE" && a.evaluation.passed === true,
+    const liveRevises = session.attempts.filter(
+      (a) => a.phase === "REVISE" && canUseForLiveAnalytics(a),
     );
-    return hadMisconception && passedRevision;
+    for (const before of liveExplains) {
+      for (const after of liveRevises) {
+        const afterEv = getEffectiveEvaluation(after);
+        if (!afterEv || afterEv.passed !== true) continue;
+        const delta = compareMisconceptionsByCriterion(
+          before,
+          after,
+          session.conceptId,
+        );
+        if (
+          delta.resolvedCriterionIds.length > 0 &&
+          delta.newlyIntroducedCriterionIds.length === 0
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   });
 
-  const hasUnassistedTransfer = allAttempts.some(
+  // Live-verified: passed TRANSFER independently without hints using Live AI.
+  const hasRealUnassistedTransfer = allAttempts.some(
     (a) =>
       a.phase === "TRANSFER" &&
-      a.evaluation.passed === true &&
-      !a.assisted,
+      !a.assisted &&
+      !a.isSampleAnswer &&
+      canUseForLearningMastery(a),
   );
 
-  const hasCalibratedMeta = allAttempts.some(
-    (a) =>
-      a.selfScore !== null &&
-      a.evaluation.total !== null &&
-      Math.abs(a.selfScore - a.evaluation.total * 10) <= 15,
-  );
-
-  const hasMultiConcept = experiencedSet.size >= 2;
+  // Live-verified: self-assessment within ±15%p of comparable Live AI score.
+  const hasRealCalibratedMeta = allAttempts.some((a) => {
+    if (!canUseForLiveAnalytics(a) || a.selfScore === null) return false;
+    const scorePct = getEvaluationScorePercent(getEffectiveEvaluation(a));
+    return scorePct !== null && Math.abs(a.selfScore - scorePct) <= 15;
+  });
 
   const milestones: Milestone[] = [
     {
       id: "first-explain",
       title: "첫 목소리",
-      description: "전공 개념을 내 말로 처음 설명했어요",
-      nextHint: "아무 개념이나 첫 설명을 제출해 보세요",
+      description: "예시 자동 입력 없이 내 말로 첫 설명을 작성했어요 (행동 성취)",
+      nextHint: "직접 내 말로 첫 설명을 작성해 제출해 보세요",
       icon: "book",
-      achieved: hasFirstExplain,
+      category: "behavior",
+      achieved: hasIndependentFirstExplain,
+    },
+    {
+      id: "demo-flow",
+      title: "체험 흐름 완주",
+      description: "체험 모드에서 설명·교정·응용 여정을 완주했어요 (체험 성취)",
+      nextHint: "집중 학습 체험 여정을 끝까지 완주해 보세요",
+      icon: "trophy",
+      category: "experience",
+      achieved: hasCompletedDemoFlow,
     },
     {
       id: "misconception-fixed",
-      title: "오개념 격파",
-      description: "오개념 근거를 확인하고 교정 통과했어요",
-      nextHint: "오개념을 수정해 재설명 통과를 달성해 보세요",
+      title: "실제 오개념 교정",
+      description: "실제 AI 진단에서 발견된 오개념 항목을 근거와 함께 바로잡았어요",
+      nextHint: "실제 AI 모드에서 오개념을 수정해 재설명 통과를 달성해 보세요",
       icon: "shield",
-      achieved: hasFixedMisconception,
+      category: "live_verified",
+      achieved: hasRealFixedMisconception,
     },
     {
       id: "transfer-clear",
-      title: "응용 돌파",
-      description: "힌트 없이 새 상황 응용 검증을 통과했어요",
-      nextHint: "마지막 응용 단계를 도움 없이 통과해 보세요",
+      title: "실제 응용 통과",
+      description: "실제 AI 평가에서 힌트 없이 새 상황 응용을 통과했어요",
+      nextHint: "실제 AI 모드에서 마지막 응용 단계를 도움 없이 통과해 보세요",
       icon: "target",
-      achieved: hasUnassistedTransfer,
+      category: "live_verified",
+      achieved: hasRealUnassistedTransfer,
     },
     {
       id: "calibrated-mind",
-      title: "정확한 메타인지",
-      description: "예상 이해도와 진단 격차를 ±15%p 이내로 맞췄어요",
-      nextHint: "자기평가 점수를 입력해 격차 ±15%p 이내를 달성해 보세요",
+      title: "정확한 자기평가",
+      description: "실제 AI 평가와 예상 이해도 격차를 ±15%p 이내로 맞췄어요",
+      nextHint: "실제 AI 평가에서 자기평가 격차 ±15%p 이내를 달성해 보세요",
       icon: "trend",
-      achieved: hasCalibratedMeta,
-    },
-    {
-      id: "concept-explorer",
-      title: "개념 탐험가",
-      description: "서로 다른 2개 이상의 전공 개념을 체험했어요",
-      nextHint: "다른 전공 개념도 하나 더 도전해 보세요",
-      icon: "trophy",
-      achieved: hasMultiConcept,
+      category: "live_verified",
+      achieved: hasRealCalibratedMeta,
     },
   ];
 
   const nextConcept =
-    concepts.find((c) => !masteredSet.has(c.id)) ?? concepts[0];
+    concepts.find((c) => !liveMasteredSet.has(c.id)) ?? concepts[0];
   const recommendedScenario =
     scenarios.find((s) => s.conceptId === nextConcept.id && s.id !== "hold") ??
     scenarios.find((s) => s.conceptId === nextConcept.id) ??
@@ -157,12 +216,20 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
 
   return {
     totalConcepts: concepts.length,
-    masteredConceptIds: [...masteredSet],
-    masteredCount: masteredSet.size,
+    masteredConceptIds: [...liveMasteredSet],
+    masteredCount: liveMasteredSet.size,
     liveMasteredCount: liveMasteredSet.size,
+    demoCompletedConceptIds: [...demoCompletedSet],
+    demoCompletedCount: demoCompletedSet.size,
     experiencedCount: experiencedSet.size,
     milestones,
     achievedMilestoneCount: milestones.filter((m) => m.achieved).length,
+    liveMilestoneCount: milestones.filter(
+      (m) => m.category === "live_verified" && m.achieved,
+    ).length,
+    experienceMilestoneCount: milestones.filter(
+      (m) => m.category !== "live_verified" && m.achieved,
+    ).length,
     nextConceptId: nextConcept.id,
     nextScenarioId: recommendedScenario.id,
   };
@@ -171,85 +238,136 @@ export function masterySummary(sessions: LearningSession[]): MasterySummary {
 export function sessionGrowthSummary(
   session: LearningSession,
 ): SessionGrowthSummary {
-  const firstExplain = session.attempts.find(
-    (a) => a.phase === "EXPLAIN" && a.evaluation.total !== null,
+  const sourceSummary = getSessionSourceSummary(session);
+  const isLiveEvaluated = sourceSummary === "live_only";
+  const isMixedSource = sourceSummary === "mixed";
+  const hasUngradedOnly = sourceSummary === "ungraded_only";
+
+  const evaluatedAttempts = session.attempts.filter(
+    (a) => getEffectiveEvaluation(a) !== null && !isUngradedAttempt(a),
   );
-  const latestRevise = [...session.attempts]
-    .reverse()
-    .find((a) => a.phase === "REVISE" && a.evaluation.total !== null);
+
+  const firstExplain = evaluatedAttempts.find((a) => {
+    const ev = getEffectiveEvaluation(a);
+    return a.phase === "EXPLAIN" && ev !== null && ev.total !== null;
+  });
+  const latestRevise = [...evaluatedAttempts].reverse().find((a) => {
+    const ev = getEffectiveEvaluation(a);
+    return a.phase === "REVISE" && ev !== null && ev.total !== null;
+  });
   const latestTransfer = [...session.attempts]
     .reverse()
     .find((a) => a.phase === "TRANSFER");
 
-  // Only compare score deltas when EXPLAIN and REVISE use the exact same rubric version and origin.
   const sameRubricCompared = Boolean(
     firstExplain &&
       latestRevise &&
-      firstExplain.evaluation.rubricVersion ===
-        latestRevise.evaluation.rubricVersion &&
-      isLiveAttempt(firstExplain) === isLiveAttempt(latestRevise),
+      areAttemptsScoreComparable(
+        firstExplain,
+        latestRevise,
+        session.conceptId,
+        session.conceptId,
+      ),
   );
 
-  const firstScore = firstExplain?.evaluation.total ?? null;
+  const firstEval = firstExplain ? getEffectiveEvaluation(firstExplain) : null;
+  const reviseEval = latestRevise ? getEffectiveEvaluation(latestRevise) : null;
+
+  const firstScore = firstEval?.total ?? null;
   const finalScore = sameRubricCompared
-    ? (latestRevise?.evaluation.total ?? null)
+    ? (reviseEval?.total ?? null)
     : firstScore;
+  const maxScore = firstEval?.maxScore ?? reviseEval?.maxScore ?? 10;
   const delta =
     sameRubricCompared && firstScore !== null && finalScore !== null
-      ? finalScore - firstScore
+      ? Number((finalScore - firstScore).toFixed(1))
       : null;
 
-  const firstMisconceptions =
-    firstExplain?.evaluation.judgments.filter(
-      (j) => j.verdict === "MISCONCEPTION",
-    ) ?? [];
-  const compareAfter = latestRevise ?? latestTransfer ?? firstExplain;
-  const afterMisconceptions =
-    compareAfter?.evaluation.judgments.filter(
-      (j) => j.verdict === "MISCONCEPTION",
-    ) ?? [];
+  const compareAfter =
+    (sameRubricCompared ? latestRevise : undefined) ??
+    [...evaluatedAttempts].reverse()[0] ??
+    firstExplain;
+  const compareAfterEval = compareAfter
+    ? getEffectiveEvaluation(compareAfter)
+    : null;
 
-  const verifiedItems = (compareAfter?.evaluation.judgments ?? [])
+  const misconceptionDelta = compareMisconceptionsByCriterion(
+    firstExplain,
+    sameRubricCompared ? latestRevise : undefined,
+    session.conceptId,
+  );
+
+  const afterMisconceptions = (compareAfterEval?.judgments ?? []).filter(
+    (j) => j.verdict === "MISCONCEPTION",
+  );
+
+  const verifiedItems = (compareAfterEval?.judgments ?? [])
     .filter((j) => j.verdict === "MATCH")
     .map((j) => j.title);
 
   const correctedItems =
-    latestRevise && firstExplain
-      ? firstExplain.evaluation.judgments
+    sameRubricCompared && firstEval && reviseEval
+      ? firstEval.judgments
           .filter(
             (beforeJ) =>
               (beforeJ.verdict === "MISCONCEPTION" ||
                 beforeJ.verdict === "MISSING") &&
-              latestRevise.evaluation.judgments.some(
+              reviseEval.judgments.some(
                 (afterJ) =>
-                  afterJ.code === beforeJ.code && afterJ.verdict === "MATCH",
+                  (afterJ.criterionId || afterJ.code) ===
+                    (beforeJ.criterionId || beforeJ.code) &&
+                  afterJ.verdict === "MATCH",
               ),
           )
           .map((j) => j.title)
       : [];
 
+  const liveTransferPassed = session.attempts.some(
+    (a) =>
+      a.phase === "TRANSFER" &&
+      !a.assisted &&
+      canUseForLearningMastery(a),
+  );
+  const demoTransferPassed = session.attempts.some(
+    (a) =>
+      a.phase === "TRANSFER" &&
+      !a.assisted &&
+      canUseForDemoMastery(a),
+  );
+  const latestTransferEval = latestTransfer
+    ? getEffectiveEvaluation(latestTransfer)
+    : null;
+
   return {
     firstScore,
     finalScore,
     delta,
+    maxScore,
     sameRubricCompared,
-    isLiveEvaluated: session.attempts.some(isLiveAttempt),
+    isLiveEvaluated,
+    isMixedSource,
+    hasUngradedOnly,
     isQuickCheck: session.learningMode === "quick_check",
+    isTargetedReview: Boolean(
+      session.learningMode === "review" &&
+        session.reviewTargetCriterionIds &&
+        session.reviewTargetCriterionIds.length > 0,
+    ),
+    revisedWithHint: Boolean(latestRevise?.assisted),
     verifiedItems,
     correctedItems,
-    correctedMisconceptions: Math.max(
-      0,
-      firstMisconceptions.length - afterMisconceptions.length,
-    ),
+    resolvedMisconceptionItems: misconceptionDelta.resolvedTitles,
+    newlyIntroducedMisconceptionItems: misconceptionDelta.newlyIntroducedTitles,
+    correctedMisconceptions: misconceptionDelta.resolvedCriterionIds.length,
     remainingMisconceptions: afterMisconceptions.length,
-    passedTransferUnassisted: session.attempts.some(
-      (a) =>
-        a.phase === "TRANSFER" &&
-        a.evaluation.passed === true &&
-        !a.assisted,
-    ),
+    passedTransferUnassisted: liveTransferPassed,
+    liveTransferPassed,
+    demoTransferPassed,
     transferAttempted: Boolean(latestTransfer),
-    transferPassed: latestTransfer?.evaluation.passed === true,
+    transferPassed:
+      latestTransfer !== undefined &&
+      getAttemptSource(latestTransfer) === "live_user" &&
+      latestTransferEval?.passed === true,
     attemptCount: session.attempts.length,
   };
 }

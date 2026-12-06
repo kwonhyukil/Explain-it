@@ -265,3 +265,33 @@
 - 미해결 한계 및 향후 작업(P3):
   - 실제 PDF 파싱·동적 루브릭·승인 원문 RAG·계정 간 동기화·실제 교수자 검토 요청 전송은 P3 향후 범위.
   - 실제 마이크 환경의 브라우저별 STT/TTS 수동 시험 및 대학생 대상 사용성 평가 예정.
+
+### 2026-12-06 · Explain-It v2.1 안정화 및 데이터 신뢰성 개선 (FIX-01~05, Phase 0~5)
+
+- 기준 커밋 / 브랜치: `1a6383a` / `fix_quick_check_rubric`
+- 신규 파일:
+  - `apps/web/src/features/evaluationSource.ts` (Attempt 단위 출처 판정·충돌 감지·점수 비교 가능성·항목별 오개념 전이 중앙 도메인 모듈)
+  - `apps/web/src/data/reviewQuestions.ts` (4개 개념 16개 평가 항목 맞춤형 복습 로컬 질문 은행 및 전용 2항목 60/40 루브릭)
+  - `apps/web/src/v21_regression.test.ts` (필수 회귀 시나리오 TC-01~TC-14 전체 자동 검증)
+  - `docs/10_V2_1_STABILIZATION.md` (v2.1 안정화 설계·구현·테스트 수정 사유·한계 기록)
+- 수정 파일:
+  - 도메인·데이터·정책·스토리지: `apps/web/src/types.ts`, `apps/web/src/scenarioEngine.ts`, `apps/web/src/storage.ts`, `apps/web/src/data/{catalog,rubrics,liveRubrics,fixtures,highlights,evaluations}.ts`, `apps/web/src/services/{learningService,mockService,LiveAIService,PolicyEngine}.ts`, `apps/web/src/features/{analytics,achievements,review,followUp}.ts`, `apps/api/app/main.py`
+  - 화면·컴포넌트·스타일: `apps/web/src/App.tsx`, `apps/web/src/appContext.ts`, `apps/web/src/components/EvaluationView.tsx`, `apps/web/src/features/correction/BeforeAfter.tsx`, `apps/web/src/pages/{DashboardPage,LearnPage,SessionPage,HistoryPage,AnalyticsPage,InstructorDashboard}.tsx`, `apps/web/src/theme.css`
+  - 테스트·문서: `apps/web/src/{scenarioEngine,storage}.test.ts`, `apps/web/src/features/{achievements,review}.test.ts`, `apps/web/src/pages/InstructorDashboard.test.ts`, `apps/web/src/services/{PolicyEngine,LiveAIService,learningService}.test.ts`, `apps/web/e2e/{demo,instructor}.spec.ts`, `apps/api/tests/test_evaluate.py`, `README.md`, `tasks/BACKLOG.md`, `tasks/STATUS.md`
+- 구현 요약:
+  - **Phase 1 (FIX-02, FIX-04)**: `Attempt`의 `userEvaluation`(실제 AI 전용)과 `demoEvaluation`(참고 시연 전용)을 분리해 미검증 자유 입력과 `legacy_unverified`의 `evaluation`을 `null`로 격리. `evaluationSource.ts`에서 충돌 메타데이터 보수적 판정 및 Attempt 단위 필터링(`attemptMatchesFilter`) 중앙화. `demoFlowStatus`와 `learningVerificationStatus` 분리, `storage.ts` v1/v2/v3 → v4 멱등 마이그레이션, 교수자 리포트의 출처·학생 수/기록 수 분리 및 미평가 제외 적용.
+  - **Phase 2 (FIX-01)**: 4개 개념 전체에 `quickCheckRubrics`(3항목, 가중치 합 100) 및 전용 질문·예시 답변·하이라이트·Mock fixture 구축. `PolicyEngine`·`scoreJudgmentsDetailed`의 가변 항목 수/배점 합 100 검증 및 `LiveAIService`·FastAPI `/api/v1/evaluate`의 `question`·`question_id`·`rubric_id`·`rubric_scope` 전달 적용.
+  - **Phase 3 (FIX-03 및 9장 점검)**: `review.ts`의 `live`·`mock_experience` 풀 완전 분리, `basisAttemptIds`·`basisEvaluatedAt`(`attempt.submittedAt` 기준 `dueAt` 고정)·`HOLD_REVIEW` 분리, 전 화면 출처 필터 일관성 확보. `achievements.ts`·`BeforeAfter.tsx`의 항목별 오개념 전이(`compareMisconceptionsByCriterion`)·동일 루브릭/항목 집합 비교·체험/실제 성취 분리, `learningService.ts`의 최근 Live PASS 이후 같은 범위 연속 재시도 카운트 개선.
+  - **Phase 4 (FIX-05)**: `data/reviewQuestions.ts`에 16개 평가 항목 맞춤형 질문·전용 루브릭 구축, `computeConceptCriterionStates`로 통과 항목만 갱신·다음 취약 항목 연결, `SessionPage`·`LearnPage`·`DashboardPage`·`AnalyticsPage`에 최소한의 맞춤형 복습 안내 배너 및 항목별 상태 표시 연결.
+- 실제 실행 명령 및 결과:
+  - `npm run typecheck`: **PASS** (`tsc -b --noEmit`)
+  - `npm test`: **PASS (87/87)** — 11개 파일 (기존 단위 테스트 정비 + 신규 `v21_regression.test.ts` TC-01~TC-14 14건, `PolicyEngine`·`LiveAIService`·`learningService` 신규 계약 테스트 포함)
+  - `apps/api` `.\.venv\Scripts\pytest.exe -v`: **PASS (9/9)** (`test_evaluate.py` 6건 포함, `question`·`rubric_id`·`rubric_scope` 전달 검증 추가)
+  - `npm run build` & `npm run check:secrets`: **PASS** (`index` 445.21 kB, `Charts` 443.76 kB, Vite 500 kB 경고 없음, 번들 시크릿 0건)
+  - `EXPLAIN_IT_E2E_PREVIEW=1 npx --workspace @explain-it/web playwright test --reporter=list`: **PASS (46/46)** — Chromium Desktop + Mobile (빠른 확인 3항목 루브릭·자유 입력 미검증/복습 제외·맞춤형 복습 배너·교수자 리포트 미평가 제외·360/390/768/1024/1440px 6개 페이지 가로 넘침 0px 검증 포함)
+  - 시각 QA 스크린샷 비교: 변경 전(12장) vs 변경 후(16장: 신규/재방문 홈, 학습하기, 설명/진단/교정/완료, 기록, 분석, 교수자 리포트, 빠른 확인 3항목 진단·완료, 맞춤형 복습 데스크톱·360px 모바일) 육안 검수 완료. 완료 화면의 중복 `학습 분석 보기` 버튼을 시각 QA에서 발견해 제거 후 재빌드·재검증 완료.
+  - 실제 Gemini API 실모델 Smoke Test: **BLOCKED** (유료 API 키 및 비용 승인 부재, 무비용 원칙 준수).
+- 미해결 위험 및 향후 작업:
+  - 실제 Gemini API 기반 의미 판정 정확도 검증(승인·키 확보 후 실모델 Smoke Test 필요).
+  - 현재 근거 카드는 시연용 로컬 `fixture`이며 실제 교수자 승인 PDF 원문·RAG 연동은 P3 향후 범위.
+

@@ -1,6 +1,13 @@
-import type { LiveEvaluation, Phase } from "../types";
+import type { LiveEvaluation, Phase, RubricScope } from "../types";
 import { liveRubricFor } from "../data/liveRubrics";
 import { evaluatePolicy, type Candidate } from "./PolicyEngine";
+
+export interface LiveEvaluateOptions {
+  question?: string;
+  questionId?: string;
+  rubricId?: string;
+  rubricScope?: RubricScope;
+}
 
 export type LiveAIErrorCode =
   | "UNSUPPORTED_CONCEPT"
@@ -38,12 +45,16 @@ export async function evaluateLive(
   selfScore: number | null,
   attemptCount = 1,
   timeoutMs = DEFAULT_LIVE_TIMEOUT_MS,
+  options?: LiveEvaluateOptions,
 ): Promise<LiveEvaluation> {
   if (!answer.trim()) {
     throw new LiveAIError("EMPTY_OR_SHORT", "설명을 입력한 뒤 제출해 주세요.");
   }
 
-  const rubric = liveRubricFor(conceptId, phase);
+  const rubric = liveRubricFor(conceptId, phase, {
+    rubricId: options?.rubricId,
+    scope: options?.rubricScope,
+  });
   if (!rubric) {
     throw new LiveAIError(
       "UNSUPPORTED_CONCEPT",
@@ -63,6 +74,10 @@ export async function evaluateLive(
       body: JSON.stringify({
         concept_id: conceptId,
         phase,
+        question: options?.question,
+        question_id: options?.questionId,
+        rubric_id: rubric.rubricId,
+        rubric_scope: rubric.scope,
         answer,
         approved_sources: rubric.approvedSources,
         rubric_items: rubric.rubricItems,

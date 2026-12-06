@@ -100,3 +100,15 @@
 | V2-03 | 3 | P1 | 규칙 기반 복습 추천(MVP), 동일 루브릭 완료 요약, 출처 필터·반복 오개념 분석 | DONE | `review.ts` 단위·E2E PASS |
 | V2-04 | 4 | P2 | `/guide` 보조 메뉴, `:focus-visible`, 360~1440px 반응형·큰 글씨 검증 | DONE | 5개 폭 가로 넘침 0px PASS |
 | V2-05 | 5 | P3 | 실모델 Smoke Test, 대학생 5~8명 사용성 평가, 실제 PDF·RAG·계정 동기화 | BLOCKED / TODO | API 키 승인·실사용자 모집 필요 |
+
+## v2.1 안정화 및 데이터 신뢰성 개선 현황 (2026-12-06)
+
+| ID | Phase | 우선 | 항목 | 상태 | 비고 |
+|---|---|---|---|---|---|
+| FIX-01 | 2 | P0 | 빠른 이해도 확인 전용 질문·3항목 루브릭·가변 배점 정책·API 계약 | DONE | TC-01/02 단위·FastAPI·E2E PASS |
+| FIX-02 | 1 | P0 | Attempt 단위 평가 출처 분리(`evaluationSource.ts`)·혼합 세션 처리 | DONE | TC-03/14 단위·E2E PASS |
+| FIX-03 | 3 | P0 | 출처 일관 복습 추천·HOLD 분리·평가 시각 기준 `dueAt` 고정 | DONE | TC-04/07/13/14 단위·E2E PASS |
+| FIX-04 | 1 | P0 | 미검증 자유 입력·시연 평가 분리, v1/v2/v3→v4 마이그레이션, 교수자 리포트 | DONE | TC-05/06/11/12 단위·E2E PASS |
+| FIX-05 | 4 | P1 | 16개 평가 항목별 맞춤형 복습 질문 은행·전용 루브릭·항목 상태 갱신 | DONE | TC-08 단위·E2E·시각 QA PASS |
+| V21-EX | 3 | P1 | 동일 루브릭/항목 비교, 항목별 오개념 전이, 성취 분리, 재시도 정책 개선 | DONE | TC-09/10·재시도 단위 PASS |
+| V21-LIVE | 5 | P3 | 실제 Gemini API 실모델 Smoke Test | BLOCKED | 유료 API 키·비용 승인 미확보 |
