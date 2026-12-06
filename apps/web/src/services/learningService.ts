@@ -85,6 +85,20 @@ export function createLearningService(getMode: () => AiMode): LearningService {
         targetScope,
       );
 
+      const previousAttempt =
+        step.phase === "REVISE" ? session.attempts.at(-1) : undefined;
+      const previousEval = previousAttempt
+        ? getEffectiveEvaluation(previousAttempt)
+        : null;
+      const revisionFocusCriterionIds =
+        step.phase === "REVISE" && previousEval
+          ? previousEval.judgments
+              .filter(
+                (j) => j.verdict === "MISCONCEPTION" || j.verdict === "MISSING",
+              )
+              .map((j) => j.criterionId || j.code)
+          : undefined;
+
       const evaluation = await evaluateLive(
         session.conceptId,
         step.phase,
@@ -97,6 +111,7 @@ export function createLearningService(getMode: () => AiMode): LearningService {
           questionId: step.questionId,
           rubricId: step.rubricId,
           rubricScope: targetScope,
+          revisionFocusCriterionIds,
         },
       );
 

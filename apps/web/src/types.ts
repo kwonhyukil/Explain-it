@@ -89,6 +89,27 @@ export type MaterialProcessingStatus =
   | "image_scan_detected"
   | "error";
 
+export type MaterialPersistenceStatus =
+  | "pending"
+  | "persisted"
+  | "temporary"
+  | "failed"
+  | "missing_content";
+
+export interface MaterialOperation {
+  operationId: string;
+  type: "IMPORT" | "DELETE";
+  documentId: string;
+  status: "PENDING" | "COMMITTED" | "FAILED";
+  createdConceptIds: string[];
+  createdQuestionIds?: string[];
+  createdChunkIds: string[];
+  startedAt: string;
+  updatedAt: string;
+  compensated?: boolean;
+  errorMessage?: string;
+}
+
 export type MaterialSourceType =
   | "pdf_upload"
   | "text_paste"
@@ -130,6 +151,7 @@ export interface LearningMaterial {
   chunkCount: number;
   charCount: number;
   processingStatus: MaterialProcessingStatus;
+  persistenceStatus?: MaterialPersistenceStatus;
   processingNote?: string;
   version: number;
   linkedConceptIds: string[];
@@ -196,6 +218,8 @@ export interface StudyPlan {
   unitName?: string;
   conceptIds: string[];
   targetDate: string;
+  /** Whether `targetDate` itself is included as a study day (default true). */
+  includeTargetDate?: boolean;
   availableMinutesPerDay: number;
   estimatedMinutesPerConcept: number;
   completedConceptIds: string[];
@@ -271,6 +295,43 @@ export interface RubricDefinition {
   criteria: Criterion[];
 }
 
+export type SelfCheckStatus =
+  | "unchecked"
+  | "understood"
+  | "partial"
+  | "needs_review";
+
+export interface SelfCheckCriterion {
+  id: string;
+  questionId: string;
+  title: string;
+  description: string;
+  required: boolean;
+  evidenceIds: string[];
+  version: string;
+}
+
+export interface SelfCheckItem {
+  criterionId: string;
+  title: string;
+  description?: string;
+  required?: boolean;
+  evidenceIds?: string[];
+  version?: string;
+  status: SelfCheckStatus;
+  /** True only for migrated pre-v3.1 `partial` items whose explicit user choice cannot be verified. */
+  legacyDefaultUncertain?: boolean;
+}
+
+export interface AttemptQuestionSnapshot {
+  questionId?: string;
+  questionText: string;
+  rubricId?: string;
+  rubricScope: RubricScope;
+  rubricVersion?: string;
+  criteriaVersion?: string;
+}
+
 export interface LearningQuestion {
   id: string;
   questionId?: string;
@@ -283,7 +344,9 @@ export interface LearningQuestion {
   questionText?: string;
   rubricId: string;
   rubricVersion?: string;
+  criteriaVersion?: string;
   targetCriterionIds: string[];
+  selfCheckCriteria?: SelfCheckCriterion[];
   evidenceIds?: string[];
   difficulty?: "basic" | "intermediate" | "transfer";
   questionSource?:
@@ -385,6 +448,7 @@ export interface Scenario {
 
 export interface Attempt {
   id: string;
+  conceptId?: string;
   stepIndex: number;
   round?: number;
   phase: Phase;
@@ -405,12 +469,12 @@ export interface Attempt {
   assisted: boolean;
   hintCount?: number;
   submittedAt: string;
+  /** Immutable snapshot of question & rubric scope/version at submission time (Task 14). */
+  questionSnapshot?: AttemptQuestionSnapshot;
   /** Self-check checklist results for user-authored or rubric-referenced self-check sessions (never generates AI score). */
-  selfCheckItems?: {
-    criterionId: string;
-    title: string;
-    status: "understood" | "partial" | "needs_review";
-  }[];
+  selfCheckItems?: SelfCheckItem[];
+  selfCheckCompleted?: boolean;
+  selfCheckSkipped?: boolean;
   selfCheckNote?: string;
   /** Actual Live AI evaluation of the user's own answer (null unless evaluationSource === "live_user"). */
   userEvaluation: LiveEvaluation | null;
@@ -582,7 +646,10 @@ export interface LearningService {
     note?: string,
   ): Promise<LearningSession>;
   requestHint(sessionId: string): Promise<LearningSession>;
-  continueSession(sessionId: string): Promise<LearningSession>;
+  continueSession(
+    sessionId: string,
+    options?: { skipSelfCheck?: boolean },
+  ): Promise<LearningSession>;
   pauseSession(sessionId: string): Promise<LearningSession>;
   resumeSession(sessionId: string): Promise<LearningSession>;
   reset(): Promise<DemoState>;

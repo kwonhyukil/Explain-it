@@ -21,6 +21,8 @@ const quotes: Record<string, string> = {
   read: "적절한 인덱스는 조회 비용을 낮출 수 있다.",
   write: "데이터 변경 시 관련 인덱스도 갱신해야 하므로 쓰기 비용이 증가할 수 있다.",
   balance: "인덱스 선택에는 조회 이점과 저장·쓰기 비용을 함께 고려한다.",
+  isolation_tradeoff:
+    "격리 수준을 높이면 동시 실행 간섭은 줄어들 수 있지만 잠금 대기나 동시 처리 성능에 영향을 줄 수 있으며, 구체적인 동작은 DBMS 구현과 설정에 따라 달라진다.",
 };
 
 export const evidenceById: Record<string, Evidence> = Object.fromEntries(
@@ -110,6 +112,43 @@ export const transferRubrics: Record<
       item("ACID-T3", "일관성 유지", "재고·주문 또는 좌석 제약 유지", ["consistency"], true),
       item("ACID-T4", "확정·취소 판단", "실패 시 취소, 성공 시 확정", ["commit", "rollback"]),
       item("ACID-T5", "상황 근거", "판단 이유를 새 상황에 연결", ["atomicity", "consistency"]),
+    ],
+  },
+  isolation: {
+    version: "DEMO-ISOLATION-TRANSFER-R1",
+    criteria: [
+      item(
+        "ISO-T1",
+        "동시 신청 충돌 파악",
+        "정원이 1명 남은 강좌에 두 학생이 동시에 신청할 때의 읽기·변경 충돌 파악",
+        ["conflict"],
+      ),
+      item(
+        "ISO-T2",
+        "격리성 적용 판단",
+        "동시 실행 트랜잭션 간 간섭을 제어해 중복 등록을 막아야 한다고 판단",
+        ["isolation"],
+        true,
+      ),
+      item(
+        "ISO-T3",
+        "격리 수준·구현 차이 고려",
+        "격리 수준에 따라 허용되는 동시 실행 현상과 DBMS 구현·설정 차이를 함께 고려",
+        ["level", "isolation_tradeoff"],
+        true,
+      ),
+      item(
+        "ISO-T4",
+        "동시성·성능 균형",
+        "격리 강도와 잠금 대기·동시 처리 성능 영향을 균형 있게 고려",
+        ["isolation_tradeoff"],
+      ),
+      item(
+        "ISO-T5",
+        "수강신청 상황 근거",
+        "중복 등록 방지 판단을 수강신청 상황에 구체적으로 연결",
+        ["isolation", "conflict"],
+      ),
     ],
   },
   rollback: {

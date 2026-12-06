@@ -1,16 +1,21 @@
 import type { LiveEvaluation, Phase, RubricScope } from "../types";
+import { resolveEvaluationContract } from "../data/evaluationContracts";
 import { liveRubricFor } from "../data/liveRubrics";
 import { evaluatePolicy, type Candidate } from "./PolicyEngine";
 
 export interface LiveEvaluateOptions {
+  /** Retained for call-site display metadata only; NEVER sent to server as trusted grading prompt. */
   question?: string;
   questionId?: string;
   rubricId?: string;
   rubricScope?: RubricScope;
+  /** Optional criterion IDs to emphasize in server-approved REVISE template. */
+  revisionFocusCriterionIds?: string[];
 }
 
 export type LiveAIErrorCode =
   | "UNSUPPORTED_CONCEPT"
+  | "CONTRACT_MISMATCH"
   | "EMPTY_OR_SHORT"
   | "SERVER_UNREACHABLE"
   | "API_KEY_MISSING"
@@ -55,11 +60,39 @@ export async function evaluateLive(
     rubricId: options?.rubricId,
     scope: options?.rubricScope,
   });
-  if (!rubric) {
+  const contract = resolveEvaluationContract(conceptId, phase, {
+    questionId: options?.questionId,
+    rubricId: options?.rubricId ?? rubric?.rubricId,
+    rubricScope: options?.rubricScope ?? rubric?.scope,
+  });
+  if (!rubric || !contract) {
     throw new LiveAIError(
       "UNSUPPORTED_CONCEPT",
-      "이 개념은 현재 실제 AI 평가를 지원하지 않습니다. Mock 모드(체험 모드)를 선택해 주세요.",
+      "이 개념 또는 질문은 현재 서버 평가 계약에 등록된 실제 AI 평가 대상이 아닙니다. Mock 모드(체험 모드)를 선택해 주세요.",
     );
+  }
+
+  const requestBody: Record<string, unknown> = {
+    concept_id: contract.conceptId,
+    question_id: contract.questionId,
+    rubric_id: contract.rubricId,
+    rubric_version: contract.rubricVersion,
+    rubric_scope: contract.rubricScope,
+    phase: contract.phase,
+    answer,
+  };
+  if (
+    contract.phase === "REVISE" &&
+    options?.revisionFocusCriterionIds &&
+    options.revisionFocusCriterionIds.length > 0
+  ) {
+    const allowedIds = new Set(contract.criteria.map((c) => c.id));
+    const filtered = options.revisionFocusCriterionIds.filter((id) =>
+      allowedIds.has(id),
+    );
+    if (filtered.length > 0) {
+      requestBody.revision_focus_criterion_ids = filtered;
+    }
   }
 
   const controller = new AbortController();
@@ -71,17 +104,7 @@ export async function evaluateLive(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({
-        concept_id: conceptId,
-        phase,
-        question: options?.question,
-        question_id: options?.questionId,
-        rubric_id: rubric.rubricId,
-        rubric_scope: rubric.scope,
-        answer,
-        approved_sources: rubric.approvedSources,
-        rubric_items: rubric.rubricItems,
-      }),
+      body: JSON.stringify(requestBody),
     });
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
@@ -99,16 +122,34 @@ export async function evaluateLive(
   }
 
   if (!response.ok) {
+    if (response.status === 400) {
+      throw new LiveAIError(
+        "CONTRACT_MISMATCH",
+        "평가 질문·루브릭 계약이 서버 정의와 일치하지 않아 요청이 거부되었습니다. 화면을 새로고침하거나 Mock 모드(체험 모드)를 이용해 주세요.",
+      );
+    }
+    if (response.status === 422) {
+      throw new LiveAIError(
+        "EMPTY_OR_SHORT",
+        "답변 형식이 올바르지 않거나 최대 길이(4,000자)를 초과했습니다. 내용을 확인한 뒤 다시 제출해 주세요.",
+      );
+    }
     if (response.status === 429) {
       throw new LiveAIError(
         "RATE_LIMIT",
-        "Gemini 호출 한도에 도달했습니다. 잠시 후 다시 시도하거나 Mock 모드(체험 모드)로 전환해 주세요.",
+        "평가 요청 한도에 도달했습니다. 잠시 후 다시 시도하거나 Mock 모드(체험 모드)로 전환해 주세요.",
       );
     }
     if (response.status === 503) {
       throw new LiveAIError(
         "API_KEY_MISSING",
         "서버에 Gemini API 키가 설정되지 않았습니다. Mock 모드(체험 모드)로 전환해 시연을 계속할 수 있습니다.",
+      );
+    }
+    if (response.status === 502) {
+      throw new LiveAIError(
+        "INVALID_RESPONSE",
+        "AI 평가 응답 검증 또는 업스트림 호출에 실패했습니다. 작성한 초안은 보존되었으니 잠시 후 다시 시도하거나 Mock 모드(체험 모드)로 전환해 주세요.",
       );
     }
     throw new LiveAIError(

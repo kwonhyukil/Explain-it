@@ -42,12 +42,14 @@ export const concepts: Concept[] = [
       "두 사람이 동시에 마지막 남은 공연 좌석 1개를 예약 버튼을 눌렀을 때 어떤 문제가 생길 수 있고, 시스템은 어떻게 막아야 할까요?",
     explainQuestion:
       "두 사용자가 같은 좌석을 동시에 예약하려고 합니다. 트랜잭션 격리성이 어떤 문제를 막고, 격리 수준에 따라 어떤 차이가 생길 수 있는지 설명해 주세요.",
+    transferQuestion:
+      "온라인 수강신청에서 정원이 1명 남은 강좌에 두 학생이 동시에 신청했습니다. 중복 등록을 막기 위해 트랜잭션 격리성이 어떤 역할을 해야 하며, 격리 수준이나 동시성 제어를 선택할 때 DBMS별 구현 차이와 성능 영향을 어떻게 고려해야 하는지 설명해 주세요.",
     description: "동시 실행에서 발생하는 읽기 문제와 격리 수준을 살펴봐요.",
     definition:
       "동시에 실행되는 트랜잭션 간 간섭을 격리 수준에 따라 제어하는 메커니즘.",
     accent: "blue",
     isBuiltIn: true,
-    evaluationCapability: "demo_only",
+    evaluationCapability: "live_and_demo",
   },
   {
     id: "rollback",
@@ -67,7 +69,7 @@ export const concepts: Concept[] = [
       "트랜잭션의 변경을 영구 반영(COMMIT)하거나 확정 전 변경을 취소(ROLLBACK)하는 연산.",
     accent: "teal",
     isBuiltIn: true,
-    evaluationCapability: "demo_only",
+    evaluationCapability: "live_and_demo",
   },
   {
     id: "index",

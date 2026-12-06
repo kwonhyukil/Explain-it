@@ -7,6 +7,8 @@
     "build": "npm run build:web",
     "typecheck": "npm run typecheck --workspace @explain-it/web",
     "check:secrets": "npm run check:secrets --workspace @explain-it/web",
+    "sync:contracts": "npm run sync:contracts --workspace @explain-it/web",
+    "check:contracts": "npm run check:contracts --workspace @explain-it/web",
     "test": "npm run test:web",
     "test:e2e": "npm run test:e2e --workspace @explain-it/web",
     "dev:web": "npm run dev --workspace @explain-it/web",

@@ -43,7 +43,15 @@ describe("Server-side Gemini proxy adapter", () => {
     expect(request.headers["x-goog-api-key"]).toBeUndefined();
     const parsedBody = JSON.parse(request.body);
     expect(parsedBody.concept_id).toBe("acid");
+    expect(parsedBody.question_id).toBe("acid-explain-Q1");
+    expect(parsedBody.rubric_id).toBe("acid-explain");
+    expect(parsedBody.rubric_version).toBe(liveRubrics.acid.version);
+    expect(parsedBody.rubric_scope).toBe("full_explanation");
     expect(parsedBody.phase).toBe("EXPLAIN");
+    // Task 01: client must NOT send untrusted approved_sources / rubric_items / question text
+    expect(parsedBody.approved_sources).toBeUndefined();
+    expect(parsedBody.rubric_items).toBeUndefined();
+    expect(parsedBody.question).toBeUndefined();
   });
 
   it("서버 키 미설정(503) 시 Mock 모드 전환을 안내한다", async () => {
@@ -73,8 +81,9 @@ describe("Server-side Gemini proxy adapter", () => {
   it("지원하지 않는 개념은 요청 전에 UNSUPPORTED_CONCEPT 오류를 반환한다", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
+    // Task 07: DB 4개념(acid, isolation, rollback, index)은 지원하며, 확장/미등록 개념은 차단
     await expect(
-      evaluateLive("rollback", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
+      evaluateLive("ai-agent", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
     ).rejects.toMatchObject({ code: "UNSUPPORTED_CONCEPT" });
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -117,7 +126,7 @@ describe("Server-side Gemini proxy adapter", () => {
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
-  it("빠른 이해도 확인 요청 시 질문 내용과 quick_check 루브릭(3항목)을 서버로 전달한다", async () => {
+  it("빠른 이해도 확인 요청 시 서버 평가 계약 식별자(question_id, rubric_id, rubric_version, rubric_scope)만 전달한다", async () => {
     const fetcher = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -154,9 +163,35 @@ describe("Server-side Gemini proxy adapter", () => {
     expect(result.rubricScope).toBe("quick_check");
     const parsedBody = JSON.parse(fetcher.mock.calls[0][1].body);
     expect(parsedBody.rubric_id).toBe("acid-quick_check");
+    expect(parsedBody.rubric_version).toBe("DEMO-ACID-QUICK-R1");
     expect(parsedBody.rubric_scope).toBe("quick_check");
     expect(parsedBody.question_id).toBe("acid-quick-Q1");
-    expect(parsedBody.question).toContain("출금은 성공했지만");
-    expect(parsedBody.rubric_items).toHaveLength(3);
+    expect(parsedBody.question).toBeUndefined();
+    expect(parsedBody.rubric_items).toBeUndefined();
+    expect(parsedBody.approved_sources).toBeUndefined();
+  });
+
+  it("존재하지 않는 rubricId나 계약 불일치 시 전체 설명 루브릭으로 조용히 대체하지 않고 거부한다", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await expect(
+      evaluateLive("acid", "EXPLAIN", "충분히 긴 설명을 입력합니다.", 70, 1, 5000, {
+        rubricId: "nonexistent-rubric-id",
+        rubricScope: "full_explanation",
+      }),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_CONCEPT" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("서버가 계약 불일치(400) 또는 응답 검증 실패(502)를 반환하면 명확한 오류 코드를 던진다", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400 }));
+    await expect(
+      evaluateLive("acid", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
+    ).rejects.toMatchObject({ code: "CONTRACT_MISMATCH" });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 502 }));
+    await expect(
+      evaluateLive("acid", "EXPLAIN", "충분히 긴 설명을 입력합니다.", null),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 });

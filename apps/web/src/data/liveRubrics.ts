@@ -22,7 +22,16 @@ export interface LiveRubric {
   }[];
 }
 
-const LIVE_SUPPORTED_CONCEPTS = new Set(["acid", "index"]);
+const LIVE_SUPPORTED_CONCEPTS = new Set([
+  "acid",
+  "isolation",
+  "rollback",
+  "index",
+]);
+
+export function getLiveSupportedConceptIds(): string[] {
+  return [...LIVE_SUPPORTED_CONCEPTS];
+}
 
 export function isLiveConceptSupported(conceptId: string): boolean {
   return LIVE_SUPPORTED_CONCEPTS.has(conceptId);
@@ -62,7 +71,7 @@ export function mapDefinitionToLiveRubric(def: RubricDefinition): LiveRubric {
 }
 
 export const liveRubrics: Record<string, LiveRubric> = Object.fromEntries(
-  ["acid", "index"].map((conceptId) => [
+  ["acid", "isolation", "rollback", "index"].map((conceptId) => [
     conceptId,
     mapCriteriaToLiveRubric(
       `${conceptId}-explain`,
@@ -74,7 +83,8 @@ export const liveRubrics: Record<string, LiveRubric> = Object.fromEntries(
 );
 
 /**
- * Resolves the Live AI rubric with question/rubricId priority over coarse (conceptId, phase).
+ * Resolves the Live AI rubric with strict question/rubricId matching.
+ * Never silently falls back to a full_explanation rubric when an explicit rubricId is unknown or mismatched.
  */
 export function liveRubricFor(
   conceptId: string,
@@ -85,9 +95,14 @@ export function liveRubricFor(
 
   if (options?.rubricId) {
     const byId = getRubricById(options.rubricId);
-    if (byId && byId.conceptId === conceptId) {
-      return mapDefinitionToLiveRubric(byId);
+    if (
+      !byId ||
+      byId.conceptId !== conceptId ||
+      (options.scope && byId.scope !== options.scope)
+    ) {
+      return undefined;
     }
+    return mapDefinitionToLiveRubric(byId);
   }
 
   if (options?.scope === "quick_check") {
@@ -95,11 +110,19 @@ export function liveRubricFor(
     return quickDef ? mapDefinitionToLiveRubric(quickDef) : undefined;
   }
 
+  if (options?.scope === "targeted_review") {
+    // Targeted review always requires an explicit rubricId; never fall back to full_explanation.
+    return undefined;
+  }
+
   const raw =
     phase === "TRANSFER" ? transferRubrics[conceptId] : rubrics[conceptId];
   if (!raw) return undefined;
   const scope: RubricScope =
     phase === "TRANSFER" ? "transfer" : "full_explanation";
+  if (options?.scope && options.scope !== scope) {
+    return undefined;
+  }
   const rubricId = `${conceptId}-${phase === "TRANSFER" ? "transfer" : "explain"}`;
   return mapCriteriaToLiveRubric(rubricId, scope, raw.version, raw.criteria);
 }

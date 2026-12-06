@@ -314,14 +314,14 @@ describe("v3.0 Phase 0 — v2.1 잔여 문제 해결 회귀 테스트 (FIX-01 ~ 
   });
 
   it("FIX-05: 전체 콘텐츠 수와 실제 AI 지원 콘텐츠 수를 분리하고 하드코딩 분모를 사용하지 않는다", () => {
-    // 1. 기본 4개 개념 중 Live AI 지원은 2개(acid, index)
+    // 1. Task 07 확장 반영: 기본 데이터베이스 4개 개념(acid, isolation, rollback, index) 모두 Live AI 지원
     const emptySummary = masterySummary([], concepts);
     expect(emptySummary.totalConcepts).toBe(4);
-    expect(emptySummary.liveSupportedCount).toBe(2);
+    expect(emptySummary.liveSupportedCount).toBe(4);
     expect(emptySummary.liveMasteredCount).toBe(0);
     expect(emptySummary.liveMasteryPercent).toBe(0);
 
-    // 2. acid와 index의 응용 검증을 Live AI로 독립 통과하면 2/2 (100%)
+    // 2. acid와 index 2개의 응용 검증을 Live AI로 독립 통과하면 2/4 (50%)
     const makeLiveTransferDone = (conceptId: "acid" | "index", scenarioId: "first_success" | "weak_concept") => {
       const steps = getScenario(scenarioId).steps;
       let s = createSession(scenarioId, conceptId, "free", "deep");
@@ -349,11 +349,11 @@ describe("v3.0 Phase 0 — v2.1 잔여 문제 해결 회귀 테스트 (FIX-01 ~ 
 
     const summaryBase = masterySummary(sessions, concepts);
     expect(summaryBase.totalConcepts).toBe(4);
-    expect(summaryBase.liveSupportedCount).toBe(2);
+    expect(summaryBase.liveSupportedCount).toBe(4);
     expect(summaryBase.liveMasteredCount).toBe(2);
-    expect(summaryBase.liveMasteryPercent).toBe(100);
+    expect(summaryBase.liveMasteryPercent).toBe(50);
 
-    // 3. 콘텐츠가 10개로 확장되어도 분모가 동적으로 반영되며 Live 지원 범위(2개)는 정확히 분리됨
+    // 3. 콘텐츠가 10개로 확장되어도 분모가 동적으로 반영되며 Live 지원 범위(4개)는 정확히 분리됨
     const expandedCatalog: Concept[] = [
       ...concepts,
       ...Array.from({ length: 6 }, (_, i) => ({
@@ -367,8 +367,8 @@ describe("v3.0 Phase 0 — v2.1 잔여 문제 해결 회귀 테스트 (FIX-01 ~ 
     ];
     const summaryExpanded = masterySummary(sessions, expandedCatalog);
     expect(summaryExpanded.totalConcepts).toBe(10);
-    expect(summaryExpanded.liveSupportedCount).toBe(2);
+    expect(summaryExpanded.liveSupportedCount).toBe(4);
     expect(summaryExpanded.liveMasteredCount).toBe(2);
-    expect(summaryExpanded.liveMasteryPercent).toBe(100);
+    expect(summaryExpanded.liveMasteryPercent).toBe(50);
   });
 });
