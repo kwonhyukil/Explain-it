@@ -229,10 +229,49 @@ test("큰 글씨 모드가 유지되고 360px 모바일에서도 가로 넘침�
   await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
-  for (const path of ["/", "/learn", "/history", "/analytics"]) {
+  for (const path of ["/", "/learn", "/history", "/analytics", "/guide"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(overflow, `large-text horizontal overflow on ${path}`).toBe(false);
+  }
+});
+
+test("빠른 이해도 확인은 자유 입력을 미검증으로 구분하고 재방문 홈에 복습을 추천한다", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("이해했다고 생각한 개념")).toBeVisible();
+  await page.getByRole("button", { name: /빠른 이해도 확인/ }).click();
+  await expect(page.locator(".question")).toContainText("출금은 성공했지만");
+  await page.getByRole("textbox", { name: "나의 설명" }).fill("출금만 성공했다면 전체 이체를 취소해 원상태로 돌려야 합니다.");
+  await page.getByRole("button", { name: /설명 제출하기/ }).click();
+  await expect(page.getByText("미검증 · 실제 평가 없음")).toBeVisible();
+  await expect(page.getByText("정확하게 설명한 개념")).toBeVisible();
+  await expect(page.getByRole("button", { name: "집중 학습으로 이어가기" })).toBeVisible();
+  await page.getByRole("button", { name: /빠른 진단 마치기/ }).click();
+  await expect(page.getByText("미검증 (빠른 확인)")).toBeVisible();
+
+  await page.goto("/");
+  await expect(page.getByText("오늘 복습할 개념")).toBeVisible();
+  await expect(page.getByText("체험용 복습")).toBeVisible();
+  await expect(page.getByText("응용 정복 0/4")).toBeVisible();
+
+  await page.goto("/analytics");
+  await expect(page.getByText("다음 복습 권장 개념")).toBeVisible();
+  await page.getByRole("tab", { name: /실제 AI/ }).click();
+  await expect(page.getByText("0개 답변 기록")).toBeVisible();
+
+  await page.goto("/guide");
+  await expect(page.getByRole("heading", { name: "서비스 이용 방법 및 설정" })).toBeVisible();
+});
+
+test("주요 반응형 폭(360·390·768·1024·1440px)에서 가로 넘침이 없다", async ({ page }) => {
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    for (const path of ["/", "/learn", "/analytics", "/guide"]) {
+      await page.goto(path);
+      await expect(page.locator("main")).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      expect(overflow, `overflow at ${width}px on ${path}`).toBe(false);
+    }
   }
 });
