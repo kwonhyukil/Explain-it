@@ -42,7 +42,7 @@ function hasConflictingSourceMetadata(attempt: Partial<Attempt>): boolean {
   const evalOrigin = attempt.evaluation?.origin;
   const userOrigin = attempt.userEvaluation?.origin;
 
-  if (declared === "live_user") {
+  if (declared === "live_user" || declared === "local_ai_user") {
     if (attempt.isSampleAnswer === true) return true;
     if (
       attempt.verificationStatus &&
@@ -65,7 +65,7 @@ function hasConflictingSourceMetadata(attempt: Partial<Attempt>): boolean {
     if (evalOrigin === "live") return true;
     if (
       attempt.verificationStatus &&
-      ["verified_live", "ungraded_free", "legacy_unverified"].includes(
+      ["verified_live", "verified_local_ai", "ungraded_free", "legacy_unverified"].includes(
         attempt.verificationStatus,
       )
     ) {
@@ -78,7 +78,12 @@ function hasConflictingSourceMetadata(attempt: Partial<Attempt>): boolean {
       return true;
     }
     if (evalOrigin === "live") return true;
-    if (attempt.verificationStatus === "verified_live") return true;
+    if (
+      attempt.verificationStatus === "verified_live" ||
+      attempt.verificationStatus === "verified_local_ai"
+    ) {
+      return true;
+    }
   }
 
   return false;
@@ -97,6 +102,7 @@ function inferEvaluationSource(
     attempt.evaluationSource &&
     [
       "live_user",
+      "local_ai_user",
       "mock_sample",
       "mock_free_ungraded",
       "self_check",
@@ -181,7 +187,7 @@ function migrateAttemptToV4(
         ? { ...(rawAttempt.evaluation as MockEvaluation), origin: "mock" }
         : undefined;
 
-  if (source === "live_user" && !rawLiveEval) {
+  if ((source === "live_user" || source === "local_ai_user") && !rawLiveEval) {
     source = "legacy_unverified";
   }
   if (source === "mock_sample" && !rawMockEval) {
@@ -196,12 +202,16 @@ function migrateAttemptToV4(
   let demoSampleAnswer: string | undefined;
   let isSampleAnswer: boolean;
 
-  if (source === "live_user" && rawLiveEval) {
+  if ((source === "live_user" || source === "local_ai_user") && rawLiveEval) {
     userEvaluation = rawLiveEval;
     demoEvaluation = undefined;
     effectiveEvaluation = rawLiveEval;
     verificationStatus =
-      rawLiveEval.passed === null ? "hold" : "verified_live";
+      rawLiveEval.passed === null
+        ? "hold"
+        : source === "local_ai_user"
+          ? "verified_local_ai"
+          : "verified_live";
     evaluatedAnswer = rawAttempt.evaluatedAnswer || rawAttempt.answer;
     demoSampleAnswer = undefined;
     isSampleAnswer = false;
@@ -318,7 +328,7 @@ function deriveSessionLearningStatus(
 ): DemoFlowStatus {
   const evaluatedAttempts = attempts.filter((a) => {
     const src = getAttemptSource(a);
-    return src === "live_user" || src === "mock_sample";
+    return src === "live_user" || src === "local_ai_user" || src === "mock_sample";
   });
   if (evaluatedAttempts.length === 0) return "NOT_STARTED";
   const last = evaluatedAttempts.at(-1)!;

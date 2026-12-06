@@ -14,7 +14,7 @@ import type {
 } from "../types";
 import {
   canUseForDemoAnalytics,
-  canUseForLiveAnalytics,
+  getAttemptSource,
   getEffectiveEvaluation,
   getRubricScope,
   isIndependentAttempt,
@@ -28,7 +28,7 @@ export type ReviewReasonKind =
   | "DUE_FOR_REVIEW"
   | "COMPLETED";
 
-export type ReviewSource = "live" | "mock_experience";
+export type ReviewSource = "live" | "local_ai" | "mock_experience";
 
 export interface CriterionStatusRecord {
   criterionId: string;
@@ -104,10 +104,13 @@ function collectSourceAttemptsForConcept(
     if (session.origin === "sample" || session.conceptId !== conceptId) continue;
     for (const attempt of session.attempts) {
       // FIX-01 & FIX-03: Sample-assisted Live attempts cannot resolve or override independent Live mastery/review state.
+      const src = getAttemptSource(attempt);
       const eligible =
         source === "live"
-          ? canUseForLiveAnalytics(attempt) && isIndependentAttempt(attempt)
-          : canUseForDemoAnalytics(attempt);
+          ? src === "live_user" && isIndependentAttempt(attempt)
+          : source === "local_ai"
+            ? src === "local_ai_user" && isIndependentAttempt(attempt)
+            : canUseForDemoAnalytics(attempt);
       if (!eligible) continue;
       const evaluation = getEffectiveEvaluation(attempt);
       if (!evaluation) continue;
@@ -283,7 +286,7 @@ function buildSingleSourceRecommendation(
         .map((j) => j.criterionId || j.code),
       source,
       basis: source,
-      priority: source === "live" ? 78 : 68,
+      priority: source === "live" ? 78 : source === "local_ai" ? 76 : 68,
       reasonKind: "HOLD_REVIEW",
       reasonText:
         "근거 부족 또는 충돌로 판정이 보류되었어요. 근거를 확인한 뒤 다시 평가해 보세요.",
@@ -341,7 +344,7 @@ function buildSingleSourceRecommendation(
     intervalDays = REVIEW_INTERVAL_DAYS.FAILED_OR_MISCONCEPTION;
     reasonKind = "MISCONCEPTION";
     reasonText =
-      source === "live"
+      source === "live" || source === "local_ai"
         ? `미해결 오개념(${unresolvedMisconceptionItems[0].title})이 있어 당일 재설명을 권장해요.`
         : `시연 예시에서 오개념(${unresolvedMisconceptionItems[0].title})이 확인된 체험용 복습 항목이에요.`;
     basePriority = 100;
@@ -349,7 +352,7 @@ function buildSingleSourceRecommendation(
     intervalDays = REVIEW_INTERVAL_DAYS.FAILED_OR_MISCONCEPTION;
     reasonKind = "TRANSFER_FAILED";
     reasonText =
-      source === "live"
+      source === "live" || source === "local_ai"
         ? "새 상황 응용에서 막힌 부분이 있어 당일 복습을 권장해요."
         : "시연 응용 단계에서 막힌 부분이 있어 체험용 복습으로 다시 연습해 볼 수 있어요.";
     basePriority = 85;
@@ -361,7 +364,7 @@ function buildSingleSourceRecommendation(
     intervalDays = REVIEW_INTERVAL_DAYS.FAILED_OR_MISCONCEPTION;
     reasonKind = "MISSING_CORE";
     reasonText = unresolvedMissingItems.length
-      ? source === "live"
+      ? source === "live" || source === "local_ai"
         ? `보완이 필요한 항목(${unresolvedMissingItems[0].title})이 남아 있어 당일 맞춤형 복습을 권장해요.`
         : `시연 기록에 누락 항목(${unresolvedMissingItems[0].title})이 남아 있는 체험용 복습이에요.`
       : "통과 기준에 못 미쳐 당일 재설명을 권장해요.";
@@ -401,8 +404,8 @@ function buildSingleSourceRecommendation(
     basePriority = 70;
   }
 
-  // Prefer Live AI recommendations ahead of mock_experience when both appear under filter="all"
-  const sourceBonus = source === "live" ? 10 : 0;
+  // Prefer Live/Local AI recommendations ahead of mock_experience when both appear under filter="all"
+  const sourceBonus = source === "live" ? 10 : source === "local_ai" ? 9 : 0;
   const matchedReviewQuestion =
     targetCriterionIds.length > 0
       ? selectReviewQuestionForCriteria(conceptId, targetCriterionIds)
@@ -447,15 +450,24 @@ export function buildReviewRecommendations(
   const sourcesToCompute: ReviewSource[] =
     filter === "live"
       ? ["live"]
-      : filter === "mock"
-        ? ["mock_experience"]
-        : ["live", "mock_experience"];
+      : filter === "local_ai"
+        ? ["local_ai"]
+        : filter === "mock"
+          ? ["mock_experience"]
+          : ["live", "local_ai", "mock_experience"];
 
-  for (const concept of concepts) {
+  const conceptIds = new Set<string>(concepts.map((c) => c.id));
+  for (const s of sessions) {
+    if (s.origin !== "sample" && s.conceptId) {
+      conceptIds.add(s.conceptId);
+    }
+  }
+
+  for (const conceptId of conceptIds) {
     for (const source of sourcesToCompute) {
       const rec = buildSingleSourceRecommendation(
         sessions,
-        concept.id,
+        conceptId,
         source,
         now,
       );

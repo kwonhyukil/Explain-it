@@ -305,11 +305,25 @@ function deriveFlowStatus(
   return "EXPLANATION_PASSED";
 }
 
+export interface SubmitProvenance {
+  evaluationSource?: "live_user" | "local_ai_user";
+  provider?: "gemini" | "ollama";
+  modelName?: string;
+  modelDigest?: string;
+  contractId?: string;
+  contractVersion?: number;
+  evidenceSnapshotId?: string;
+  policyVersion?: string;
+  retrievalMode?: import("./types").RetrievalExecutionMode;
+  evaluatedAt?: string;
+}
+
 export function submit(
   session: LearningSession,
   answer: string,
   selfScore: number | null,
   liveEvaluation?: Evaluation,
+  provenance?: SubmitProvenance,
 ): LearningSession {
   if (session.status !== "WAITING_INPUT")
     throw new Error("현재 답변을 제출할 수 없습니다.");
@@ -335,9 +349,9 @@ export function submit(
   const trimmedAnswer = answer.trim();
   const learningMode: LearningMode = session.learningMode ?? "deep";
 
-  // Phase 5: Self-explanation & Self-check flow for expanded curated concepts and user-authored concepts.
-  // NEVER attaches fake AI evaluation scores or DB mock evaluations!
-  if (isSelfCheckSession(session)) {
+  // Phase 5: Self-explanation & Self-check flow for expanded curated concepts and user-authored concepts
+  // unless a verified Local/Live AI evaluation was produced against a confirmed contract.
+  if (isSelfCheckSession(session) && !liveEvaluation) {
     const scope: RubricScope =
       step.rubricScope ??
       (learningMode === "quick_check"
@@ -417,7 +431,7 @@ export function submit(
   const usedSampleAnswer =
     Boolean(session.draftUsedSampleAnswer) || matchesStepSampleText;
   const evaluationSource: EvaluationSource = isLive
-    ? "live_user"
+    ? (provenance?.evaluationSource ?? "live_user")
     : isExactSample
       ? "mock_sample"
       : "mock_free_ungraded";
@@ -444,7 +458,11 @@ export function submit(
     };
     effectiveEvaluation = userEvaluation;
     verificationStatus =
-      userEvaluation.passed === null ? "hold" : "verified_live";
+      userEvaluation.passed === null
+        ? "hold"
+        : evaluationSource === "local_ai_user"
+          ? "verified_local_ai"
+          : "verified_live";
   } else {
     const simulated = evaluationFor(
       step.evaluationKey,
@@ -505,6 +523,19 @@ export function submit(
     assisted: session.hintLevel > 0,
     hintCount: session.hintLevel,
     submittedAt: now(),
+    provider:
+      isLive
+        ? (provenance?.provider ??
+          (evaluationSource === "local_ai_user" ? "ollama" : "gemini"))
+        : "mock",
+    modelName: provenance?.modelName,
+    modelDigest: provenance?.modelDigest,
+    contractId: provenance?.contractId,
+    contractVersion: provenance?.contractVersion,
+    evidenceSnapshotId: provenance?.evidenceSnapshotId,
+    policyVersion: isLive ? (provenance?.policyVersion ?? "policy-v3.5") : undefined,
+    retrievalMode: provenance?.retrievalMode,
+    evaluatedAt: isLive ? (provenance?.evaluatedAt ?? now()) : undefined,
     userEvaluation,
     demoEvaluation,
     evaluation: effectiveEvaluation,
@@ -557,7 +588,10 @@ export function effectiveScenarioSteps(session: LearningSession): ScenarioStep[]
     session.conceptId === "isolation" &&
     session.scenarioId === "hold" &&
     (session.sessionEvaluationMode === "live_ai" ||
-      session.attempts.some((a) => getAttemptSource(a) === "live_user"));
+      session.attempts.some((a) => {
+        const src = getAttemptSource(a);
+        return src === "live_user" || src === "local_ai_user";
+      }));
 
   if (!isIsolationLiveJourney) {
     return scenario.steps;
@@ -614,7 +648,10 @@ export function resolveNextTransition(
   const latest = latestAttemptForCurrentStep(session);
   const current = currentStep(session);
 
-  if (isSelfCheckSession(session)) {
+  if (
+    isSelfCheckSession(session) &&
+    (!latest || getAttemptSource(latest) === "self_check")
+  ) {
     const steps = buildSelfCheckSteps(session);
     const readiness = getSelfCheckReadiness(latest);
     if (!readiness.ready) {

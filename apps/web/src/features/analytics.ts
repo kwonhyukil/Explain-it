@@ -42,10 +42,11 @@ export function sessionSourceSummary(
  */
 export function sessionSourceKind(
   session: LearningSession,
-): "sample" | "live" | "mock" | "mixed" | "ungraded" {
+): "sample" | "live" | "local_ai" | "mock" | "mixed" | "ungraded" {
   const summary = getSessionSourceSummary(session);
   if (summary === "sample") return "sample";
   if (summary === "live_only") return "live";
+  if (summary === "local_ai_only") return "local_ai";
   if (summary === "mixed") return "mixed";
   if (summary === "ungraded_only") return "ungraded";
   return "mock";
@@ -66,7 +67,10 @@ export function collectScopedAttempts(
   let order = 0;
   for (const session of sessions) {
     if (filter === "sample" && session.origin !== "sample") continue;
-    if ((filter === "live" || filter === "mock") && session.origin === "sample") {
+    if (
+      (filter === "live" || filter === "local_ai" || filter === "mock") &&
+      session.origin === "sample"
+    ) {
       continue;
     }
     for (const attempt of session.attempts) {
@@ -84,7 +88,7 @@ export interface RecurringIssue {
   title: string;
   verdict: "MISCONCEPTION" | "MISSING";
   count: number;
-  basis: "live" | "mock_experience" | "sample";
+  basis: "live" | "local_ai" | "mock_experience" | "sample";
 }
 
 export function recurringWeaknesses(
@@ -96,7 +100,13 @@ export function recurringWeaknesses(
   for (const { session, attempt } of entries) {
     const src = getAttemptSource(attempt);
     // Ungraded free input and legacy_unverified NEVER produce real or demo weaknesses!
-    if (src !== "live_user" && src !== "mock_sample") continue;
+    if (
+      src !== "live_user" &&
+      src !== "local_ai_user" &&
+      src !== "mock_sample"
+    ) {
+      continue;
+    }
     const ev = getEffectiveEvaluation(attempt);
     if (!ev || ev.passed === null) continue;
 
@@ -105,7 +115,9 @@ export function recurringWeaknesses(
         ? "sample"
         : src === "live_user"
           ? "live"
-          : "mock_experience";
+          : src === "local_ai_user"
+            ? "local_ai"
+            : "mock_experience";
 
     for (const j of ev.judgments) {
       if (j.verdict !== "MISCONCEPTION" && j.verdict !== "MISSING") continue;
@@ -127,7 +139,7 @@ export function recurringWeaknesses(
   }
   return [...map.values()].sort((a, b) => {
     if (a.basis !== b.basis) {
-      const rank = { live: 0, mock_experience: 1, sample: 2 };
+      const rank = { live: 0, local_ai: 1, mock_experience: 2, sample: 3 };
       return rank[a.basis] - rank[b.basis];
     }
     if (a.verdict !== b.verdict) {
@@ -159,7 +171,15 @@ export function progressFor(
 
     const liveEntries = conceptEntries.filter(
       (entry) =>
-        entry.session.origin !== "sample" && canUseForLiveAnalytics(entry.attempt),
+        entry.session.origin !== "sample" &&
+        getAttemptSource(entry.attempt) === "live_user" &&
+        getEffectiveEvaluation(entry.attempt) !== null,
+    );
+    const localAiEntries = conceptEntries.filter(
+      (entry) =>
+        entry.session.origin !== "sample" &&
+        getAttemptSource(entry.attempt) === "local_ai_user" &&
+        getEffectiveEvaluation(entry.attempt) !== null,
     );
     const mockSampleEntries = conceptEntries.filter(
       (entry) =>
@@ -179,53 +199,68 @@ export function progressFor(
         getEffectiveEvaluation(entry.attempt) !== null,
     );
 
-    // Choose pool strictly by provenance priority (never mix Live and Mock attempts into one score!)
+    // Choose pool strictly by provenance priority (never mix Live, Local AI, and Mock attempts into one score!)
     const activePoolEntries =
       filter === "live"
         ? liveEntries
-        : filter === "mock"
-          ? mockSampleEntries
-          : filter === "sample"
-            ? sampleEntries
-            : liveEntries.length > 0
-              ? liveEntries
-              : mockSampleEntries.length > 0
-                ? mockSampleEntries
-                : sampleEntries;
+        : filter === "local_ai"
+          ? localAiEntries
+          : filter === "mock"
+            ? mockSampleEntries
+            : filter === "sample"
+              ? sampleEntries
+              : liveEntries.length > 0
+                ? liveEntries
+                : localAiEntries.length > 0
+                  ? localAiEntries
+                  : mockSampleEntries.length > 0
+                    ? mockSampleEntries
+                    : sampleEntries;
+
+    const distinctAiPools =
+      (liveEntries.length > 0 ? 1 : 0) + (localAiEntries.length > 0 ? 1 : 0);
 
     const source: ConceptProgress["source"] =
       filter === "live"
         ? liveEntries.length > 0
           ? "live"
           : "none"
-        : filter === "sample"
-          ? sampleEntries.length > 0
-            ? "sample"
+        : filter === "local_ai"
+          ? localAiEntries.length > 0
+            ? "local_ai"
             : "none"
-          : filter === "mock"
-            ? mockSampleEntries.length > 0
-              ? "experience"
-              : selfCheckEntries.length > 0
-                ? "self_check"
-                : ungradedEntries.length > 0
-                  ? "unverified"
-                  : "none"
-            : liveEntries.length > 0 && mockSampleEntries.length > 0
-              ? "mixed"
-              : liveEntries.length > 0
-                ? "live"
-                : mockSampleEntries.length > 0
-                  ? "experience"
-                  : selfCheckEntries.length > 0
-                    ? "self_check"
-                    : ungradedEntries.length > 0
-                      ? "unverified"
-                      : sampleEntries.length > 0
-                        ? "sample"
-                        : "none";
+          : filter === "sample"
+            ? sampleEntries.length > 0
+              ? "sample"
+              : "none"
+            : filter === "mock"
+              ? mockSampleEntries.length > 0
+                ? "experience"
+                : selfCheckEntries.length > 0
+                  ? "self_check"
+                  : ungradedEntries.length > 0
+                    ? "unverified"
+                    : "none"
+              : distinctAiPools > 1 ||
+                  (distinctAiPools === 1 && mockSampleEntries.length > 0)
+                ? "mixed"
+                : liveEntries.length > 0
+                  ? "live"
+                  : localAiEntries.length > 0
+                    ? "local_ai"
+                    : mockSampleEntries.length > 0
+                      ? "experience"
+                      : selfCheckEntries.length > 0
+                        ? "self_check"
+                        : ungradedEntries.length > 0
+                          ? "unverified"
+                          : sampleEntries.length > 0
+                            ? "sample"
+                            : "none";
 
     const poolAttempts = activePoolEntries.map((e) => e.attempt);
     const liveAttempts = liveEntries.map((e) => e.attempt);
+    const localAiAttempts = localAiEntries.map((e) => e.attempt);
 
     const compareLatest = (
       a: { attempt: Attempt; order: number },
@@ -247,8 +282,9 @@ export function progressFor(
       const scope = getRubricScope(latestAttemptEntry.attempt);
       const isQuickCheck = scope === "quick_check";
       const isTargetedReview = scope === "targeted_review";
+      const attemptSrc = getAttemptSource(latestAttemptEntry.attempt);
       const isLiveAttemptEntry =
-        getAttemptSource(latestAttemptEntry.attempt) === "live_user";
+        attemptSrc === "live_user" || attemptSrc === "local_ai_user";
 
       if (!ev) {
         status = "미평가";
@@ -356,9 +392,11 @@ export function progressFor(
     const displayedAttemptCount =
       filter === "live"
         ? liveAttempts.length
-        : filter === "sample"
-          ? sampleEntries.length
-          : conceptEntries.length;
+        : filter === "local_ai"
+          ? localAiAttempts.length
+          : filter === "sample"
+            ? sampleEntries.length
+            : conceptEntries.length;
 
     return {
       conceptId: concept.id,
@@ -404,13 +442,20 @@ export function gapData(
       if (attempt.phase !== "EXPLAIN") return false;
       const src = getAttemptSource(attempt);
       // Exclude ungraded free inputs and legacy_unverified from metacognitive gap statistics!
-      if (src !== "live_user" && src !== "mock_sample") return false;
+      if (
+        src !== "live_user" &&
+        src !== "local_ai_user" &&
+        src !== "mock_sample"
+      ) {
+        return false;
+      }
       return getEffectiveEvaluation(attempt) !== null;
     })
     .map(({ session, attempt }) => {
       const ev = getEffectiveEvaluation(attempt)!;
       const evaluated = getEvaluationScorePercent(ev);
-      const isLive = getAttemptSource(attempt) === "live_user";
+      const src = getAttemptSource(attempt);
+      const isLive = src === "live_user" || src === "local_ai_user";
       return {
         id: attempt.id,
         conceptId: session.conceptId,
@@ -418,9 +463,11 @@ export function gapData(
         source:
           session.origin === "sample"
             ? ("sample" as const)
-            : isLive
+            : src === "live_user"
               ? ("live" as const)
-              : ("mock" as const),
+              : src === "local_ai_user"
+                ? ("local_ai" as const)
+                : ("mock" as const),
         isLive,
         self: attempt.selfScore,
         evaluated,
@@ -448,7 +495,19 @@ export function summaryMetrics(
 
   const liveScored = scopedEntries.filter(({ attempt }) => {
     if (
-      !canUseForLiveAnalytics(attempt) ||
+      getAttemptSource(attempt) !== "live_user" ||
+      attempt.phase !== "EXPLAIN" ||
+      getRubricScope(attempt) !== "full_explanation"
+    ) {
+      return false;
+    }
+    const ev = getEffectiveEvaluation(attempt);
+    return ev !== null && ev.total !== null && !isHoldAttempt(attempt);
+  });
+
+  const localAiScored = scopedEntries.filter(({ attempt }) => {
+    if (
+      getAttemptSource(attempt) !== "local_ai_user" ||
       attempt.phase !== "EXPLAIN" ||
       getRubricScope(attempt) !== "full_explanation"
     ) {
@@ -512,17 +571,20 @@ export function summaryMetrics(
       : null;
 
   const liveAvg = calcAvg(liveScored);
+  const localAiAvg = calcAvg(localAiScored);
   const demoAvg = calcAvg(demoScored);
   return {
     completed,
     totalAttempts,
-    avg: liveAvg,
+    avg: filter === "local_ai" ? localAiAvg : liveAvg,
     liveAvg,
+    localAiAvg,
     demoAvg,
     quickCheckAvg: calcAvg(quickCheckScored),
     targetedReviewAvg: calcAvg(targetedReviewScored),
     transferAvg: calcAvg(transferScored),
     liveAttemptCount: liveScored.length,
+    localAiAttemptCount: localAiScored.length,
     demoAttemptCount: demoScored.length,
     selfCheckCount,
     ungradedFreeCount,

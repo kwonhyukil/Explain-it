@@ -295,7 +295,8 @@ export function sessionGrowthSummary(
   session: LearningSession,
 ): SessionGrowthSummary {
   const sourceSummary = getSessionSourceSummary(session);
-  const isLiveEvaluated = sourceSummary === "live_only";
+  const isLiveEvaluated =
+    sourceSummary === "live_only" || sourceSummary === "local_ai_only";
   const isMixedSource = sourceSummary === "mixed";
   const hasUngradedOnly = sourceSummary === "ungraded_only";
 
@@ -432,7 +433,8 @@ export function sessionGrowthSummary(
     transferAttempted: Boolean(latestTransfer),
     transferPassed:
       latestTransfer !== undefined &&
-      getAttemptSource(latestTransfer) === "live_user" &&
+      (getAttemptSource(latestTransfer) === "live_user" ||
+        getAttemptSource(latestTransfer) === "local_ai_user") &&
       isIndependentAttempt(latestTransfer) &&
       latestTransferEval?.passed === true,
     attemptCount: session.attempts.length,
