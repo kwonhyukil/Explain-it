@@ -4,6 +4,12 @@ import { Outlet } from "react-router";
 import type { AppOutletContext } from "./appContext";
 import { Icon } from "./components/Icon";
 import { Shell } from "./components/Shell";
+import {
+  applyTextScale,
+  readTextScale,
+  saveTextScale,
+  type TextScale,
+} from "./features/accessibility";
 import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
 import { mockService } from "./services/mockService";
@@ -21,6 +27,20 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [aiMode, setAiMode] = useState<AiMode>("mock");
+  const [textScale, setTextScale] = useState<TextScale>(() => readTextScale());
+
+  useEffect(() => {
+    applyTextScale(textScale);
+  }, [textScale]);
+
+  const toggleTextScale = () => {
+    setTextScale((prev) => {
+      const next: TextScale = prev === "large" ? "normal" : "large";
+      saveTextScale(next);
+      return next;
+    });
+  };
+
   const learningService = useMemo(
     () => createLearningService(() => aiMode),
     [aiMode],
@@ -106,14 +126,14 @@ export default function App() {
   };
 
   useEffect(() => {
-    document.title = "Explain-It · Knowledge Lab";
+    document.title = "Explain-It · AI 역설명 개념 학습";
   }, []);
 
   if (isPending || !state)
     return (
       <div className="app-loading">
         <i />
-        <strong>Knowledge Lab을 준비하고 있어요</strong>
+        <strong>학습 공간을 준비하고 있어요</strong>
       </div>
     );
 
@@ -132,12 +152,18 @@ export default function App() {
   };
 
   return (
-    <Shell path={path} state={state} aiMode={aiMode} setAiMode={setAiMode}>
+    <Shell
+      path={path}
+      state={state}
+      aiMode={aiMode}
+      setAiMode={setAiMode}
+      textScale={textScale}
+      toggleTextScale={toggleTextScale}
+    >
       {aiMode === "live" && (
         <div className="live-notice" role="status">
-          Live AI: 입력한 답변이 서버 프록시(/api/v1/evaluate)를 통해 Gemini로
-          전송됩니다. API 키는 서버 환경변수에만 보관됩니다. 실제 개인정보는
-          입력하지 마세요. 근거는 시연용 개념 카드입니다.
+          실제 AI 모드: 작성한 답변이 서버를 통해 AI로 전달됩니다. 개인정보는
+          입력하지 마세요.
         </div>
       )}
       {error && (
@@ -152,10 +178,14 @@ export default function App() {
                 setError("");
               }}
             >
-              Mock 모드로 전환
+              체험 모드로 전환
             </button>
           )}
-          <button onClick={() => setError("")} aria-label="오류 닫기">
+          <button
+            type="button"
+            onClick={() => setError("")}
+            aria-label="오류 닫기"
+          >
             <Icon name="close" size={15} />
           </button>
         </div>

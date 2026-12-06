@@ -27,6 +27,11 @@ import {
   Users,
   TrendingUp,
   Keyboard,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  ALargeSmall,
 } from "lucide-react";
 
 const icons = {
@@ -57,6 +62,11 @@ const icons = {
   users: Users,
   trend: TrendingUp,
   keyboard: Keyboard,
+  mic: Mic,
+  micOff: MicOff,
+  volume: Volume2,
+  volumeOff: VolumeX,
+  textSize: ALargeSmall,
 };
 
 export type IconName = keyof typeof icons;

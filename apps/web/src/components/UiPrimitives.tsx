@@ -46,7 +46,7 @@ export const formatDate = (s: string) =>
 export function Label() {
   return (
     <span className="demo-label">
-      <Icon name="spark" size={13} /> DEMO DATA <span>가상 시뮬레이션</span>
+      <Icon name="spark" size={13} /> 시연용 <span>가상 예시</span>
     </span>
   );
 }

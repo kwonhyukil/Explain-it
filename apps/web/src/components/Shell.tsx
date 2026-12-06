@@ -1,5 +1,6 @@
 import type React from "react";
 import { useState } from "react";
+import type { TextScale } from "../features/accessibility";
 import { useAppNavigate } from "../navigation";
 import type { AiMode } from "../services/learningService";
 import type { DemoState } from "../types";
@@ -8,20 +9,32 @@ import { Icon, type IconName } from "./Icon";
 interface NavItem {
   href: string;
   name: string;
+  shortName: string;
   icon: IconName;
   badge?: string;
 }
 
 const studentLinks: NavItem[] = [
-  { href: "/", name: "홈", icon: "grid" },
-  { href: "/learn", name: "학습하기", icon: "book" },
-  { href: "/history", name: "학습 기록", icon: "history" },
-  { href: "/analytics", name: "학습 분석", icon: "chart" },
+  { href: "/", name: "홈", shortName: "홈", icon: "grid" },
+  { href: "/learn", name: "학습하기", shortName: "학습", icon: "book" },
+  { href: "/history", name: "학습 기록", shortName: "기록", icon: "history" },
+  { href: "/analytics", name: "학습 분석", shortName: "분석", icon: "chart" },
 ];
 
 const toolLinks: NavItem[] = [
-  { href: "/demo", name: "데모 시나리오", icon: "spark", badge: "8" },
-  { href: "/instructor", name: "교수자 리포트", icon: "users" },
+  {
+    href: "/demo",
+    name: "시연 시나리오",
+    shortName: "시연",
+    icon: "spark",
+    badge: "8",
+  },
+  {
+    href: "/instructor",
+    name: "교수자 리포트",
+    shortName: "교수자",
+    icon: "users",
+  },
 ];
 
 const allLinks = [...studentLinks, ...toolLinks];
@@ -32,12 +45,16 @@ export function Shell({
   children,
   aiMode,
   setAiMode,
+  textScale,
+  toggleTextScale,
 }: {
   path: string;
   state: DemoState;
   children: React.ReactNode;
   aiMode: AiMode;
   setAiMode: (mode: AiMode) => void;
+  textScale: TextScale;
+  toggleTextScale: () => void;
 }) {
   const navigate = useAppNavigate();
   const [open, setOpen] = useState(false);
@@ -80,7 +97,7 @@ export function Shell({
             <strong>
               explain<span>it.</span>
             </strong>
-            <small>KNOWLEDGE LAB</small>
+            <small>역설명 학습</small>
           </span>
         </button>
 
@@ -112,14 +129,15 @@ export function Shell({
               type="button"
               className="mobile-menu"
               onClick={() => setOpen(true)}
-              aria-label="메뉴 열기"
+              aria-label="전체 메뉴 열기"
             >
-              <Icon name="menu" />
+              <Icon name="menu" size={18} />
+              <span>메뉴</span>
             </button>
-            <span className="topbar-crumb">Knowledge Lab</span>
+            <span className="topbar-crumb">Explain-It</span>
             <Icon name="chevron" size={14} />
             <strong>
-              {allLinks.find((l) => l.href === path)?.name ?? "학습 스튜디오"}
+              {allLinks.find((l) => l.href === path)?.name ?? "학습 진행"}
             </strong>
           </div>
           <div className="topbar-right">
@@ -132,11 +150,21 @@ export function Shell({
                 <i /> 이어서 학습 <Icon name="arrow" size={14} />
               </button>
             )}
+            <button
+              type="button"
+              className={`text-scale-toggle ${textScale === "large" ? "active" : ""}`}
+              aria-pressed={textScale === "large"}
+              onClick={toggleTextScale}
+              title="글자와 버튼을 크게 보거나 보통 크기로 바꿉니다"
+            >
+              <Icon name="textSize" size={16} />
+              <span>{textScale === "large" ? "보통 글씨" : "큰 글씨"}</span>
+            </button>
             <div
               className="mode-switch"
               role="group"
-              aria-label="AI 평가 모드"
-              title="기본은 가상 시연(Mock), 서버 연결 시 Live AI 전환 가능"
+              aria-label="평가 방식 선택"
+              title="체험 모드는 시연 예시로, 실제 AI는 서버 AI로 평가합니다"
             >
               <button
                 type="button"
@@ -144,7 +172,7 @@ export function Shell({
                 aria-pressed={aiMode === "mock"}
                 onClick={() => setAiMode("mock")}
               >
-                Mock
+                체험 모드
               </button>
               <button
                 type="button"
@@ -152,15 +180,33 @@ export function Shell({
                 aria-pressed={aiMode === "live"}
                 onClick={() => setAiMode("live")}
               >
-                Live AI
+                실제 AI
               </button>
             </div>
-            <span className="demo-label" title="기본 모드는 시연용 가상 데이터입니다">
-              <Icon name="spark" size={13} /> {aiMode === "live" ? "LIVE" : "DEMO"}
+            <span
+              className="demo-label"
+              title="기본 모드는 시연용 가상 예시로 동작합니다"
+            >
+              <Icon name="spark" size={13} />{" "}
+              {aiMode === "live" ? "실제 AI" : "시연"}
             </span>
           </div>
         </header>
         <main className="content">{children}</main>
+        <nav className="mobile-bottom-nav" aria-label="모바일 빠른 메뉴">
+          {studentLinks.map((l) => (
+            <button
+              key={l.href}
+              type="button"
+              className={path === l.href ? "active" : ""}
+              aria-current={path === l.href ? "page" : undefined}
+              onClick={() => navigate(l.href)}
+            >
+              <Icon name={l.icon} size={20} />
+              <span>{l.shortName}</span>
+            </button>
+          ))}
+        </nav>
       </div>
     </div>
   );
