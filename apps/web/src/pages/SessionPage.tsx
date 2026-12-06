@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { useAppContext } from "../appContext";
 import { EvaluationView } from "../components/EvaluationView";
@@ -14,6 +14,15 @@ import {
 } from "../components/UiPrimitives";
 import { getConcept, getScenario, hintsFor } from "../data/catalog";
 import { masterySummary, sessionGrowthSummary } from "../features/achievements";
+import { buildRevisionCoach } from "../features/followUp";
+import {
+  createKoreanRecognizer,
+  speakKorean,
+  stopSpeaking,
+  supportsSpeechRecognition,
+  supportsSpeechSynthesis,
+  type VoiceSession,
+} from "../features/speech";
 import { SituationDiagram } from "../features/transfer/SituationDiagram";
 import { useAppNavigate } from "../navigation";
 import {
@@ -24,11 +33,12 @@ import {
 import { mockService } from "../services/mockService";
 import type { Phase } from "../types";
 
-const SELF_PRESETS = [
+const SELF_LEVELS = [
+  { label: "전혀 모름", value: 10 },
   { label: "잘 모름", value: 30 },
   { label: "보통", value: 50 },
   { label: "어느 정도", value: 70 },
-  { label: "자신 있음", value: 90 },
+  { label: "완벽 이해", value: 90 },
 ] as const;
 
 export default function SessionPage() {
@@ -43,22 +53,47 @@ export default function SessionPage() {
   const [savedNotice, setSavedNotice] = useState("");
   const [autoSaved, setAutoSaved] = useState(false);
 
+  const [speaking, setSpeaking] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [interimVoice, setInterimVoice] = useState("");
+  const [voiceError, setVoiceError] = useState("");
+  const voiceRef = useRef<VoiceSession | null>(null);
+  const draftRef = useRef(draft);
+  const scoreRef = useRef(score);
+
+  useEffect(() => {
+    draftRef.current = draft;
+    scoreRef.current = score;
+  }, [draft, score]);
+
   useEffect(() => {
     if (!session) return;
     setDraft(session.draft);
     setScore(session.selfScore);
     setSavedNotice("");
     setAutoSaved(false);
+    setVoiceError("");
+    setInterimVoice("");
+    stopSpeaking();
+    setSpeaking(false);
+    voiceRef.current?.stop();
+    voiceRef.current = null;
+    setListening(false);
   }, [session?.id, session?.stepIndex, session?.stepRound]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+      voiceRef.current?.stop();
+    };
+  }, []);
 
   if (!session) {
     return (
       <Empty
         title="페이지를 찾을 수 없습니다"
         detail="요청한 학습 화면이 없거나 초기화되었습니다."
-        action={
-          <Button onClick={() => navigate("/")}>대시보드로 돌아가기</Button>
-        }
+        action={<Button onClick={() => navigate("/")}>홈으로 돌아가기</Button>}
       />
     );
   }
@@ -70,6 +105,15 @@ export default function SessionPage() {
   const growth =
     session.status === "COMPLETED" ? sessionGrowthSummary(session) : null;
   const nextConcept = getConcept(mastery.nextConceptId);
+  const canSpeak = supportsSpeechSynthesis();
+  const canListen = supportsSpeechRecognition();
+
+  const previousAttempt =
+    step?.phase === "REVISE" ? session.attempts.at(-1) : undefined;
+  const revisionCoach =
+    session.status === "WAITING_INPUT" && step?.phase === "REVISE"
+      ? buildRevisionCoach(previousAttempt)
+      : null;
 
   const persistDraft = (
     answer: string,
@@ -92,6 +136,73 @@ export default function SessionPage() {
     );
   };
 
+  const toggleReadQuestion = (text: string) => {
+    if (speaking) {
+      stopSpeaking();
+      setSpeaking(false);
+      return;
+    }
+    const ok = speakKorean(text, () => setSpeaking(false));
+    setSpeaking(ok);
+  };
+
+  const toggleVoiceInput = () => {
+    setVoiceError("");
+    if (listening) {
+      voiceRef.current?.stop();
+      voiceRef.current = null;
+      setListening(false);
+      setInterimVoice("");
+      return;
+    }
+    const recognizer = createKoreanRecognizer({
+      onTranscript: (finalChunk, interimChunk) => {
+        setInterimVoice(interimChunk);
+        if (finalChunk) {
+          const base = draftRef.current.trim();
+          const nextDraft = base ? `${base} ${finalChunk}` : finalChunk;
+          setDraft(nextDraft);
+          persistDraft(nextDraft, scoreRef.current, false);
+        }
+      },
+      onError: (msg) => {
+        setVoiceError(msg);
+        setListening(false);
+        setInterimVoice("");
+      },
+      onEnd: () => {
+        setListening(false);
+        setInterimVoice("");
+        voiceRef.current = null;
+      },
+    });
+    if (!recognizer) {
+      setVoiceError("이 브라우저에서는 음성 입력을 지원하지 않아요.");
+      return;
+    }
+    voiceRef.current = recognizer;
+    try {
+      recognizer.start();
+      setListening(true);
+    } catch {
+      setVoiceError("마이크를 시작하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      setListening(false);
+      voiceRef.current = null;
+    }
+  };
+
+  const handleSubmit = () => {
+    if (listening) {
+      voiceRef.current?.stop();
+      voiceRef.current = null;
+      setListening(false);
+      setInterimVoice("");
+    }
+    stopSpeaking();
+    setSpeaking(false);
+    void action(session.id, "submit", draft, score);
+  };
+
   const stepNo =
     step?.phase === "EXPLAIN" ? 0 : step?.phase === "REVISE" ? 1 : 2;
   const trimmedLen = draft.trim().length;
@@ -111,13 +222,16 @@ export default function SessionPage() {
   return (
     <div className="session-focus">
       <div className="session-toolbar">
-        <button
-          type="button"
-          className="back-link"
-          onClick={() => navigate("/")}
-        >
-          <Icon name="arrow" size={16} /> 홈으로
-        </button>
+        <div className="toolbar-left-group">
+          <button
+            type="button"
+            className="back-link"
+            onClick={() => navigate("/")}
+          >
+            <Icon name="arrow" size={16} /> 홈으로
+          </button>
+          <span className="toolbar-safe-note">작성 내용은 자동 저장돼요</span>
+        </div>
         <div>
           {session.status !== "COMPLETED" &&
             session.status !== "REVIEW_REQUIRED" && (
@@ -143,7 +257,7 @@ export default function SessionPage() {
       </div>
 
       <Heading
-        eyebrow={`${getConcept(session.conceptId).course} / ${scenario.title}`}
+        eyebrow={`${getConcept(session.conceptId).course} · ${scenario.title}`}
         title={getConcept(session.conceptId).title}
         detail={scenario.description}
         action={
@@ -296,12 +410,22 @@ export default function SessionPage() {
             <>
               <section className="question">
                 <div>
-                  <span>
-                    QUESTION {String(session.stepIndex + 1).padStart(2, "0")}
-                  </span>
-                  <Badge tone={step.phase === "TRANSFER" ? "teal" : "violet"}>
-                    {phaseName[step.phase]}
-                  </Badge>
+                  <span>질문 {String(session.stepIndex + 1).padStart(2, "0")}</span>
+                  <div className="question-head-actions">
+                    {canSpeak && (
+                      <button
+                        type="button"
+                        className={`tts-btn ${speaking ? "active" : ""}`}
+                        onClick={() => toggleReadQuestion(step.question)}
+                      >
+                        <Icon name={speaking ? "volumeOff" : "volume"} size={15} />
+                        {speaking ? "읽기 멈춤" : "문제 듣기"}
+                      </button>
+                    )}
+                    <Badge tone={step.phase === "TRANSFER" ? "teal" : "violet"}>
+                      {phaseName[step.phase]}
+                    </Badge>
+                  </div>
                 </div>
                 <h2>{step.question}</h2>
                 <SituationDiagram question={step.question} />
@@ -309,15 +433,61 @@ export default function SessionPage() {
                   <Icon name="shield" size={16} />{" "}
                   {step.phase === "TRANSFER"
                     ? "응용 단계에는 힌트가 없습니다. 새로운 상황에서 스스로 설명해 보세요."
-                    : "정답 예시는 먼저 공개되지 않습니다. 자신의 말로 설명해 보세요."}
+                    : "정답 예시는 먼저 공개되지 않습니다. 자신의 말로 편하게 설명해 보세요."}
                 </p>
               </section>
+
+              {revisionCoach && (
+                <section
+                  className="surface revision-coach"
+                  aria-label="방금 진단에서 보완할 점"
+                >
+                  <div className="revision-coach-head">
+                    <div>
+                      <span className="eyebrow">방금 진단 요약 · 맞춤형 꼬리 질문</span>
+                      <h3>이 부분을 중심으로 다시 설명해 보세요</h3>
+                    </div>
+                    {canSpeak && (
+                      <button
+                        type="button"
+                        className="tts-btn"
+                        onClick={() =>
+                          toggleReadQuestion(revisionCoach.followUpQuestion)
+                        }
+                      >
+                        <Icon name="volume" size={15} /> 질문 듣기
+                      </button>
+                    )}
+                  </div>
+                  <div className="coach-tags">
+                    {revisionCoach.misconceptions.map((item) => (
+                      <span className="coach-tag misconception" key={item.code}>
+                        ✕ 바로잡기: {item.title}
+                      </span>
+                    ))}
+                    {revisionCoach.missing.map((item) => (
+                      <span className="coach-tag missing" key={item.code}>
+                        ! 보충하기: {item.title}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="coach-question">
+                    <strong>맞춤형 꼬리 질문:</strong>{" "}
+                    {revisionCoach.followUpQuestion}
+                  </p>
+                  {revisionCoach.liveHint && (
+                    <p className="coach-live-hint">
+                      <strong>AI 추가 안내:</strong> {revisionCoach.liveHint}
+                    </p>
+                  )}
+                </section>
+              )}
 
               {step.phase === "REVISE" && (
                 <section className="surface inline-hints" aria-label="단계별 힌트">
                   <div className="inline-hints-head">
                     <div>
-                      <span className="eyebrow">NEED A NUDGE?</span>
+                      <span className="eyebrow">도움이 필요할 때</span>
                       <h3>단계별 힌트 ({session.hintLevel}/3)</h3>
                     </div>
                     <Button
@@ -349,16 +519,38 @@ export default function SessionPage() {
               <section className="surface editor">
                 <div className="surface-head">
                   <div>
-                    <span className="eyebrow">YOUR THINKING</span>
+                    <span className="eyebrow">내 생각 적기</span>
                     <h2>나의 설명</h2>
                   </div>
                   <div className="editor-meta">
+                    {canListen && (
+                      <button
+                        type="button"
+                        className={`voice-btn ${listening ? "listening" : ""}`}
+                        aria-pressed={listening}
+                        onClick={toggleVoiceInput}
+                      >
+                        <Icon name={listening ? "micOff" : "mic"} size={16} />
+                        {listening ? "말하기 멈춤" : "말로 입력"}
+                      </button>
+                    )}
                     {autoSaved && (
                       <span className="autosave-pill">자동 저장됨</span>
                     )}
                     <small>{draft.length}자</small>
                   </div>
                 </div>
+                {listening && (
+                  <div className="voice-banner" role="status">
+                    <i /> 듣고 있어요. 친구에게 말하듯 천천히 설명해 주세요.
+                    {interimVoice && <span> “{interimVoice}”</span>}
+                  </div>
+                )}
+                {voiceError && (
+                  <div className="char-guide" role="alert">
+                    <Icon name="alert" size={15} /> {voiceError}
+                  </div>
+                )}
                 <label className="sr-only" htmlFor="answer">
                   나의 설명
                 </label>
@@ -377,15 +569,15 @@ export default function SessionPage() {
                       draft.trim()
                     ) {
                       e.preventDefault();
-                      void action(session.id, "submit", draft, score);
+                      handleSubmit();
                     }
                   }}
                   rows={8}
-                  placeholder="이 개념을 친구에게 설명하듯 자유롭게 작성해 보세요. 핵심 원리와 이유를 함께 적으면 좋아요."
+                  placeholder="이 개념을 친구에게 설명하듯 자유롭게 적거나 '말로 입력' 버튼을 눌러 말씀해 보세요."
                 />
                 {liveTooShort && (
                   <div className="char-guide" role="status">
-                    <Icon name="info" size={15} /> Live AI가 판정하려면 최소
+                    <Icon name="info" size={15} /> 실제 AI가 판정하려면 최소
                     15자 이상 작성해 주세요. (현재 {trimmedLen}/15자)
                   </div>
                 )}
@@ -414,7 +606,7 @@ export default function SessionPage() {
               <section className="surface confidence-card">
                 <div className="confidence-head">
                   <div>
-                    <span className="eyebrow">SELF ASSESSMENT · 선택</span>
+                    <span className="eyebrow">자기평가 · 선택</span>
                     <h2>지금 얼마나 이해했다고 생각하나요?</h2>
                   </div>
                   <strong className="confidence-score">
@@ -428,75 +620,78 @@ export default function SessionPage() {
                     )}
                   </strong>
                 </div>
-                <div className="confidence-controls">
-                  <div
-                    className="confidence-presets"
-                    role="group"
-                    aria-label="자기평가 빠른 선택"
-                  >
-                    {SELF_PRESETS.map((preset) => (
+                <div
+                  className="confidence-steps"
+                  role="group"
+                  aria-label="자기평가 5단계 선택"
+                >
+                  {SELF_LEVELS.map((level) => {
+                    const selected = score === level.value;
+                    return (
                       <button
-                        key={preset.value}
+                        key={level.value}
                         type="button"
-                        className={score === preset.value ? "selected" : ""}
+                        aria-pressed={selected}
+                        className={selected ? "selected" : ""}
                         onClick={() => {
-                          setScore(preset.value);
-                          persistDraft(draft, preset.value, false);
+                          const next = selected ? null : level.value;
+                          setScore(next);
+                          persistDraft(draft, next, false);
                         }}
                       >
-                        {preset.label} · {preset.value}%
+                        <strong>{level.label}</strong>
+                        <small>{level.value}%</small>
                       </button>
-                    ))}
-                  </div>
-                  <label className="confidence-toggle">
+                    );
+                  })}
+                </div>
+                <details className="confidence-fine">
+                  <summary>점수를 5% 단위로 세밀하게 조절하기</summary>
+                  <div className="confidence-fine-body">
+                    <label className="confidence-toggle">
+                      <input
+                        type="checkbox"
+                        checked={score !== null}
+                        onChange={(e) => {
+                          const value = e.target.checked ? 70 : null;
+                          setScore(value);
+                          persistDraft(draft, value, false);
+                        }}
+                      />
+                      <span>자기평가 점수 입력</span>
+                    </label>
                     <input
-                      type="checkbox"
-                      checked={score !== null}
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={score ?? 70}
+                      disabled={score === null}
+                      aria-label="자기평가 점수"
                       onChange={(e) => {
-                        const value = e.target.checked ? 70 : null;
+                        const value = Number(e.target.value);
                         setScore(value);
                         persistDraft(draft, value, false);
                       }}
                     />
-                    <span>자기평가 점수 입력</span>
-                  </label>
-                </div>
-                <div className="confidence-slider">
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="5"
-                    value={score ?? 70}
-                    disabled={score === null}
-                    aria-label="자기평가 점수"
-                    onChange={(e) => {
-                      const value = Number(e.target.value);
-                      setScore(value);
-                      persistDraft(draft, value, false);
-                    }}
-                  />
-                  <div className="confidence-scale">
-                    <span>잘 모르겠어요</span>
-                    <span>완전히 이해했어요</span>
+                    <div className="confidence-scale">
+                      <span>잘 모르겠어요 (0%)</span>
+                      <span>완전히 이해했어요 (100%)</span>
+                    </div>
                   </div>
-                </div>
+                </details>
               </section>
 
               <div className="submit-bar">
                 <span className="submit-meta">
                   <Icon name="shield" size={16} />{" "}
-                  {aiMode === "live"
-                    ? "내 답변 Live AI 평가 · ACID/인덱스 지원"
-                    : "예시 답변 진단 시뮬레이션"}
-                  <em className="shortcut-hint">
-                    <Icon name="keyboard" size={13} /> Ctrl+Enter 제출
-                  </em>
+                  {!draft.trim()
+                    ? "위 입력창에 설명을 한 줄 이상 적으면 제출할 수 있어요."
+                    : aiMode === "live"
+                      ? "실제 AI 평가 · ACID/인덱스 지원"
+                      : "체험 모드 · 예시 진단 시뮬레이션"}
                 </span>
-                <Button
-                  disabled={busy || !draft.trim()}
-                  onClick={() => void action(session.id, "submit", draft, score)}
-                >
+                <Button disabled={busy || !draft.trim()} onClick={handleSubmit}>
                   {busy ? "결과 준비 중..." : "설명 제출하기"}{" "}
                   <Icon name="arrow" size={16} />
                 </Button>
@@ -510,8 +705,8 @@ export default function SessionPage() {
               <h3>진단 결과를 준비하고 있어요</h3>
               <p>
                 {aiMode === "live"
-                  ? "평가 서버(/api/v1/evaluate) 응답을 기다리고 있습니다."
-                  : "실제 AI 호출은 수행하지 않습니다."}
+                  ? "서버 AI 응답을 기다리고 있습니다."
+                  : "잠시만 기다려 주세요."}
               </p>
               <span />
               <span />
@@ -534,13 +729,13 @@ export default function SessionPage() {
                     <Icon name="shield" size={22} />
                     <span>
                       <strong>사람의 검토가 필요한 상태</strong>
-                      <p>이 데모에서는 실제 검토 요청을 전송하지 않습니다.</p>
+                      <p>이 체험 버전에서는 실제 검토 요청을 전송하지 않습니다.</p>
                     </span>
                   </div>
                 ) : (
                   <div className="next-bar">
                     <span>
-                      <small>NEXT STEP</small>
+                      <small>다음 단계</small>
                       <strong>
                         {nextTransition?.kind === "RETRY_SAME_STEP"
                           ? `${phaseName[step?.phase ?? "REVISE"]} 재도전`

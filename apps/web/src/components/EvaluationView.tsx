@@ -1,8 +1,20 @@
 import { useEffect, useState } from "react";
 import { BeforeAfter } from "../features/correction/BeforeAfter";
+import {
+  speakKorean,
+  stopSpeaking,
+  supportsSpeechSynthesis,
+} from "../features/speech";
 import type { Attempt, Verdict } from "../types";
 import { Icon } from "./Icon";
 import { Badge, verdictName } from "./UiPrimitives";
+
+const highlightMarker: Record<Verdict, string> = {
+  MATCH: "✓ ",
+  MISSING: "! ",
+  MISCONCEPTION: "✕ ",
+  HOLD: "? ",
+};
 
 export function EvaluationView({
   attempt,
@@ -19,12 +31,18 @@ export function EvaluationView({
       (j) => j.verdict === "MISCONCEPTION" || j.verdict === "HOLD",
     )?.code ?? null;
   const [open, setOpen] = useState<string | null>(firstPriorityIssue);
+  const [speaking, setSpeaking] = useState(false);
 
   useEffect(() => {
     setOpen(firstPriorityIssue);
+    stopSpeaking();
+    setSpeaking(false);
   }, [attempt.id, firstPriorityIssue]);
 
+  useEffect(() => () => stopSpeaking(), []);
+
   const live = e.origin === "live";
+  const canSpeak = supportsSpeechSynthesis();
   const isUngradedFreeInput =
     attempt.evaluationSource === "mock_free_ungraded" ||
     (!live && !attempt.isSampleAnswer);
@@ -35,6 +53,27 @@ export function EvaluationView({
     e.total === null || attempt.selfScore === null
       ? null
       : attempt.selfScore - e.total * 10;
+
+  const bannerHeadline =
+    mood === "pass"
+      ? "설명이 명확해졌어요"
+      : mood === "hold"
+        ? "판정을 보류합니다"
+        : "다시 설명해 볼까요?";
+
+  const toggleSpeakSummary = () => {
+    if (speaking) {
+      stopSpeaking();
+      setSpeaking(false);
+      return;
+    }
+    const scoreText =
+      e.total === null ? "점수는 보류되었습니다." : `진단 점수는 10점 만점에 ${e.total}점입니다.`;
+    const ok = speakKorean(`${bannerHeadline}. ${e.summary} ${scoreText}`, () =>
+      setSpeaking(false),
+    );
+    setSpeaking(ok);
+  };
 
   return (
     <div className="evaluation">
@@ -50,16 +89,10 @@ export function EvaluationView({
         <div>
           <small>
             {live
-              ? "Live AI가 내 답변에서 추출한 후보 · 시연용 근거 카드 기준"
+              ? "실제 AI가 내 답변에서 추출한 진단 · 시연용 근거 카드 기준"
               : "사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"}
           </small>
-          <h2>
-            {mood === "pass"
-              ? "설명이 명확해졌어요"
-              : mood === "hold"
-                ? "판정을 보류합니다"
-                : "다시 설명해 볼까요?"}
-          </h2>
+          <h2>{bannerHeadline}</h2>
           <p>{e.summary}</p>
           {e.decision === "HOLD" && (
             <p role="alert">
@@ -70,6 +103,16 @@ export function EvaluationView({
             <p>
               <strong>다음 단계 안내:</strong> {e.hintForNextStep}
             </p>
+          )}
+          {canSpeak && (
+            <button
+              type="button"
+              className={`tts-btn result-tts ${speaking ? "active" : ""}`}
+              onClick={toggleSpeakSummary}
+            >
+              <Icon name={speaking ? "volumeOff" : "volume"} size={15} />
+              {speaking ? "읽기 멈춤" : "진단 결과 듣기"}
+            </button>
           )}
         </div>
         <div className="result-number">
@@ -104,7 +147,7 @@ export function EvaluationView({
         <section className="surface">
           <div className="surface-head">
             <div>
-              <span className="eyebrow">YOUR EXPLANATION</span>
+              <span className="eyebrow">내 답변 확인</span>
               <h2>{live ? "진단 대상 내 답변" : "진단 대상 예시 답변"}</h2>
             </div>
             <Badge tone={attempt.assisted ? "amber" : "slate"}>
@@ -137,6 +180,9 @@ export function EvaluationView({
                           onClick={() => setOpen(j.code)}
                           aria-label={`${j.title} 근거 보기`}
                         >
+                          <em className="highlight-tag" aria-hidden="true">
+                            {highlightMarker[j.verdict]}
+                          </em>
                           {source.slice(range.start, range.end)}
                         </button>
                       </span>
@@ -168,15 +214,15 @@ export function EvaluationView({
           )}
           <small className="keyword-note">
             {live
-              ? "Live AI 후보의 근거 ID와 형식만 검증했습니다."
-              : "강조된 문장을 누르면 아래 항목의 근거가 펼쳐집니다."}
+              ? "실제 AI 진단의 근거 ID와 형식을 검증했습니다."
+              : "표시된 문장(✓ 맞음 · ✕ 오개념)을 누르면 아래 근거가 펼쳐집니다."}
           </small>
         </section>
 
         <section className="surface">
           <div className="surface-head">
             <div>
-              <span className="eyebrow">SELF ASSESSMENT</span>
+              <span className="eyebrow">예상과 실제 비교</span>
               <h2>생각과 진단의 차이</h2>
             </div>
           </div>
@@ -200,7 +246,7 @@ export function EvaluationView({
               : gap === 0
                 ? "예상과 진단 점수가 정확히 일치합니다!"
                 : Math.abs(gap) <= 15
-                  ? `격차가 ${Math.abs(gap)}%p로 메타인지가 잘 맞았습니다.`
+                  ? `격차가 ${Math.abs(gap)}%p로 예상과 실제 이해도가 잘 맞았습니다.`
                   : gap > 0
                     ? `예상보다 ${gap}%p 낮았습니다. 근거를 다시 살펴보세요.`
                     : `예상보다 ${Math.abs(gap)}%p 높았습니다.`}
@@ -211,10 +257,10 @@ export function EvaluationView({
       <section className="surface">
         <div className="surface-head">
           <div>
-            <span className="eyebrow">RUBRIC ANALYSIS</span>
+            <span className="eyebrow">채점 기준별 확인</span>
             <h2>항목별 상세 진단</h2>
           </div>
-          <Badge tone="slate">{e.rubricVersion}</Badge>
+          <Badge tone="slate">5개 핵심 항목</Badge>
         </div>
         <div className="judgments">
           {e.judgments.map((j, index) => (
@@ -229,12 +275,10 @@ export function EvaluationView({
                 </span>
                 <span className="judgment-name">
                   <strong>{j.title}</strong>
-                  <small>
-                    {j.code} · {j.reason}
-                  </small>
+                  <small>{j.reason}</small>
                   {j.evidence.length > 0 && (
                     <small className="citation-badge">
-                      [근거: {j.evidence[0].source} {j.evidence[0].locator}]
+                      [근거: {j.evidence[0].locator}]
                     </small>
                   )}
                 </span>
@@ -252,11 +296,14 @@ export function EvaluationView({
                   {verdictName[j.verdict]}
                 </span>
                 <b>{j.score === null ? "—" : `${j.score}/2`}</b>
-                <Icon
-                  name="chevron"
-                  size={16}
-                  className={open === j.code ? "rotated" : ""}
-                />
+                <span className="judgment-toggle-label">
+                  {open === j.code ? "닫기" : "근거 보기"}
+                  <Icon
+                    name="chevron"
+                    size={16}
+                    className={open === j.code ? "rotated" : ""}
+                  />
+                </span>
               </button>
               {open === j.code && (
                 <div className="evidence">
@@ -278,13 +325,13 @@ export function EvaluationView({
                             출처 URL
                           </a>
                         ) : (
-                          <small>출처 URL: 없음 · 로컬 가상 근거</small>
+                          <small>시연용 개념 카드 근거</small>
                         )}
                         <em>
                           {source.kind === "verified"
                             ? "확인된 자료"
                             : "데모용 근거 예시"}{" "}
-                          · 의미적 타당성은 실제 검증되지 않았습니다.
+                          · 실제 강의자료 원문 검증은 향후 적용 예정입니다.
                         </em>
                       </blockquote>
                     ))
@@ -300,9 +347,9 @@ export function EvaluationView({
           ))}
         </div>
         <p className="rubric-foot">
-          <Icon name="shield" size={16} /> MATCH=2, MISSING=0/1,
-          MISCONCEPTION=0, HOLD=점수 없음. HOLD가 있으면 총점과 통과 여부를
-          보류합니다. (통과 기준: 8/10 이상 · 핵심 항목 충족 · 오개념 0건)
+          <Icon name="shield" size={16} /> 일치 2점 · 누락 0~1점 · 오개념 0점 ·
+          근거 부족 시 점수 보류 (통과 기준: 8/10 이상 · 핵심 항목 충족 · 오개념
+          0건)
         </p>
       </section>
     </div>
