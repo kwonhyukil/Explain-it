@@ -1,38 +1,39 @@
-import { useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useAppContext } from "../appContext";
-import { EvaluationView } from "../components/EvaluationView";
+import { LearningHistoryCard } from "../components/history/LearningHistoryCard";
+import { ReviewRecommendationList } from "../components/history/ReviewRecommendationList";
 import { Icon } from "../components/Icon";
+import { Badge, Button, Empty, Heading } from "../components/UiPrimitives";
+import { scenarios } from "../data/catalog";
+import { filterSessionsBySource, progressFor } from "../features/analytics";
 import {
-  Badge,
-  Button,
-  Empty,
-  formatDate,
-  Heading,
-  phaseName,
-  statusName,
-} from "../components/UiPrimitives";
-import { getScenario } from "../data/catalog";
-import {
-  filterSessionsBySource,
-  isLiveAttempt,
-  isUngradedFreeAttempt,
-} from "../features/analytics";
-import { SelfCheckPanel } from "../features/evidence/SelfCheckPanel";
-import {
-  attemptMatchesFilter,
-  attemptSourceLabel,
+  areAttemptsScoreComparable,
   getAttemptSource,
   getEffectiveEvaluation,
-  getSessionSourceSummary,
-  isSelfCheckAttempt,
-  sessionSourceSummaryLabel,
-  verificationStatusLabel,
+  getEvaluationScorePercent,
 } from "../features/evaluationSource";
+import {
+  buildReviewRecommendations,
+  type ReviewRecommendation,
+} from "../features/review";
+import {
+  buildTodayStudyRecommendations,
+  type TodayRecommendation,
+} from "../features/studyPlan";
 import { useAppNavigate } from "../navigation";
-import { resolveConcept } from "../services/workspaceService";
-import type { DataFilter, LearningMode } from "../types";
+import {
+  getAllConcepts,
+  getAllSubjects,
+  isDbDemoConcept,
+  resolveConcept,
+} from "../services/workspaceService";
+import type { Attempt, DataFilter, ScenarioId } from "../types";
 
-const FILTER_TABS: { id: DataFilter; label: string }[] = [
+const Charts = lazy(() => import("../components/Charts"));
+
+type HistoryTab = "all" | "review" | "subjects";
+
+const PROVENANCE_FILTERS: { id: DataFilter; label: string }[] = [
   { id: "all", label: "전체" },
   { id: "local_ai", label: "로컬 AI" },
   { id: "live", label: "실제 AI" },
@@ -40,229 +41,514 @@ const FILTER_TABS: { id: DataFilter; label: string }[] = [
   { id: "sample", label: "샘플 이력" },
 ];
 
-const MODE_BADGE: Record<LearningMode, string> = {
-  quick_check: "빠른 확인",
-  deep: "집중 학습",
-  review: "복습",
+const FLAGSHIP_SCENARIO: Record<string, ScenarioId> = {
+  acid: "misconception",
+  isolation: "hold",
+  rollback: "missing",
+  index: "weak_concept",
 };
 
-export default function HistoryPage() {
-  const { state, workspace, saveSelfCheck } = useAppContext();
-  const navigate = useAppNavigate();
-  const [selected, setSelected] = useState<string | null>(null);
-  const [filter, setFilter] = useState<DataFilter>("all");
+function defaultScenarioForConcept(conceptId: string): ScenarioId {
+  return (
+    FLAGSHIP_SCENARIO[conceptId] ??
+    scenarios.find((s) => s.conceptId === conceptId)?.id ??
+    "misconception"
+  );
+}
 
-  const filteredSessions = filterSessionsBySource(state.sessions, filter);
-  const all = filteredSessions.flatMap((s) =>
-    s.attempts
-      .filter((a) => attemptMatchesFilter(s, a, filter))
-      .map((a) => ({ session: s, attempt: a })),
+/**
+ * Page 08 — Unified Learning History & Progress.
+ * Merges History + essential Analytics + Review into 3 clean tabs:
+ * `전체 기록` · `복습할 개념` · `과목별 학습`.
+ * Strictly maintains provenance separation and comparable-only trend visualization.
+ */
+export default function HistoryPage() {
+  const { state, workspace, aiMode, saveSelfCheck, start } = useAppContext();
+  const navigate = useAppNavigate();
+
+  const [activeTab, setActiveTab] = useState<HistoryTab>("all");
+  const [sourceFilter, setSourceFilter] = useState<DataFilter>("all");
+  const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(
+    null,
+  );
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>("all");
+
+  const subjects = getAllSubjects(workspace);
+  const allConcepts = getAllConcepts(workspace);
+  const userSessions = state.sessions.filter((s) => s.origin !== "sample");
+  const hasAnySession = state.sessions.length > 0;
+
+  const filteredSessions = filterSessionsBySource(state.sessions, sourceFilter);
+  const reviews = buildReviewRecommendations(state.sessions, new Date(), "all");
+  const todayRecs = buildTodayStudyRecommendations(
+    state.sessions,
+    workspace,
+    new Date(),
+    "all",
+  );
+  const selfCheckAndPlanRecs = todayRecs.filter(
+    (r) => r.kind === "self_check_review" || r.kind === "study_plan_goal",
   );
 
-  const countBy = (f: DataFilter) =>
+  // Core 3 honest metrics (never blending Mock / Self-Check / AI into a single score!)
+  const studiedConceptCount = useMemo(
+    () => new Set(userSessions.map((s) => s.conceptId)).size,
+    [userSessions],
+  );
+
+  const correctedOrPassedConcepts = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of userSessions) {
+      const hasAiPass = s.attempts.some((a) => {
+        const src = getAttemptSource(a);
+        const ev = getEffectiveEvaluation(a);
+        return (
+          (src === "live_user" ||
+            src === "local_ai_user" ||
+            src === "mock_sample") &&
+          ev?.passed === true
+        );
+      });
+      if (hasAiPass) set.add(s.conceptId);
+    }
+    return set;
+  }, [userSessions]);
+
+  const urgentReviewCount = useMemo(
+    () =>
+      reviews.filter(
+        (r) =>
+          r.reasonKind === "MISCONCEPTION" ||
+          r.reasonKind === "MISSING_CORE" ||
+          r.reasonKind === "TRANSFER_FAILED" ||
+          r.reasonKind === "HOLD_REVIEW" ||
+          r.isDue,
+      ).length + selfCheckAndPlanRecs.length,
+    [reviews, selfCheckAndPlanRecs.length],
+  );
+
+  // Subject-filtered concept progress
+  const progress = useMemo(
+    () => progressFor(state.sessions, sourceFilter, allConcepts),
+    [state.sessions, sourceFilter, allConcepts],
+  );
+
+  const subjectFilteredProgress = useMemo(() => {
+    const studiedOnly = progress.filter((p) => p.attempts > 0);
+    if (selectedSubjectId === "all") return studiedOnly;
+    return studiedOnly.filter((p) => {
+      const c = resolveConcept(p.conceptId, workspace);
+      return (c.subjectId ?? "db") === selectedSubjectId;
+    });
+  }, [progress, selectedSubjectId, workspace]);
+
+  // Comparable-only trend chart points (STRICT: all plotted attempts must be mutually comparable
+  // under the same source, model, digest, contract, rubric scope, and policy — NEVER fabricate 0s!)
+  const comparableTrend = useMemo(() => {
+    const candidateAttempts: { attempt: Attempt; conceptId: string; label: string }[] = [];
+    for (const s of [...userSessions].reverse()) {
+      for (const a of s.attempts) {
+        const src = getAttemptSource(a);
+        if (
+          src !== "local_ai_user" &&
+          src !== "live_user" &&
+          src !== "mock_sample"
+        ) {
+          continue;
+        }
+        const ev = getEffectiveEvaluation(a);
+        if (!ev || ev.total === null) continue;
+        const c = resolveConcept(s.conceptId, workspace, {
+          title: s.conceptTitleSnapshot,
+        });
+        candidateAttempts.push({
+          attempt: a,
+          conceptId: s.conceptId,
+          label: c.title,
+        });
+      }
+    }
+
+    if (candidateAttempts.length < 2) {
+      return { points: [], basisLabel: "" };
+    }
+
+    // Anchor on the latest evaluated attempt's source/model/contract group so we only plot apples-to-apples points
+    const anchor = candidateAttempts[candidateAttempts.length - 1];
+    const comparableSeries = candidateAttempts.filter((item) =>
+      areAttemptsScoreComparable(
+        anchor.attempt,
+        item.attempt,
+        anchor.conceptId,
+        item.conceptId,
+      ),
+    );
+
+    if (comparableSeries.length < 2) {
+      return { points: [], basisLabel: "" };
+    }
+
+    const src = getAttemptSource(anchor.attempt);
+    const basisLabel =
+      src === "local_ai_user"
+        ? `동일 기준 · 로컬 AI (${anchor.attempt.modelName ?? "Ollama"}) · ${anchor.label}`
+        : src === "live_user"
+          ? `동일 기준 · 실제 AI · ${anchor.label}`
+          : `동일 기준 · 체험 모드 · ${anchor.label}`;
+
+    return {
+      basisLabel,
+      points: comparableSeries.slice(-6).map((item, idx) => {
+        const ev = getEffectiveEvaluation(item.attempt)!;
+        return {
+          name: `${idx + 1}회차`,
+          value: getEvaluationScorePercent(ev),
+        };
+      }),
+    };
+  }, [userSessions, workspace]);
+
+  const countByFilter = (f: DataFilter) =>
     filterSessionsBySource(state.sessions, f).length;
 
+  const launchReview = (rec: ReviewRecommendation) => {
+    const targetConcept = resolveConcept(rec.conceptId, workspace);
+    const isDb = isDbDemoConcept(targetConcept.id);
+    void start(
+      rec.scenarioId,
+      rec.conceptId,
+      isDb && aiMode === "mock" ? "guided" : "free",
+      "review",
+      rec.parentSessionId,
+      {
+        targetCriterionIds: rec.targetCriterionIds,
+        reviewQuestionId: rec.reviewQuestionId,
+        basisSource: rec.source,
+        reasonText: rec.reasonText,
+      },
+      isDb
+        ? undefined
+        : {
+            subjectId: targetConcept.subjectId,
+            subjectTitleSnapshot: targetConcept.course,
+            conceptTitleSnapshot: targetConcept.title,
+            customQuestionText: targetConcept.explainQuestion,
+            customTransferQuestionText: targetConcept.transferQuestion,
+            sessionEvaluationMode:
+              aiMode === "local_ai" ? undefined : "self_check",
+          },
+    );
+  };
+
+  const launchTodayRec = (rec: TodayRecommendation) => {
+    const targetConcept = resolveConcept(rec.conceptId, workspace);
+    const isDb = isDbDemoConcept(targetConcept.id);
+    void start(
+      isDb ? defaultScenarioForConcept(targetConcept.id) : "misconception",
+      targetConcept.id,
+      isDb && aiMode === "mock" ? "guided" : "free",
+      "deep",
+      undefined,
+      undefined,
+      isDb
+        ? undefined
+        : {
+            subjectId: targetConcept.subjectId,
+            subjectTitleSnapshot: targetConcept.course,
+            conceptTitleSnapshot: targetConcept.title,
+            customQuestionText: targetConcept.explainQuestion,
+            customTransferQuestionText: targetConcept.transferQuestion,
+            sessionEvaluationMode:
+              aiMode === "local_ai" ? undefined : "self_check",
+          },
+    );
+  };
+
   return (
-    <>
+    <div className="v36-page-stack">
       <Heading
         eyebrow="학습 기록"
-        title="학습 기록"
-        detail="로컬 AI(Ollama), 실제 AI(Gemini), 체험 기록, 혼합 평가, 미평가 기록, 샘플 이력을 답변 단위로 구분해 다시 볼 수 있어요."
+        title="나의 학습 기록"
+        detail="어떤 개념을 이해했고, 어떤 부분을 다시 확인해야 하는지 살펴보세요."
+        action={
+          <Button onClick={() => navigate("/learn")}>
+            새 개념 학습하기 <Icon name="arrow" size={16} />
+          </Button>
+        }
       />
 
-      <div
-        className="filter-pills"
-        role="tablist"
-        aria-label="학습 기록 출처 필터"
-      >
-        {FILTER_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={filter === tab.id}
-            className={filter === tab.id ? "active" : ""}
-            onClick={() => setFilter(tab.id)}
-          >
-            {tab.label} <b>{countBy(tab.id)}</b>
-          </button>
-        ))}
-      </div>
-
-      <div className="history-metrics">
-        <span>
-          <strong>{filteredSessions.length}</strong>표시된 세션
-        </span>
-        <span>
-          <strong>{all.length}</strong>표시된 답변
-        </span>
-        <span>
-          <strong>
-            {filteredSessions.filter((s) => s.status === "COMPLETED").length}
-          </strong>
-          완료한 여정
-        </span>
-      </div>
-      {filteredSessions.length ? (
-        <div className="history-list">
-          {filteredSessions.map((s) => {
-            const summary = getSessionSourceSummary(s);
-            const sourceTitle =
-              summary === "sample"
-                ? "샘플 학습 이력"
-                : sessionSourceSummaryLabel(summary);
-            const visibleAttempts = s.attempts.filter((a) =>
-              attemptMatchesFilter(s, a, filter),
-            );
-            const selectedEntry = all.find(
-              (item) => item.attempt.id === selected && item.session.id === s.id,
-            );
-            const conceptObj = resolveConcept(s.conceptId, workspace, {
-              title: s.conceptTitleSnapshot,
-              course: s.subjectTitleSnapshot,
-              subjectId: s.subjectId,
-            });
-            return (
-              <div className="history-card" key={s.id}>
-                <div className="history-head">
-                  <span className={`concept-icon ${conceptObj.accent}`}>
-                    {conceptObj.code}
-                  </span>
-                  <span>
-                    <strong>{conceptObj.title}</strong>
-                    <small>
-                      {conceptObj.course} · {sourceTitle} ·{" "}
-                      {MODE_BADGE[s.learningMode ?? "deep"]} ·{" "}
-                      {s.sessionEvaluationMode === "self_check"
-                        ? "자기점검"
-                        : getScenario(s.scenarioId).title}{" "}
-                      · {formatDate(s.updatedAt)}
-                    </small>
-                  </span>
-                  <div className="history-badges">
-                    <Badge
-                      tone={
-                        summary === "live_only"
-                          ? "green"
-                          : summary === "local_ai_only"
-                            ? "teal"
-                            : summary === "mixed"
-                              ? "amber"
-                              : summary === "sample" ||
-                                  summary === "ungraded_only"
-                                ? "slate"
-                                : "violet"
-                      }
-                    >
-                      {sourceTitle}
-                    </Badge>
-                    <Badge
-                      tone={
-                        s.status === "COMPLETED"
-                          ? "green"
-                          : s.status === "REVIEW_REQUIRED"
-                            ? "slate"
-                            : "amber"
-                      }
-                    >
-                      {statusName[s.status]} ·{" "}
-                      {verificationStatusLabel(s.learningVerificationStatus)}
-                    </Badge>
-                  </div>
-                  <Button
-                    kind="ghost"
-                    onClick={() => navigate(`/session/${s.id}`)}
-                  >
-                    열기 <Icon name="external" size={16} />
-                  </Button>
-                </div>
-                <div className="attempt-links">
-                  {visibleAttempts.length ? (
-                    visibleAttempts.map((a, i) => {
-                      const ungraded = isUngradedFreeAttempt(a);
-                      const isSelf = isSelfCheckAttempt(a);
-                      const isLive = isLiveAttempt(a);
-                      const ev = getEffectiveEvaluation(a);
-                      const chipScore = isSelf
-                        ? "자기점검"
-                        : ungraded
-                          ? "미검증"
-                          : !ev || ev.total === null
-                            ? "보류"
-                            : `${ev.total}/${ev.maxScore ?? 10}`;
-                      return (
-                        <button
-                          className={selected === a.id ? "active" : ""}
-                          key={a.id}
-                          onClick={() =>
-                            setSelected(selected === a.id ? null : a.id)
-                          }
-                        >
-                          {i + 1}. {phaseName[a.phase]} · {chipScore} (
-                          {getAttemptSource(a) === "local_ai_user"
-                            ? `로컬 AI${a.modelName ? ` · ${a.modelName}` : ""}`
-                            : isLive
-                              ? "실제 AI"
-                              : attemptSourceLabel(getAttemptSource(a))}
-                          ){a.usedSampleAnswer && isLive ? " · 예시 참고" : ""}
-                          {a.assisted ? " · 힌트" : ""}
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <span>이 출처 조건에 해당하는 답변이 없습니다.</span>
-                  )}
-                </div>
-                {selectedEntry &&
-                  (isSelfCheckAttempt(selectedEntry.attempt) ? (
-                    <SelfCheckPanel
-                      session={s}
-                      attempt={selectedEntry.attempt}
-                      workspace={workspace}
-                      onSaveSelfCheck={(items, note) =>
-                        saveSelfCheck(s.id, selectedEntry.attempt.id, items, note)
-                      }
-                    />
-                  ) : (
-                    <EvaluationView
-                      conceptId={s.conceptId}
-                      attempt={selectedEntry.attempt}
-                      before={s.attempts.find((item) => item.phase === "EXPLAIN")}
-                      revisionCount={
-                        s.attempts.filter((item) => item.phase === "REVISE")
-                          .length
-                      }
-                    />
-                  ))}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
+      {!hasAnySession ? (
         <Empty
-          title={
-            filter === "all"
-              ? "저장된 학습 기록이 없습니다"
-              : `${FILTER_TABS.find((t) => t.id === filter)?.label} 기록이 아직 없습니다`
-          }
-          detail={
-            filter === "all"
-              ? "학습을 시작하면 답변과 진단 결과가 브라우저에 저장됩니다."
-              : "다른 출처 탭을 선택하거나 새로운 학습을 시작해 보세요."
-          }
+          icon="history"
+          title="아직 학습 기록이 없어요"
+          detail="첫 번째 설명을 시작해 보세요. 설명한 내용과 교정 변화가 이곳에 차곡차곡 기록돼요."
           action={
-            filter === "all" ? (
-              <Button onClick={() => navigate("/learn")}>
-                학습 시작하기 <Icon name="arrow" size={16} />
-              </Button>
-            ) : (
-              <Button kind="secondary" onClick={() => setFilter("all")}>
-                전체 기록 보기
-              </Button>
-            )
+            <Button onClick={() => navigate("/learn")}>
+              학습 시작하기 <Icon name="arrow" size={16} />
+            </Button>
           }
         />
+      ) : (
+        <>
+          {/* 3 Honest Summary Metrics (shown ONLY when records exist) */}
+          <section
+            className="v36-summary-3grid"
+            aria-label="나의 학습 기록 요약"
+          >
+            <div className="v36-stat-card">
+              <small>학습한 개념 수</small>
+              <strong>{studiedConceptCount}개</strong>
+              <span>샘플 제외 · 직접 진행한 개념</span>
+            </div>
+            <div className="v36-stat-card">
+              <small>교정 · 통과 확인 개념</small>
+              <strong>{correctedOrPassedConcepts.size}개</strong>
+              <span>AI · 체험 기준 통과 기록 분리 보관</span>
+            </div>
+            <div className="v36-stat-card">
+              <small>복습이 필요한 개념</small>
+              <strong>{urgentReviewCount}개</strong>
+              <span>오개념 · 누락 · 자기점검 확인 항목</span>
+            </div>
+          </section>
+
+          {/* 3 Clean Primary Tabs */}
+          <div
+            className="v36-tabs"
+            role="tablist"
+            aria-label="학습 기록 보기 전환"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "all"}
+              className={`v36-tab ${activeTab === "all" ? "active" : ""}`}
+              onClick={() => setActiveTab("all")}
+            >
+              <Icon name="history" size={15} /> 전체 기록{" "}
+              <b>{state.sessions.length}</b>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "review"}
+              className={`v36-tab ${activeTab === "review" ? "active" : ""}`}
+              onClick={() => setActiveTab("review")}
+            >
+              <Icon name="refresh" size={15} /> 복습할 개념{" "}
+              <b>{reviews.length + selfCheckAndPlanRecs.length}</b>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "subjects"}
+              className={`v36-tab ${activeTab === "subjects" ? "active" : ""}`}
+              onClick={() => setActiveTab("subjects")}
+            >
+              <Icon name="layers" size={15} /> 과목별 학습
+            </button>
+          </div>
+
+          {/* Tab 1: All History */}
+          {activeTab === "all" && (
+            <section style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div
+                className="v36-mode-pills"
+                role="tablist"
+                aria-label="출처별 필터"
+              >
+                {PROVENANCE_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceFilter === f.id}
+                    className={sourceFilter === f.id ? "active" : ""}
+                    onClick={() => setSourceFilter(f.id)}
+                  >
+                    {f.label} ({countByFilter(f.id)})
+                  </button>
+                ))}
+              </div>
+
+              {filteredSessions.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                  {filteredSessions.map((s) => (
+                    <LearningHistoryCard
+                      key={s.id}
+                      session={s}
+                      workspace={workspace}
+                      filter={sourceFilter}
+                      selectedAttemptId={selectedAttemptId}
+                      onSelectAttempt={setSelectedAttemptId}
+                      onOpenSession={(id) => navigate(`/learn/session/${id}`)}
+                      onSaveSelfCheck={saveSelfCheck}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  icon="history"
+                  title="선택한 출처의 기록이 아직 없어요"
+                  detail="전체 탭을 선택하거나 새로운 학습을 진행해 보세요."
+                  action={
+                    <Button
+                      kind="secondary"
+                      onClick={() => setSourceFilter("all")}
+                    >
+                      전체 기록 보기
+                    </Button>
+                  }
+                />
+              )}
+            </section>
+          )}
+
+          {/* Tab 2: Review Recommendations */}
+          {activeTab === "review" && (
+            <section aria-label="복습할 개념 목록">
+              <ReviewRecommendationList
+                reviews={reviews}
+                selfCheckAndPlanRecs={selfCheckAndPlanRecs}
+                workspace={workspace}
+                onStartReview={launchReview}
+                onStartTodayRec={launchTodayRec}
+                onOpenLearn={() => navigate("/learn")}
+              />
+            </section>
+          )}
+
+          {/* Tab 3: Subject-by-Subject Progress + Comparable-Only Trend */}
+          {activeTab === "subjects" && (
+            <section
+              style={{ display: "flex", flexDirection: "column", gap: "20px" }}
+              aria-label="과목별 학습 현황"
+            >
+              <div
+                className="v36-mode-pills"
+                role="tablist"
+                aria-label="과목 필터"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedSubjectId === "all"}
+                  className={selectedSubjectId === "all" ? "active" : ""}
+                  onClick={() => setSelectedSubjectId("all")}
+                >
+                  전체 과목
+                </button>
+                {subjects.map((subj) => (
+                  <button
+                    key={subj.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedSubjectId === subj.id}
+                    className={selectedSubjectId === subj.id ? "active" : ""}
+                    onClick={() => setSelectedSubjectId(subj.id)}
+                  >
+                    {subj.name}
+                  </button>
+                ))}
+              </div>
+
+              {subjectFilteredProgress.length > 0 ? (
+                <div className="v36-concept-grid">
+                  {subjectFilteredProgress.map((p) => {
+                    const concept = resolveConcept(p.conceptId, workspace);
+                    return (
+                      <article className="v36-concept-card" key={p.conceptId}>
+                        <div className="v36-concept-card-top">
+                          <Badge tone="slate">{concept.course}</Badge>
+                          <Badge
+                            tone={
+                              p.status === "응용 통과" ||
+                              p.status === "설명 통과" ||
+                              p.status === "재설명 통과" ||
+                              p.status === "체험 완료"
+                                ? "green"
+                                : p.status === "교정 필요"
+                                  ? "amber"
+                                  : "slate"
+                            }
+                          >
+                            {p.status}
+                          </Badge>
+                        </div>
+                        <h3>{concept.title}</h3>
+                        <p>
+                          {p.liveMastery !== null
+                            ? `AI 진단 기준: ${p.liveMastery}%`
+                            : p.mastery !== null
+                              ? `체험 기준: ${p.mastery}%`
+                              : (p.selfCheckAttempts ?? 0) > 0
+                                ? `자기점검 ${p.selfCheckAttempts}회 기록`
+                                : `시도 ${p.attempts}회`}
+                        </p>
+                        <div className="v36-concept-card-foot">
+                          <small>
+                            오개념 {p.misconceptionCount} · 누락{" "}
+                            {p.missingCoreCount}
+                          </small>
+                          <Button
+                            kind="secondary"
+                            onClick={() => navigate("/learn")}
+                          >
+                            다시 학습
+                          </Button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <Empty
+                  icon="layers"
+                  title="이 과목의 학습 기록이 아직 없어요"
+                  detail="학습하기에서 개념을 선택해 첫 설명을 남겨 보세요."
+                  action={
+                    <Button onClick={() => navigate("/learn")}>
+                      학습하러 가기
+                    </Button>
+                  }
+                />
+              )}
+
+              {/* Comparable-only Trend Chart (NEVER blends incompatible sources/models/contracts) */}
+              {comparableTrend.points.length >= 2 && (
+                <section className="v36-card" aria-label="동일 기준 이해도 변화 추이">
+                  <div className="v36-card-head">
+                    <div>
+                      <span className="eyebrow">동일 기준 변화 추이</span>
+                      <h3>같은 평가 기준에서의 이해도 변화</h3>
+                      <p className="v36-subcopy">{comparableTrend.basisLabel}</p>
+                    </div>
+                  </div>
+                  <div style={{ width: "100%", height: "220px" }}>
+                    <Suspense
+                      fallback={
+                        <p className="v36-subcopy">차트를 불러오고 있어요...</p>
+                      }
+                    >
+                      <Charts
+                        kind="overview"
+                        data={comparableTrend.points}
+                        valueLabel="동일 기준 점수"
+                      />
+                    </Suspense>
+                  </div>
+                </section>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <Button kind="ghost" onClick={() => navigate("/analytics")}>
+                  세부 분석 매트릭스 보기 <Icon name="arrow" size={14} />
+                </Button>
+              </div>
+            </section>
+          )}
+        </>
       )}
-    </>
+    </div>
   );
 }
