@@ -1,61 +1,50 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
-import { Badge, Button, Heading } from "../components/UiPrimitives";
-import { getScenario, scenarios } from "../data/catalog";
+import { Badge, Button, Empty, Heading } from "../components/UiPrimitives";
+import { scenarios } from "../data/catalog";
 import { masterySummary } from "../features/achievements";
+import { progressFor } from "../features/analytics";
 import { DocumentStart } from "../features/documents/DocumentStart";
 import { buildReviewRecommendations } from "../features/review";
 import { useAppNavigate } from "../navigation";
 import {
   getAllConcepts,
   getAllSubjects,
-  getConceptEvaluationCapability,
   isDbDemoConcept,
   resolveConcept,
 } from "../services/workspaceService";
-import type { LearningMode, ScenarioId } from "../types";
+import type { Concept, LearningMode, ScenarioId } from "../types";
 
-const LEARNING_MODES: {
-  id: LearningMode;
-  title: string;
-  badge: string;
-  detail: string;
-  stepsLabel: string[];
-}[] = [
-  {
-    id: "quick_check",
-    title: "빠른 이해도 확인",
-    badge: "1분 · 질문 1개",
-    detail: "핵심 상황 질문 1개에 답하고 부족한 개념을 바로 확인해요.",
-    stepsLabel: ["① 핵심 질문 답변", "② 항목별 진단", "③ 필요 시 집중 학습"],
-  },
-  {
-    id: "deep",
-    title: "집중 학습",
-    badge: "3분 · 전체 완주",
-    detail: "독립 설명부터 오개념 교정, 새 상황 응용까지 스스로 완주해요.",
-    stepsLabel: ["① 자기설명", "② 근거 진단·교정", "③ 새 상황 응용"],
-  },
-  {
-    id: "review",
-    title: "취약 개념 복습",
-    badge: "기록 기반 복습",
-    detail: "이전 기록에서 오개념·누락이 있었던 개념을 우선 복습해요.",
-    stepsLabel: ["① 취약 항목 확인", "② 재설명·재평가", "③ 복습 결과 기록"],
-  },
+const FLAGSHIP_SCENARIO: Record<string, ScenarioId> = {
+  acid: "misconception",
+  isolation: "hold",
+  rollback: "missing",
+  index: "weak_concept",
+};
+
+function defaultScenarioForConcept(conceptId: string): ScenarioId {
+  return (
+    FLAGSHIP_SCENARIO[conceptId] ??
+    scenarios.find((s) => s.conceptId === conceptId)?.id ??
+    "misconception"
+  );
+}
+
+const MODE_OPTIONS: { id: LearningMode; label: string }[] = [
+  { id: "deep", label: "집중 학습" },
+  { id: "quick_check", label: "빠른 확인" },
+  { id: "review", label: "취약 개념 복습" },
 ];
 
 export default function LearnPage() {
-  const { state, workspace, aiMode, chooseScenario, chooseConcept, start } =
-    useAppContext();
+  const { state, workspace, aiMode, chooseConcept, start } = useAppContext();
   const navigate = useAppNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab =
-    searchParams.get("tab") === "document" ? "document" : "concept";
+
   const initialModeParam = searchParams.get("mode");
-  const initialLearningMode: LearningMode =
+  const initialMode: LearningMode =
     initialModeParam === "quick_check" || initialModeParam === "review"
       ? initialModeParam
       : "deep";
@@ -64,525 +53,525 @@ export default function LearnPage() {
   const allConcepts = getAllConcepts(workspace);
   const selectedConceptObj = resolveConcept(state.selectedConceptId, workspace);
 
-  const [tab, setTab] = useState<"concept" | "document">(initialTab);
-  const [learningMode, setLearningMode] =
-    useState<LearningMode>(initialLearningMode);
-  const [inputMode, setInputMode] = useState<"guided" | "free">("guided");
   const [activeSubjectId, setActiveSubjectId] = useState<string>(
-    selectedConceptObj.subjectId ?? "db",
+    selectedConceptObj.subjectId ?? subjects[0]?.id ?? "db",
   );
-  const mastery = masterySummary(state.sessions, allConcepts);
-  const reviews = buildReviewRecommendations(
-    state.sessions,
-    new Date(),
-    aiMode === "live" ? "live" : "all",
+  const [learningMode, setLearningMode] = useState<LearningMode>(initialMode);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showSampleDocs, setShowSampleDocs] = useState(
+    searchParams.get("tab") === "document",
   );
-  const activeModeMeta =
-    LEARNING_MODES.find((m) => m.id === learningMode) ?? LEARNING_MODES[1];
-  const matchingReview = reviews.find(
-    (r) => r.conceptId === state.selectedConceptId,
-  );
-
-  const visibleConcepts = allConcepts.filter(
-    (c) => (c.subjectId ?? "db") === activeSubjectId,
-  );
-  const activeSubjectObj =
-    subjects.find((s) => s.id === activeSubjectId) ?? subjects[0];
-  const units = [...new Set(visibleConcepts.map((c) => c.unit ?? "핵심 개념"))];
-  const isSelectedDbDemo = isDbDemoConcept(state.selectedConceptId);
 
   useEffect(() => {
-    const param = searchParams.get("tab");
-    if (param === "document") setTab("document");
-    else if (param === "concept") setTab("concept");
     const m = searchParams.get("mode");
     if (m === "quick_check" || m === "deep" || m === "review") {
       setLearningMode(m);
     }
+    if (searchParams.get("tab") === "document") {
+      setShowSampleDocs(true);
+    }
   }, [searchParams]);
 
-  const selectTab = (next: "concept" | "document") => {
-    setTab(next);
-    setSearchParams(next === "document" ? { tab: "document" } : {}, {
-      replace: true,
-    });
+  const reviewFilter =
+    aiMode === "live" ? "live" : aiMode === "local_ai" ? "local_ai" : "all";
+  const mastery = masterySummary(state.sessions, allConcepts);
+  const progress = progressFor(state.sessions, "all", allConcepts);
+  const reviews = buildReviewRecommendations(
+    state.sessions,
+    new Date(),
+    reviewFilter,
+  );
+
+  // Recent user-studied concepts (up to 4 unique)
+  const recentConcepts = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Concept[] = [];
+    for (const s of state.sessions) {
+      if (s.origin === "sample" || seen.has(s.conceptId)) continue;
+      seen.add(s.conceptId);
+      list.push(
+        resolveConcept(s.conceptId, workspace, {
+          title: s.conceptTitleSnapshot,
+          course: s.subjectTitleSnapshot,
+          subjectId: s.subjectId,
+        }),
+      );
+      if (list.length >= 4) break;
+    }
+    return list;
+  }, [state.sessions, workspace]);
+
+  // Subject study activity map (friendly, no technical AI denominators)
+  const subjectLastStudied = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of state.sessions) {
+      if (s.origin === "sample") continue;
+      const c = resolveConcept(s.conceptId, workspace, {
+        subjectId: s.subjectId,
+      });
+      const sid = c.subjectId ?? "db";
+      if (!map.has(sid)) {
+        map.set(sid, c.title);
+      }
+    }
+    return map;
+  }, [state.sessions, workspace]);
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = trimmedQuery.length > 0;
+
+  const activeSubjectObj =
+    subjects.find((s) => s.id === activeSubjectId) ?? subjects[0];
+
+  const displayedConcepts = useMemo(() => {
+    if (isSearching) {
+      return allConcepts.filter((c) => {
+        const haystack =
+          `${c.title} ${c.course} ${c.unit ?? ""} ${c.description}`.toLowerCase();
+        return haystack.includes(trimmedQuery);
+      });
+    }
+    return allConcepts.filter(
+      (c) => (c.subjectId ?? "db") === (activeSubjectObj?.id ?? "db"),
+    );
+  }, [allConcepts, activeSubjectObj?.id, isSearching, trimmedQuery]);
+
+  const units = useMemo(
+    () => [...new Set(displayedConcepts.map((c) => c.unit ?? "핵심 개념"))],
+    [displayedConcepts],
+  );
+
+  const handleModeChange = (nextMode: LearningMode) => {
+    setLearningMode(nextMode);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextMode === "deep") nextParams.delete("mode");
+    else nextParams.set("mode", nextMode);
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const startConcept = (
+    c: Concept,
+    overrideMode?: LearningMode,
+    scenarioOverride?: ScenarioId,
+  ) => {
+    const modeToUse = overrideMode ?? learningMode;
+    const isDb = isDbDemoConcept(c.id);
+    const matchedReview = reviews.find((r) => r.conceptId === c.id);
+    const scenarioToUse: ScenarioId =
+      scenarioOverride ??
+      (isDb ? defaultScenarioForConcept(c.id) : "misconception");
+
+    void chooseConcept(c.id);
+    void start(
+      scenarioToUse,
+      c.id,
+      isDb && aiMode === "mock" ? "guided" : "free",
+      modeToUse,
+      modeToUse === "review" ? matchedReview?.parentSessionId : undefined,
+      modeToUse === "review" && matchedReview
+        ? {
+            targetCriterionIds: matchedReview.targetCriterionIds,
+            reviewQuestionId: matchedReview.reviewQuestionId,
+            basisSource: matchedReview.source,
+            reasonText: matchedReview.reasonText,
+          }
+        : undefined,
+      isDb
+        ? undefined
+        : {
+            subjectId: c.subjectId,
+            subjectTitleSnapshot: c.course,
+            conceptTitleSnapshot: c.title,
+            customQuestionText: c.explainQuestion,
+            customTransferQuestionText: c.transferQuestion,
+            sessionEvaluationMode:
+              aiMode === "local_ai" ? undefined : "self_check",
+          },
+    );
+  };
+
+  const conceptStatusMeta = (c: Concept): { label: string; tone: string } => {
+    if (mastery.masteredConceptIds.includes(c.id)) {
+      return { label: "학습 완료", tone: "green" };
+    }
+    const review = reviews.find((r) => r.conceptId === c.id);
+    if (
+      review &&
+      (review.reasonKind === "MISCONCEPTION" ||
+        review.reasonKind === "MISSING_CORE" ||
+        review.reasonKind === "TRANSFER_FAILED")
+    ) {
+      return { label: "복습 필요", tone: "amber" };
+    }
+    const p = progress.find((v) => v.conceptId === c.id);
+    if (p?.status === "판정 보류" || review?.reasonKind === "HOLD_REVIEW") {
+      return { label: "판정 보류", tone: "slate" };
+    }
+    if (
+      p &&
+      (p.mastery !== null ||
+        p.liveMastery !== null ||
+        (p.selfCheckAttempts ?? 0) > 0)
+    ) {
+      return { label: "학습 기록 있음", tone: "violet" };
+    }
+    return { label: "미학습", tone: "slate" };
   };
 
   return (
-    <>
+    <div className="v36-page-stack">
       <Heading
-        eyebrow="학습 시작"
-        title="어떻게 공부해 볼까요?"
-        detail={
-          aiMode === "live"
-            ? "실제 AI 모드에서는 데이터베이스 기본 4개 개념(ACID · 격리성 · COMMIT/ROLLBACK · 인덱스)의 설명을 서버 AI가 평가합니다."
-            : "학습 목적과 개념을 고르면 복잡한 설정 없이 바로 시작할 수 있어요."
+        eyebrow="학습하기"
+        title="오늘은 무엇을 이해해 볼까요?"
+        detail="공부한 개념을 선택하고 자신의 언어로 설명해 보세요."
+        action={
+          <Button
+            kind="secondary"
+            onClick={() =>
+              navigate(
+                `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
+              )
+            }
+          >
+            <Icon name="upload" size={16} /> 내 자료로 학습하기
+          </Button>
         }
       />
 
-      <div className="learn-tabs" role="tablist" aria-label="학습 시작 방식">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "concept"}
-          className={tab === "concept" ? "active" : ""}
-          onClick={() => selectTab("concept")}
+      {/* Search + Quiet Auxiliary Mode Selector */}
+      <div className="v36-learn-controls">
+        <div className="v36-search-box">
+          <Icon name="search" size={17} />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="과목이나 개념 이름을 검색해 보세요 (예: ACID, 데드락)"
+            aria-label="학습할 개념 검색"
+          />
+        </div>
+
+        <div
+          className="v36-mode-pills"
+          role="group"
+          aria-label="학습 진행 방식 선택"
         >
-          <Icon name="layers" size={16} /> 개념으로 시작
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "document"}
-          className={tab === "document" ? "active" : ""}
-          onClick={() => selectTab("document")}
-        >
-          <Icon name="book" size={16} /> 강의자료에서 시작
-        </button>
+          {MODE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={learningMode === opt.id}
+              className={learningMode === opt.id ? "active" : ""}
+              onClick={() => handleModeChange(opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {tab === "document" ? (
-        <div className="workspace-stack">
-          <div className="surface ws-callout-bar">
+      {/* Recently Studied Concepts Strip */}
+      {!isSearching && recentConcepts.length > 0 && (
+        <section aria-label="최근 학습한 개념">
+          <div className="v36-section-head" style={{ marginBottom: "10px" }}>
+            <span className="eyebrow">최근 학습한 개념</span>
+          </div>
+          <div className="v36-recent-strip">
+            {recentConcepts.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="v36-recent-chip"
+                onClick={() => startConcept(c)}
+              >
+                <Icon name="history" size={14} />
+                <span>{c.title}</span>
+                <Icon name="arrow" size={13} />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Optional Review Recommendations Panel when Review Mode is active */}
+      {learningMode === "review" && (
+        <section className="v36-card" aria-label="취약 개념 복습 추천">
+          <div className="v36-card-head">
             <div>
-              <strong>실제 PDF 업로드 · 텍스트 추출 · 개념 후보 검토</strong>
-              <p>
-                아래 시연용 샘플과 별개로, 내 PDF 파일이나 노트를 브라우저에서
-                직접 추출해 개인 학습 자료로 등록할 수 있어요.
+              <h2>다시 설명해 볼 개념</h2>
+              <p className="v36-subcopy">
+                이전 학습에서 오개념이나 빠진 내용이 있었던 개념을 우선 모아
+                드려요.
               </p>
             </div>
+            <Badge tone="amber">{reviews.length}개</Badge>
+          </div>
+          {reviews.length > 0 ? (
+            <div className="v36-review-list">
+              {reviews.map((rec) => {
+                const c = resolveConcept(rec.conceptId, workspace);
+                const badgeTone =
+                  rec.source === "live"
+                    ? "green"
+                    : rec.source === "local_ai"
+                      ? "teal"
+                      : "amber";
+                const badgeLabel =
+                  rec.source === "live"
+                    ? "실제 AI"
+                    : rec.source === "local_ai"
+                      ? "로컬 AI"
+                      : "체험용";
+                return (
+                  <div
+                    className="v36-review-item"
+                    key={`${rec.conceptId}-${rec.source}`}
+                  >
+                    <div className="v36-review-item-body">
+                      <div className="v36-review-item-top">
+                        <strong>{c.title}</strong>
+                        <Badge tone="slate">{c.course}</Badge>
+                        <Badge tone={badgeTone}>{badgeLabel}</Badge>
+                        {rec.weakItems[0] && (
+                          <Badge tone="violet">보완: {rec.weakItems[0]}</Badge>
+                        )}
+                      </div>
+                      <p>{rec.reasonText}</p>
+                    </div>
+                    <Button
+                      onClick={() => startConcept(c, "review", rec.scenarioId)}
+                    >
+                      복습 시작 <Icon name="arrow" size={15} />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <Empty
+              icon="book"
+              title="아직 복습할 개념이 없어요"
+              detail="먼저 집중 학습이나 빠른 확인으로 한 개념을 설명해 보면, 부족한 부분을 자동으로 정리해 드려요."
+              action={
+                <Button
+                  kind="secondary"
+                  onClick={() => handleModeChange("deep")}
+                >
+                  집중 학습으로 돌아가기
+                </Button>
+              }
+            />
+          )}
+        </section>
+      )}
+
+      {/* Unified Subject Selection (Built-in & Custom styled identically) */}
+      {!isSearching && (
+        <section aria-label="과목 선택">
+          <div className="v36-section-head">
+            <div>
+              <h2>과목 선택</h2>
+              <p>공부할 전공 과목이나 내가 만든 과목을 선택하세요.</p>
+            </div>
+          </div>
+          <div
+            className="v36-subject-strip"
+            role="tablist"
+            aria-label="과목 목록"
+          >
+            {subjects.map((subj) => {
+              const count = allConcepts.filter(
+                (c) => (c.subjectId ?? "db") === subj.id,
+              ).length;
+              const lastConcept = subjectLastStudied.get(subj.id);
+              const selected = activeSubjectObj?.id === subj.id;
+              return (
+                <button
+                  key={subj.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={`v36-subject-card ${selected ? "selected" : ""}`}
+                  onClick={() => setActiveSubjectId(subj.id)}
+                >
+                  <div className="v36-subject-card-top">
+                    <Badge tone={selected ? "violet" : "slate"}>
+                      {count}개 개념
+                    </Badge>
+                    {!subj.isBuiltIn && <Badge tone="teal">내 과목</Badge>}
+                  </div>
+                  <strong>{subj.name}</strong>
+                  <small>
+                    {lastConcept ? `최근: ${lastConcept}` : "아직 학습 전"}
+                  </small>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Concept List — Single-click Start, NO answer/definition leaks */}
+      <section aria-label="학습 개념 목록">
+        <div className="v36-section-head">
+          <div>
+            <h2>
+              {isSearching
+                ? `'${searchQuery.trim()}' 검색 결과 (${displayedConcepts.length}개)`
+                : `${activeSubjectObj?.name ?? "데이터베이스"} 개념`}
+            </h2>
+            <p>
+              {learningMode === "quick_check"
+                ? "핵심 상황 질문 1개로 빠르게 이해도를 확인해요."
+                : "개념을 누르면 정답을 보기 전에 내 말로 먼저 설명하는 화면으로 바로 이동해요."}
+            </p>
+          </div>
+          {isSearching && (
+            <Button kind="ghost" onClick={() => setSearchQuery("")}>
+              검색 지우기
+            </Button>
+          )}
+        </div>
+
+        {displayedConcepts.length === 0 ? (
+          <Empty
+            icon="search"
+            title="일치하는 개념을 찾지 못했어요"
+            detail="다른 검색어를 입력하거나, 내 학습자료에서 새 개념을 직접 추가해 보세요."
+            action={
+              <div className="v36-inline-actions">
+                {isSearching && (
+                  <Button kind="secondary" onClick={() => setSearchQuery("")}>
+                    전체 개념 보기
+                  </Button>
+                )}
+                <Button onClick={() => navigate("/workspace?tab=materials")}>
+                  내 학습자료 추가하기
+                </Button>
+              </div>
+            }
+          />
+        ) : isSearching ? (
+          <div className="v36-concept-grid">
+            {displayedConcepts.map((c) => {
+              const status = conceptStatusMeta(c);
+              return (
+                <article className="v36-concept-card" key={c.id}>
+                  <div className="v36-concept-card-top">
+                    <Badge tone="slate">
+                      {c.course} · {c.unit ?? "핵심 개념"}
+                    </Badge>
+                    <Badge tone={status.tone}>{status.label}</Badge>
+                  </div>
+                  <h3>{c.title}</h3>
+                  <p>{c.description}</p>
+                  <div className="v36-concept-card-foot">
+                    <small>{c.course}</small>
+                    <Button onClick={() => startConcept(c)}>
+                      학습 시작 <Icon name="arrow" size={15} />
+                    </Button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="v36-page-stack" style={{ gap: "20px" }}>
+            {units.map((unit) => (
+              <div key={unit}>
+                <div className="unit-label" style={{ marginBottom: "10px" }}>
+                  {activeSubjectObj?.name ?? "과목"} › {unit}
+                </div>
+                <div className="v36-concept-grid">
+                  {displayedConcepts
+                    .filter((c) => (c.unit ?? "핵심 개념") === unit)
+                    .map((c) => {
+                      const status = conceptStatusMeta(c);
+                      return (
+                        <article className="v36-concept-card" key={c.id}>
+                          <div className="v36-concept-card-top">
+                            <Badge tone="slate">{c.unit ?? "핵심 개념"}</Badge>
+                            <Badge tone={status.tone}>{status.label}</Badge>
+                          </div>
+                          <h3>{c.title}</h3>
+                          <p>{c.description}</p>
+                          <div className="v36-concept-card-foot">
+                            <small>
+                              {learningMode === "quick_check"
+                                ? "1분 빠른 확인"
+                                : "설명 → 진단 → 교정"}
+                            </small>
+                            <Button onClick={() => startConcept(c)}>
+                              {status.label === "복습 필요"
+                                ? "복습 시작"
+                                : status.label === "학습 완료"
+                                  ? "다시 학습"
+                                  : "학습 시작"}{" "}
+                              <Icon name="arrow" size={15} />
+                            </Button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* My Materials Entry & Collapsible Sample Document Demo */}
+      <section className="v36-card" aria-label="내 강의자료로 학습하기">
+        <div className="v36-card-head" style={{ marginBottom: showSampleDocs ? "16px" : "0" }}>
+          <div>
+            <h3>내 PDF 강의자료나 필기로 공부하고 싶나요?</h3>
+            <p className="v36-subcopy">
+              강의자료를 올리면 핵심 개념과 질문을 뽑아 나만의 역설명 학습을
+              바로 시작할 수 있어요.
+            </p>
+          </div>
+          <div className="v36-inline-actions">
             <Button
+              kind="ghost"
+              onClick={() => setShowSampleDocs((prev) => !prev)}
+            >
+              {showSampleDocs ? "샘플 자료 닫기" : "샘플 강의자료로 체험"}
+            </Button>
+            <Button
+              kind="secondary"
               onClick={() =>
                 navigate(
                   `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
                 )
               }
             >
-              <Icon name="upload" size={15} /> 내 강의자료로 학습하기
+              내 학습자료 열기 <Icon name="arrow" size={15} />
             </Button>
           </div>
-          <DocumentStart
-            selectedSubjectId={activeSubjectId}
-            onOpenWorkspaceMaterials={() =>
-              navigate(
-                `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
-              )
-            }
-            onConcept={(id) => void chooseConcept(id)}
-            onStart={(conceptId) =>
-              void start(
-                conceptId === "acid" ? "misconception" : "weak_concept",
-                conceptId,
-                inputMode,
-                learningMode,
-              )
-            }
-          />
         </div>
-      ) : (
-        <div className="learn-layout">
-          <div>
-            <div className="section-heading tight">
-              <div>
-                <span className="eyebrow">1단계 · 학습 방식</span>
-                <h2>학습 목적 선택</h2>
-              </div>
-              <small>
-                평가 방식: {aiMode === "live" ? "실제 AI" : "체험 모드"}
-              </small>
-            </div>
-            <div
-              className="learning-mode-grid"
-              role="group"
-              aria-label="학습 방식 선택"
-            >
-              {LEARNING_MODES.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={learningMode === item.id}
-                  className={`learning-mode-card ${learningMode === item.id ? "selected" : ""}`}
-                  onClick={() => setLearningMode(item.id)}
-                >
-                  <Badge
-                    tone={
-                      item.id === "quick_check"
-                        ? "teal"
-                        : item.id === "review"
-                          ? "amber"
-                          : "violet"
-                    }
-                  >
-                    {item.badge}
-                  </Badge>
-                  <strong>{item.title}</strong>
-                  <small>{item.detail}</small>
-                </button>
-              ))}
-            </div>
 
-            {learningMode === "review" && (
-              <section className="surface review-panel" aria-label="복습 추천 목록">
-                <div className="surface-head">
-                  <div>
-                    <span className="eyebrow">취약 개념 복습</span>
-                    <h2>기록 기반 복습 추천</h2>
-                  </div>
-                  <Badge tone="slate">규칙 기반 추천</Badge>
-                </div>
-                {reviews.length > 0 ? (
-                  <div className="review-rec-list">
-                    {reviews.map((rec) => (
-                      <div
-                        className="review-rec-row"
-                        key={`${rec.conceptId}-${rec.source}`}
-                      >
-                        <div>
-                          <div className="review-rec-head">
-                            <strong>
-                              {resolveConcept(rec.conceptId, workspace).title}
-                            </strong>
-                            <Badge
-                              tone={rec.source === "live" ? "green" : "amber"}
-                            >
-                              {rec.source === "live"
-                                ? "실제 AI 기준"
-                                : "체험용 복습"}
-                            </Badge>
-                            {rec.targetedReviewAvailable &&
-                              rec.weakItems.length > 0 && (
-                                <Badge tone="violet">
-                                  맞춤 항목: {rec.weakItems[0]}
-                                </Badge>
-                              )}
-                          </div>
-                          <p>{rec.reasonText}</p>
-                        </div>
-                        <Button
-                          kind="secondary"
-                          onClick={() =>
-                            void start(
-                              rec.scenarioId,
-                              rec.conceptId,
-                              inputMode,
-                              "review",
-                              rec.parentSessionId,
-                              {
-                                targetCriterionIds: rec.targetCriterionIds,
-                                reviewQuestionId: rec.reviewQuestionId,
-                                basisSource: rec.source,
-                                reasonText: rec.reasonText,
-                              },
-                            )
-                          }
-                        >
-                          복습 시작 <Icon name="arrow" size={14} />
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="review-empty-box">
-                    <Icon name="info" size={18} />
-                    <div>
-                      <strong>아직 복습할 학습 기록이 없어요</strong>
-                      <p>
-                        먼저 '빠른 이해도 확인'이나 '집중 학습'을 1회 진행하면
-                        오개념과 누락 항목을 바탕으로 복습 개념을 추천해 드려요.
-                      </p>
-                      <Button
-                        kind="secondary"
-                        onClick={() => setLearningMode("quick_check")}
-                      >
-                        빠른 이해도 확인으로 시작하기
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </section>
-            )}
-
-            <div className="section-heading tight">
-              <div>
-                <span className="eyebrow">2단계 · 과목 · 단원 · 개념</span>
-                <h2>{activeSubjectObj?.name ?? "데이터베이스"} 학습 개념 선택</h2>
-              </div>
-              <small>
-                실제 AI 응용 검증 {mastery.liveMasteredCount}/
-                {mastery.liveSupportedCount} · 전체 {mastery.totalConcepts}개 중{" "}
-                {mastery.liveSupportedCount}개 지원
-              </small>
-            </div>
-            <div
-              className="filter-pills subject-filter-pills"
-              role="tablist"
-              aria-label="학습 과목 필터"
-            >
-              {subjects.map((subj) => {
-                const count = allConcepts.filter(
-                  (c) => (c.subjectId ?? "db") === subj.id,
-                ).length;
-                return (
-                  <button
-                    key={subj.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeSubjectId === subj.id}
-                    className={activeSubjectId === subj.id ? "active" : ""}
-                    onClick={() => {
-                      setActiveSubjectId(subj.id);
-                      const first = allConcepts.find(
-                        (c) => (c.subjectId ?? "db") === subj.id,
-                      );
-                      if (first) void chooseConcept(first.id);
-                    }}
-                  >
-                    {subj.name} <b>{count}</b>
-                  </button>
-                );
-              })}
-            </div>
-            {units.map((unit) => (
-              <div className="unit-group" key={unit}>
-                <div className="unit-label">
-                  {activeSubjectObj?.name ?? "과목"} › {unit}
-                </div>
-                <div className="concept-grid">
-                  {visibleConcepts
-                    .filter((c) => (c.unit ?? "핵심 개념") === unit)
-                    .map((c) => {
-                      const mastered = mastery.masteredConceptIds.includes(c.id);
-                      const cap = getConceptEvaluationCapability(
-                        c.id,
-                        workspace,
-                      );
-                      return (
-                        <button
-                          type="button"
-                          className={`concept-card ${state.selectedConceptId === c.id ? "selected" : ""}`}
-                          key={c.id}
-                          onClick={() => void chooseConcept(c.id)}
-                          aria-pressed={state.selectedConceptId === c.id}
-                        >
-                          <span className={`concept-icon ${c.accent}`}>
-                            {c.code}
-                          </span>
-                          <div className="concept-badges">
-                            <Badge tone="slate">{c.unit ?? c.course}</Badge>
-                            {mastered ? (
-                              <Badge tone="green">응용 정복</Badge>
-                            ) : cap === "live_and_demo" ? (
-                              <Badge tone="teal">실제 AI 지원</Badge>
-                            ) : cap === "curated_self_check" ? (
-                              <Badge tone="violet">자기점검</Badge>
-                            ) : cap === "user_self_check" ? (
-                              <Badge tone="slate">내 개념</Badge>
-                            ) : null}
-                          </div>
-                          <strong>{c.title}</strong>
-                          <p>{c.description}</p>
-                          <span>
-                            {state.selectedConceptId === c.id
-                              ? "선택됨"
-                              : "개념 선택"}{" "}
-                            <Icon name="arrow" size={15} />
-                          </span>
-                        </button>
-                      );
-                    })}
-                </div>
-              </div>
-            ))}
-
-            <div className="surface ws-callout-bar">
-              <div>
-                <strong>나만의 과목이나 PDF 강의자료로 공부하고 싶나요?</strong>
-                <p>
-                  ‘나의 학습’ 공간에서 과목을 새로 만들고 PDF·텍스트 자료와
-                  학습 계획을 직접 관리할 수 있어요.
-                </p>
-              </div>
-              <Button kind="secondary" onClick={() => navigate("/workspace")}>
-                나의 학습 공간 열기 <Icon name="arrow" size={15} />
-              </Button>
-            </div>
-
-            <details className="surface advanced-settings">
-              <summary>
-                <span>
-                  <strong>세부 설정 (입력 방식 · 시연 도구)</strong>
-                  <small>
-                    입력 방식(
-                    {inputMode === "guided" ? "예시로 익히기" : "직접 써보기"})
-                    · 시나리오({getScenario(state.selectedScenarioId).title})
-                  </small>
-                </span>
-                <Icon name="chevron" size={16} className="advanced-chevron" />
-              </summary>
-              <div className="advanced-body">
-                <div className="advanced-block">
-                  <h3>입력 방식</h3>
-                  <div
-                    className="mode-picker"
-                    role="group"
-                    aria-label="입력 방식"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={inputMode === "guided"}
-                      onClick={() => setInputMode("guided")}
-                    >
-                      <strong>예시로 익히기 · 예시 답변 자동 입력</strong>
-                      <small>
-                        처음이라면 예시 답변으로 학습 흐름을 편하게 익혀보세요
-                      </small>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={inputMode === "free"}
-                      onClick={() => setInputMode("free")}
-                    >
-                      <strong>직접 써보기 · 내 문장으로 자유 입력</strong>
-                      <small>
-                        내 말로 직접 작성 (체험 모드에서는 예시 진단과 분리 보관)
-                      </small>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="advanced-block">
-                  <h3>시연 흐름 (8개 시나리오)</h3>
-                  <div className="scenario-grid">
-                    {scenarios.map((s) => {
-                      const matchesConcept =
-                        s.conceptId === state.selectedConceptId;
-                      return (
-                        <button
-                          type="button"
-                          className={`scenario-card ${state.selectedScenarioId === s.id ? "selected" : ""} ${matchesConcept ? "concept-linked" : "concept-other"}`}
-                          key={s.id}
-                          onClick={() => void chooseScenario(s.id)}
-                          aria-pressed={state.selectedScenarioId === s.id}
-                        >
-                          <span className="scenario-top">
-                            <span>
-                              <Icon
-                                name={
-                                  s.id === "hold"
-                                    ? "shield"
-                                    : s.id.includes("analysis") ||
-                                        s.id === "weak_concept"
-                                      ? "chart"
-                                      : "spark"
-                                }
-                                size={18}
-                              />
-                            </span>
-                            <Badge
-                              tone={
-                                s.tag === "보류"
-                                  ? "slate"
-                                  : s.tag === "교정"
-                                    ? "amber"
-                                    : "violet"
-                              }
-                            >
-                              {s.tag}
-                            </Badge>
-                          </span>
-                          <strong>{s.title}</strong>
-                          <small>{s.description}</small>
-                          <i />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </details>
-          </div>
-
-          <aside className="start-card">
-            <span className="eyebrow">시작 준비</span>
-            <h2>선택한 학습 여정</h2>
-            <div className="selection">
-              <b>01</b>
-              <span>
-                <small>학습 방식</small>
-                <strong>{activeModeMeta.title}</strong>
-              </span>
-            </div>
-            <div className="selection">
-              <b>02</b>
-              <span>
-                <small>선택한 개념</small>
-                <strong>{selectedConceptObj.title}</strong>
-              </span>
-            </div>
-            <div className="selection">
-              <b>03</b>
-              <span>
-                <small>{isSelectedDbDemo ? "연결 시나리오" : "진행 방식"}</small>
-                <strong>
-                  {isSelectedDbDemo
-                    ? getScenario(state.selectedScenarioId).title
-                    : "자기설명 · 자료 근거 · 자기점검"}
-                </strong>
-              </span>
-            </div>
-            <div className="journey">
-              {activeModeMeta.stepsLabel.map((stepText) => (
-                <span key={stepText}>{stepText}</span>
-              ))}
-            </div>
-            <Button
-              onClick={() => {
-                const scenarioToUse: ScenarioId = isSelectedDbDemo
-                  ? state.selectedScenarioId
-                  : "misconception";
+        {showSampleDocs && (
+          <div style={{ marginTop: "16px" }}>
+            <DocumentStart
+              selectedSubjectId={activeSubjectId}
+              onOpenWorkspaceMaterials={() =>
+                navigate(
+                  `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
+                )
+              }
+              onConcept={(id) => void chooseConcept(id)}
+              onStart={(conceptId) =>
                 void start(
-                  scenarioToUse,
-                  state.selectedConceptId,
-                  isSelectedDbDemo ? inputMode : "free",
+                  conceptId === "acid" ? "misconception" : "weak_concept",
+                  conceptId,
+                  aiMode === "mock" ? "guided" : "free",
                   learningMode,
-                  learningMode === "review"
-                    ? matchingReview?.parentSessionId
-                    : undefined,
-                  learningMode === "review" && matchingReview
-                    ? {
-                        targetCriterionIds: matchingReview.targetCriterionIds,
-                        reviewQuestionId: matchingReview.reviewQuestionId,
-                        basisSource: matchingReview.source,
-                        reasonText: matchingReview.reasonText,
-                      }
-                    : undefined,
-                  isSelectedDbDemo
-                    ? undefined
-                    : {
-                        subjectId: selectedConceptObj.subjectId,
-                        subjectTitleSnapshot: selectedConceptObj.course,
-                        conceptTitleSnapshot: selectedConceptObj.title,
-                        customQuestionText: selectedConceptObj.explainQuestion,
-                        customTransferQuestionText:
-                          selectedConceptObj.transferQuestion,
-                        sessionEvaluationMode: "self_check",
-                      },
-                );
-              }}
-            >
-              이 여정 시작하기 <Icon name="arrow" size={17} />
-            </Button>
-            <p>
-              <Icon name="info" size={15} />{" "}
-              {learningMode === "quick_check"
-                ? "빠른 확인은 핵심 질문 1개로 진행되며, 완료 후 필요 시 집중 학습으로 이어갈 수 있어요."
-                : aiMode === "live"
-                  ? "실제 AI 모드에서는 서버 AI가 내 설명을 분석합니다."
-                  : "체험 모드는 시연용 예시 결과로 학습 흐름을 연습합니다."}
-            </p>
-          </aside>
-        </div>
-      )}
-    </>
+                )
+              }
+            />
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
