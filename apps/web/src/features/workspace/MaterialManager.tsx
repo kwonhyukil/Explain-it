@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { useAppContext } from "../../appContext";
 import { Icon } from "../../components/Icon";
-import { Badge, Button, formatDate } from "../../components/UiPrimitives";
+import { Badge, Button, ErrorState, formatDate } from "../../components/UiPrimitives";
 import {
   getAllMaterialChunks,
   getMaterialChunksDetailed,
@@ -14,14 +15,6 @@ import {
   type DocumentExtractionResult,
 } from "../../services/documentService";
 import {
-  auditPersistedMaterials,
-  deleteMaterialTransaction,
-  importMaterialTransaction,
-  MaterialOperationError,
-  registerTemporaryMaterial,
-  type MaterialAuditEntry,
-} from "../../services/materialOperationService";
-import {
   confirmLocalContract,
   deleteMaterialIndexOnServer,
   draftLocalContract,
@@ -29,9 +22,19 @@ import {
   listIndexedMaterials,
   listLocalContracts,
   readLocalAiSettings,
+  recordPendingIndexDelete,
+  retryPendingIndexDeletes,
   type LocalContractDraftResponse,
   type ServerMaterialIndexStatus,
 } from "../../services/LocalAIService";
+import {
+  auditPersistedMaterials,
+  deleteMaterialTransaction,
+  importMaterialTransaction,
+  MaterialOperationError,
+  registerTemporaryMaterial,
+  type MaterialAuditEntry,
+} from "../../services/materialOperationService";
 import {
   buildTemplateQuestionDraft,
   getAllConcepts,
@@ -71,7 +74,7 @@ const QUESTION_TYPE_OPTIONS: { value: QuestionType; label: string }[] = [
   { value: "transfer", label: "새로운 상황 응용" },
 ];
 
-type WizardStep = 1 | 2 | 3 | 4 | 5;
+type WizardStep = 1 | 2 | 3;
 
 export function MaterialManager({
   workspace,
@@ -84,6 +87,8 @@ export function MaterialManager({
   onRefresh: () => void;
   onStartConcept: (concept: LearningConcept, material?: LearningMaterial) => void;
 }) {
+  const { aiMode, pendingIndexDeletes, refreshPendingIndexDeletes } =
+    useAppContext();
   const subjects = getAllSubjects(workspace);
   const allConcepts = getAllConcepts(workspace);
 
@@ -143,13 +148,14 @@ export function MaterialManager({
   const [viewedError, setViewedError] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [syncingDeletes, setSyncingDeletes] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<EvidenceRecord[] | null>(
     null,
   );
 
-  // v3.5 Local AI RAG indexing & user-reviewed contract state
+  // Local AI RAG indexing & user-reviewed evaluation contract state
   const [indexStatusMap, setIndexStatusMap] = useState<
     Record<string, ServerMaterialIndexStatus>
   >({});
@@ -214,8 +220,9 @@ export function MaterialManager({
 
   const refreshServerRagState = async () => {
     try {
+      const settings = readLocalAiSettings();
       const [indexedList, contractsList] = await Promise.all([
-        listIndexedMaterials(),
+        listIndexedMaterials(settings.selectedEmbedModel || undefined),
         listLocalContracts(),
       ]);
       const map: Record<string, ServerMaterialIndexStatus> = {};
@@ -225,13 +232,14 @@ export function MaterialManager({
       setIndexStatusMap(map);
       setLocalContracts(contractsList);
     } catch {
-      // Pure frontend / offline Mock mode: silently keep empty server state
+      // Offline / Mock mode: keep empty server index state quietly
     }
   };
 
   useEffect(() => {
+    if (aiMode !== "local_ai" && workspace.materials.length === 0) return;
     void refreshServerRagState();
-  }, [materialIdsSignature]);
+  }, [aiMode, materialIdsSignature]);
 
   useEffect(() => {
     if (
@@ -277,6 +285,7 @@ export function MaterialManager({
       drafts[c.candidateId] = buildTemplateQuestionDraft(c.name, questionType);
     }
     setQuestionDrafts(drafts);
+    setSavedResult(null);
     setStep(2);
   };
 
@@ -301,9 +310,9 @@ export function MaterialManager({
           message:
             err instanceof Error
               ? err.message
-              : "PDF 텍스트 추출에 실패했습니다.",
+              : "PDF 텍스트 추출에 실패했어요.",
           suggestion:
-            "다른 PDF를 선택하거나 '텍스트 직접 붙여넣기'로 등록해 주세요.",
+            "다른 PDF를 선택하거나 '텍스트 직접 입력'으로 등록해 주세요.",
         });
       }
     } finally {
@@ -317,7 +326,7 @@ export function MaterialManager({
     try {
       const result = extractPastedText({
         text: pastedText,
-        title: titleInput || "붙여넣은 강의자료",
+        title: titleInput || "직접 입력한 강의자료",
         subjectId,
       });
       applyExtraction(result);
@@ -332,7 +341,7 @@ export function MaterialManager({
         setExtractionError({
           code: "EXTRACTION_FAILED",
           message:
-            err instanceof Error ? err.message : "텍스트 처리에 실패했습니다.",
+            err instanceof Error ? err.message : "텍스트 처리에 실패했어요.",
           suggestion: "최소 10자 이상의 학습 내용을 입력해 주세요.",
         });
       }
@@ -340,7 +349,11 @@ export function MaterialManager({
   };
 
   const addSentenceCandidate = () => {
-    if (!extraction || !selectedSentence.trim() || !selectedSentenceTitle.trim()) {
+    if (
+      !extraction ||
+      !selectedSentence.trim() ||
+      !selectedSentenceTitle.trim()
+    ) {
       return;
     }
     const pageChunk =
@@ -371,7 +384,7 @@ export function MaterialManager({
       documentId: extraction.documentId,
       name: customCandName.trim(),
       sourceReason: "user_selection",
-      sourceReasonLabel: "사용자 직접 추가",
+      sourceReasonLabel: "직접 추가",
       chunkIds: firstChunk ? [firstChunk.chunkId] : [],
       pageNumbers: firstChunk ? [firstChunk.pageNumber] : [1],
       excerpt: firstChunk?.text.slice(0, 120) ?? "",
@@ -410,7 +423,7 @@ export function MaterialManager({
         concepts: result.concepts,
         isTemporary: false,
       });
-      setStep(5);
+      setStep(3);
       onRefresh();
     } catch (err) {
       if (
@@ -428,10 +441,10 @@ export function MaterialManager({
         message:
           err instanceof Error
             ? err.message
-            : "자료를 저장하는 중 오류가 발생했습니다.",
+            : "자료를 저장하는 중 문제가 발생했어요.",
         suggestion:
           err instanceof MaterialOperationError && err.compensated
-            ? "중단된 임시 데이터를 안전하게 되돌렸습니다. 저장 공간을 확인한 뒤 재시도하거나 임시 이용을 선택할 수 있습니다."
+            ? "중단된 임시 데이터를 안전하게 되돌렸어요. 저장 공간을 확인한 뒤 다시 시도하거나 임시 이용을 선택할 수 있어요."
             : "브라우저 저장 공간을 확인하거나 불필요한 자료를 정리한 뒤 다시 시도해 주세요.",
       });
     } finally {
@@ -456,14 +469,14 @@ export function MaterialManager({
         concepts: [],
         isTemporary: true,
       });
-      setStep(5);
+      setStep(3);
     } catch (err) {
       setExtractionError({
         code: "TEMP_FAILED",
         message:
           err instanceof Error
             ? err.message
-            : "임시 자료 보관에 실패했습니다.",
+            : "임시 자료 보관에 실패했어요.",
         suggestion: "등록을 취소하고 다시 시도해 주세요.",
       });
     } finally {
@@ -485,27 +498,44 @@ export function MaterialManager({
     } else if (lookup.status === "read_error") {
       setViewedChunks([]);
       setViewedError(
-        `브라우저 저장소 조회 오류가 발생했습니다 (${lookup.error}). 원문 삭제가 아니라 일시적 접근 오류일 수 있으니 다시 시도해 주세요.`,
+        `브라우저 저장소 조회 중 일시적 오류가 발생했어요 (${lookup.error}). 다시 시도해 주세요.`,
       );
     } else {
       setViewedChunks([]);
       setViewedError(
-        "이 자료의 원문 청크가 IndexedDB에 존재하지 않습니다(원문 사용 불가). 과거 학습 기록은 보존되며, 필요 시 자료를 재등록하거나 목록에서 정리할 수 있습니다.",
+        "이 자료의 원문 내용을 브라우저에서 찾지 못했어요. 기존 학습 기록은 보존되며 자료를 다시 올릴 수 있어요.",
       );
     }
     setExpandedMaterialId(materialId);
   };
 
+  // P0-03 & UX-19: Detect server index deletion failure, queue pending sync, and surface Retry UI
   const handleDeleteMaterial = async (materialId: string) => {
     setDeleteError(null);
+    const targetMaterial = workspace.materials.find((m) => m.id === materialId);
+    const wasIndexedOnServer = Boolean(indexStatusMap[materialId]);
     try {
       await deleteMaterialTransaction(materialId);
-      void deleteMaterialIndexOnServer(materialId);
-      setIndexStatusMap((prev) => {
-        const next = { ...prev };
-        delete next[materialId];
-        return next;
-      });
+      const serverRes = await deleteMaterialIndexOnServer(materialId);
+      if (
+        !serverRes.ok &&
+        (wasIndexedOnServer ||
+          aiMode === "local_ai" ||
+          ((serverRes.status ?? 0) > 0 && serverRes.status !== 404))
+      ) {
+        recordPendingIndexDelete(
+          materialId,
+          serverRes.error ?? `HTTP ${serverRes.status ?? "network"}`,
+          targetMaterial?.title ?? materialId,
+        );
+        refreshPendingIndexDeletes();
+      } else {
+        setIndexStatusMap((prev) => {
+          const next = { ...prev };
+          delete next[materialId];
+          return next;
+        });
+      }
       setDeleteConfirmId(null);
       if (expandedMaterialId === materialId) {
         setExpandedMaterialId(null);
@@ -516,27 +546,48 @@ export function MaterialManager({
     } catch (err) {
       setDeleteError(
         err instanceof Error
-          ? `${err.message} IndexedDB 원문이 삭제되지 않아 자료 목록을 유지했습니다.`
-          : "자료를 삭제하지 못했습니다. 다시 시도해 주세요.",
+          ? `${err.message} 브라우저 원문이 삭제되지 않아 자료 목록을 유지했어요.`
+          : "자료를 삭제하지 못했어요. 다시 시도해 주세요.",
       );
     }
   };
 
+  const handleRetryPendingDeletes = async () => {
+    if (syncingDeletes) return;
+    setSyncingDeletes(true);
+    try {
+      await retryPendingIndexDeletes();
+      refreshPendingIndexDeletes();
+      await refreshServerRagState();
+    } finally {
+      setSyncingDeletes(false);
+    }
+  };
+
+  // Section 17.5: User-friendly index status labels (no raw enum strings!)
   const resolveMaterialIndexBadge = (
     m: LearningMaterial,
   ): { status: MaterialIndexStatus; label: string; tone: string } => {
     if (indexingId === m.id) {
-      return { status: "INDEXING", label: "색인 진행 중", tone: "violet" };
+      return {
+        status: "INDEXING",
+        label: "자료를 준비하고 있어요.",
+        tone: "violet",
+      };
     }
     const st = indexStatusMap[m.id];
     if (!st) {
-      return { status: "NOT_INDEXED", label: "미색인", tone: "slate" };
+      return { status: "NOT_INDEXED", label: "학습 준비 전", tone: "slate" };
     }
     if (st.index_status === "FAILED") {
-      return { status: "FAILED", label: "색인 실패", tone: "amber" };
+      return {
+        status: "FAILED",
+        label: "자료 준비 중 문제가 발생했어요.",
+        tone: "red",
+      };
     }
     if (st.index_status === "DELETING") {
-      return { status: "DELETING", label: "색인 삭제 중", tone: "slate" };
+      return { status: "DELETING", label: "삭제 정리 중", tone: "slate" };
     }
     const versionDrift =
       (typeof st.document_version === "number" &&
@@ -545,18 +596,18 @@ export function MaterialManager({
     if (st.index_status === "STALE" || versionDrift) {
       return {
         status: "STALE",
-        label: "재색인 필요",
+        label: "자료를 다시 준비해야 해요.",
         tone: "amber",
       };
     }
     if (st.index_status === "READY") {
       return {
         status: "READY",
-        label: `색인 완료 (${st.indexed_chunks}/${st.total_chunks} 청크)`,
+        label: "학습 준비 완료",
         tone: "green",
       };
     }
-    return { status: "NOT_INDEXED", label: "미색인", tone: "slate" };
+    return { status: "NOT_INDEXED", label: "학습 준비 전", tone: "slate" };
   };
 
   const handleIndexMaterial = async (m: LearningMaterial) => {
@@ -569,7 +620,7 @@ export function MaterialManager({
         setIndexFeedback({
           tone: "error",
           message:
-            "IndexedDB에서 자료 청크를 읽지 못해 로컬 색인을 시작할 수 없습니다.",
+            "브라우저에서 자료 원문을 읽지 못해 AI 학습 준비를 시작할 수 없어요.",
         });
         return;
       }
@@ -590,7 +641,7 @@ export function MaterialManager({
       );
       setIndexFeedback({
         tone: "ok",
-        message: `‘${m.title}’ 로컬 색인 완료 (${res.status.indexed_chunks}/${res.status.total_chunks} 청크${res.status.embedding_model ? ` · ${res.status.embedding_model}` : ""}).`,
+        message: `‘${m.title}’ 자료의 AI 학습 준비를 마쳤어요. 이제 아래에서 평가 기준을 확정해 바로 학습할 수 있어요.`,
       });
     } catch (err) {
       setIndexFeedback({
@@ -598,7 +649,7 @@ export function MaterialManager({
         message:
           err instanceof Error
             ? err.message
-            : "로컬 서버(127.0.0.1) 색인에 실패했습니다. 백엔드와 Ollama 실행 상태를 확인해 주세요.",
+            : "내 PC 로컬 서버에 연결하지 못했어요. 설정에서 로컬 AI 실행 상태를 확인해 주세요.",
       });
     } finally {
       setIndexingId(null);
@@ -628,7 +679,7 @@ export function MaterialManager({
     if (!selectedContractConcept || effectiveSelectedMaterialIds.length === 0) {
       setContractFeedback({
         tone: "error",
-        message: "먼저 개념과 색인 완료된 강의자료를 선택해 주세요.",
+        message: "먼저 개념과 학습 준비가 완료된 자료를 선택해 주세요.",
       });
       return;
     }
@@ -637,7 +688,7 @@ export function MaterialManager({
       setContractFeedback({
         tone: "error",
         message:
-          "로컬 AI 모델이 선택되지 않았습니다. '이용 방법 · 설정'에서 Ollama 채팅 모델을 먼저 선택하거나 '직접 기준 작성'을 이용해 주세요.",
+          "로컬 AI 모델이 선택되지 않았어요. 설정에서 채팅 모델을 고르거나 '직접 기준 작성'을 이용해 주세요.",
       });
       return;
     }
@@ -658,7 +709,7 @@ export function MaterialManager({
       setContractFeedback({
         tone: "ok",
         message:
-          "미승인 초안이 생성되었습니다. 항목·가중치(합계 100)·필수 여부를 검토한 뒤 '평가 계약 확정'을 눌러 주세요.",
+          "평가 기준 초안을 만들었어요. 항목과 가중치(합계 100)를 확인한 뒤 확정해 주세요.",
       });
     } catch (err) {
       setContractFeedback({
@@ -666,7 +717,7 @@ export function MaterialManager({
         message:
           err instanceof Error
             ? err.message
-            : "평가 계약 초안 생성에 실패했습니다.",
+            : "평가 기준 초안 생성에 실패했어요.",
       });
     } finally {
       setDraftBusy(false);
@@ -677,7 +728,7 @@ export function MaterialManager({
     if (!selectedContractConcept || effectiveSelectedMaterialIds.length === 0) {
       setContractFeedback({
         tone: "error",
-        message: "먼저 개념과 색인 완료된 강의자료를 선택해 주세요.",
+        message: "먼저 개념과 학습 준비가 완료된 자료를 선택해 주세요.",
       });
       return;
     }
@@ -694,7 +745,7 @@ export function MaterialManager({
     if (fallbackChunks.length === 0) {
       setContractFeedback({
         tone: "error",
-        message: "선택한 자료의 원문 청크를 찾을 수 없습니다.",
+        message: "선택한 자료의 원문 문단을 찾을 수 없어요.",
       });
       return;
     }
@@ -749,7 +800,7 @@ export function MaterialManager({
     setContractFeedback({
       tone: "ok",
       message:
-        "직접 편집 가능한 미승인 초안을 열었습니다. 가중치 합계 100과 필수 항목을 확인한 뒤 확정해 주세요.",
+        "직접 편집할 수 있는 평가 기준 초안을 열었어요. 가중치 합계 100과 필수 항목을 확인해 확정해 주세요.",
     });
   };
 
@@ -791,15 +842,13 @@ export function MaterialManager({
       await refreshServerRagState();
       setContractFeedback({
         tone: "ok",
-        message: `평가 계약 확정 완료 (${confirmed.contractId} · v${confirmed.version}). 이제 상단에서 '로컬 AI' 모드를 선택해 실제 RAG 평가를 실행할 수 있습니다.`,
+        message: `평가 기준을 확정했어요 (v${confirmed.version}). 이제 로컬 AI 모드에서 내 자료 근거로 진단받을 수 있어요.`,
       });
     } catch (err) {
       setContractFeedback({
         tone: "error",
         message:
-          err instanceof Error
-            ? err.message
-            : "평가 계약 확정에 실패했습니다.",
+          err instanceof Error ? err.message : "평가 기준 확정에 실패했어요.",
       });
     } finally {
       setDraftBusy(false);
@@ -824,22 +873,39 @@ export function MaterialManager({
 
   return (
     <div className="workspace-stack">
-      <section className="surface material-wizard" aria-label="강의자료 등록 5단계">
-        <div className="surface-head">
+      {/* P0-03 & UX-19 Pending Server Index Deletion Sync Banner */}
+      {pendingIndexDeletes.length > 0 && (
+        <ErrorState
+          title={`삭제 동기화 대기 중 (${pendingIndexDeletes.length}건)`}
+          detail={`브라우저에서 삭제한 자료(${pendingIndexDeletes.map((p) => p.title).join(", ")})의 로컬 서버 색인이 아직 정리되지 않았어요. 동기화를 마칠 때까지 해당 자료 기준의 로컬 AI 평가는 잠시 차단돼요.`}
+          actions={
+            <Button
+              kind="secondary"
+              disabled={syncingDeletes}
+              onClick={() => void handleRetryPendingDeletes()}
+            >
+              <Icon name="refresh" size={15} />
+              {syncingDeletes ? "동기화 중..." : "다시 동기화"}
+            </Button>
+          }
+        />
+      )}
+
+      {/* Simplified 3-Step Material Wizard */}
+      <section className="v36-card material-wizard" aria-label="강의자료 등록 3단계">
+        <div className="v36-card-head">
           <div>
-            <span className="eyebrow">실제 PDF · 텍스트 로컬 처리</span>
+            <span className="eyebrow">PDF · 노트 로컬 추출</span>
             <h2>내 강의자료 등록하기</h2>
           </div>
-          <Badge tone="teal">무비용 · 브라우저 로컬 추출</Badge>
+          <Badge tone="teal">외부 전송 없음 · 내 브라우저 처리</Badge>
         </div>
 
-        <ol className="wizard-steps" aria-label="등록 진행 단계">
+        <ol className="wizard-steps" aria-label="자료 등록 3단계">
           {[
-            { num: 1, label: "1. 자료 선택" },
-            { num: 2, label: "2. 추출 확인" },
-            { num: 3, label: "3. 개념 후보" },
-            { num: 4, label: "4. 질문 확인" },
-            { num: 5, label: "5. 저장 완료" },
+            { num: 1, label: "1. 자료 추가" },
+            { num: 2, label: "2. 내용 확인" },
+            { num: 3, label: "3. 학습 준비" },
           ].map((s) => (
             <li
               key={s.num}
@@ -867,7 +933,7 @@ export function MaterialManager({
                   setExtractionError(null);
                 }}
               >
-                텍스트 붙여넣기로 전환
+                텍스트 입력으로 전환
               </Button>
             )}
             {idbRecoveryOffer && (
@@ -896,6 +962,7 @@ export function MaterialManager({
           </div>
         )}
 
+        {/* Step 1: Add Material */}
         {step === 1 && (
           <div className="wizard-body">
             <div className="form-grid-two">
@@ -913,7 +980,7 @@ export function MaterialManager({
                 </select>
               </label>
               <label className="ws-field">
-                <span>자료 제목 (선택 · 비우면 파일명 사용)</span>
+                <span>자료 제목 (선택)</span>
                 <input
                   value={titleInput}
                   onChange={(e) => setTitleInput(e.target.value)}
@@ -922,7 +989,7 @@ export function MaterialManager({
               </label>
             </div>
 
-            <div className="filter-pills" role="tablist" aria-label="자료 입력 방식">
+            <div className="v36-mode-pills" role="tablist" aria-label="자료 입력 방식">
               <button
                 type="button"
                 role="tab"
@@ -933,7 +1000,7 @@ export function MaterialManager({
                   setExtractionError(null);
                 }}
               >
-                <Icon name="upload" size={15} /> PDF 파일 업로드
+                PDF 업로드
               </button>
               <button
                 type="button"
@@ -945,7 +1012,7 @@ export function MaterialManager({
                   setExtractionError(null);
                 }}
               >
-                <Icon name="fileText" size={15} /> 텍스트 직접 붙여넣기
+                텍스트 직접 붙여넣기
               </button>
             </div>
 
@@ -953,11 +1020,10 @@ export function MaterialManager({
               <div className="pdf-drop-box">
                 <label className="pdf-upload-label">
                   <Icon name="upload" size={22} />
-                  <strong>PDF 파일 선택 (.pdf · 최대 20MB · 한국어/일본어/영어 지원)</strong>
+                  <strong>PDF 파일 선택 (.pdf · 최대 20MB · 한국어/영어 지원)</strong>
                   <small>
-                    외부 서버로 전송하지 않고 브라우저에서 PDF 텍스트와 페이지
-                    번호를 직접 추출합니다. (이미지 스캔 PDF는 OCR 미지원으로
-                    별도 안내)
+                    외부로 전송하지 않고 브라우저에서 텍스트와 페이지 번호를
+                    직접 추출해요.
                   </small>
                   <input
                     type="file"
@@ -972,7 +1038,7 @@ export function MaterialManager({
                 </label>
                 {extracting && (
                   <p className="wizard-status" role="status">
-                    PDF 페이지별 텍스트를 추출하고 청킹하는 중입니다...
+                    PDF 페이지별 텍스트를 추출하고 있어요...
                   </p>
                 )}
               </div>
@@ -981,11 +1047,11 @@ export function MaterialManager({
                 <label className="ws-field">
                   <span>강의자료 또는 학습 노트 텍스트</span>
                   <textarea
-                    rows={7}
+                    rows={6}
                     value={pastedText}
                     onChange={(e) => setPastedText(e.target.value)}
                     placeholder={
-                      "강의 슬라이드나 노트 내용을 붙여넣으세요.\n페이지를 나누고 싶다면 줄 사이에 --- 를 넣으면 쪽 번호가 구분됩니다."
+                      "강의 슬라이드나 노트 내용을 붙여넣으세요.\n페이지를 나누고 싶다면 줄 사이에 --- 를 넣으면 쪽 번호가 구분돼요."
                     }
                   />
                 </label>
@@ -999,209 +1065,189 @@ export function MaterialManager({
                 </div>
               </div>
             )}
-
-            <p className="wizard-note">
-              <Icon name="info" size={14} /> 추출된 원문은 브라우저 IndexedDB에
-              저장되며, AI가 문서 의미를 완전 분석한 것이 아니라 실제 추출
-              텍스트와 규칙 기반 후보만 제공합니다.
-            </p>
           </div>
         )}
 
+        {/* Step 2: Review Extracted Content & Concept Candidates Together */}
         {step === 2 && extraction && (
           <div className="wizard-body">
             <div className="extraction-summary-bar">
               <Badge tone="green">텍스트 추출 완료</Badge>
               <span>
-                <strong>{extraction.title}</strong> · {extraction.pageCount}쪽 ·
-                청크 {extraction.chunks.length}개 ·{" "}
+                <strong>{extraction.title}</strong> · {extraction.pageCount}쪽 ·{" "}
                 {extraction.charCount.toLocaleString()}자
               </span>
             </div>
+
             {extraction.warning && (
               <p className="topic-feedback warning">{extraction.warning}</p>
             )}
+
             {duplicateFound && (
               <div className="pre-submit-warning" role="status">
                 <Icon name="info" size={16} />
                 <div>
                   <strong>
                     같은 내용의 자료(‘{duplicateFound.title}’, v
-                    {duplicateFound.version})가 이미 등록되어 있습니다
+                    {duplicateFound.version})가 이미 있어요
                   </strong>
                   <p>
                     계속 진행하면 새 버전(v{duplicateFound.version + 1})으로
-                    저장하거나 취소할 수 있습니다.
+                    저장할 수 있어요.
                   </p>
                 </div>
               </div>
             )}
 
-            <div className="page-tabs" role="group" aria-label="페이지 선택">
-              {extraction.pages.slice(0, 20).map((p) => (
-                <button
-                  key={p.pageNumber}
-                  type="button"
-                  className={previewPage === p.pageNumber ? "active" : ""}
-                  onClick={() => setPreviewPage(p.pageNumber)}
-                >
-                  {p.pageNumber}쪽
-                </button>
-              ))}
-              {extraction.pages.length > 20 && (
-                <small>외 {extraction.pages.length - 20}쪽</small>
-              )}
-            </div>
-
-            <div className="extracted-text-box" aria-label="추출된 원문 미리보기">
-              <small>
-                {previewPage}쪽 추출 원문 ({currentPageData?.charCount ?? 0}자 ·
-                청크{" "}
-                {
-                  extraction.chunks.filter((c) => c.pageNumber === previewPage)
-                    .length
-                }
-                개)
-              </small>
-              <pre>{currentPageData?.text || "(이 페이지에 텍스트 없음)"}</pre>
-            </div>
-
-            <details className="ws-inline-details">
-              <summary>원문 문장을 직접 지정해 개념 후보 추가하기</summary>
-              <div className="form-grid-two">
-                <label className="ws-field">
-                  <span>개념 이름</span>
-                  <input
-                    value={selectedSentenceTitle}
-                    onChange={(e) => setSelectedSentenceTitle(e.target.value)}
-                    placeholder="예: Super-step 커밋"
-                  />
-                </label>
-                <label className="ws-field">
-                  <span>근거로 연결할 문장 ({previewPage}쪽)</span>
-                  <input
-                    value={selectedSentence}
-                    onChange={(e) => setSelectedSentence(e.target.value)}
-                    placeholder="원문에서 핵심 문장을 복사해 붙여넣으세요"
-                  />
-                </label>
+            {/* Collapsible Page Preview */}
+            <details className="ws-inline-details" open>
+              <summary>추출된 원문 미리보기 ({extraction.pageCount}쪽)</summary>
+              <div className="page-tabs" role="group" aria-label="페이지 선택">
+                {extraction.pages.slice(0, 20).map((p) => (
+                  <button
+                    key={p.pageNumber}
+                    type="button"
+                    className={previewPage === p.pageNumber ? "active" : ""}
+                    onClick={() => setPreviewPage(p.pageNumber)}
+                  >
+                    {p.pageNumber}쪽
+                  </button>
+                ))}
               </div>
-              <Button
-                kind="secondary"
-                disabled={
-                  !selectedSentenceTitle.trim() || !selectedSentence.trim()
-                }
-                onClick={addSentenceCandidate}
-              >
-                <Icon name="plus" size={14} /> 후보에 추가
-              </Button>
+              <div className="extracted-text-box">
+                <small>
+                  {previewPage}쪽 ({currentPageData?.charCount ?? 0}자)
+                </small>
+                <pre>{currentPageData?.text || "(이 페이지에 텍스트 없음)"}</pre>
+              </div>
             </details>
+
+            {/* Concept Candidates */}
+            <div>
+              <h3 style={{ margin: "0 0 6px", fontSize: "16px" }}>
+                학습할 개념 후보 선택 ({selectedCandidates.length}개 선택됨)
+              </h3>
+              <p className="v36-subcopy" style={{ marginBottom: "12px" }}>
+                규칙 기반 학습 개념 후보예요. 공부할 개념을 체크하거나 이름을
+                직접 수정·추가할 수 있어요.
+              </p>
+
+              <div className="inline-add-row" style={{ marginBottom: "12px" }}>
+                <input
+                  value={customCandName}
+                  onChange={(e) => setCustomCandName(e.target.value)}
+                  placeholder="목록에 없는 개념 직접 추가 (예: 트랜잭션 로그)"
+                  aria-label="새 학습 개념 후보 이름"
+                />
+                <Button
+                  kind="secondary"
+                  disabled={!customCandName.trim()}
+                  onClick={addManualCandidate}
+                >
+                  <Icon name="plus" size={15} /> 후보 추가
+                </Button>
+              </div>
+
+              <div className="candidate-list">
+                {candidates.map((cand) => (
+                  <div
+                    key={cand.candidateId}
+                    className={`candidate-row ${cand.selected ? "selected" : ""}`}
+                  >
+                    <label className="candidate-check">
+                      <input
+                        type="checkbox"
+                        checked={cand.selected}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCandidates((prev) =>
+                            prev.map((item) =>
+                              item.candidateId === cand.candidateId
+                                ? { ...item, selected: checked }
+                                : item,
+                            ),
+                          );
+                        }}
+                      />
+                      <span className="sr-only">{cand.name} 선택</span>
+                    </label>
+                    <div className="candidate-main">
+                      <div className="candidate-edit-head">
+                        <input
+                          className="candidate-name-input"
+                          value={cand.name}
+                          aria-label={`${cand.name} 개념 이름 수정`}
+                          onChange={(e) => {
+                            const nextName = e.target.value;
+                            setCandidates((prev) =>
+                              prev.map((item) =>
+                                item.candidateId === cand.candidateId
+                                  ? { ...item, name: nextName }
+                                  : item,
+                              ),
+                            );
+                            setQuestionDrafts((prev) => ({
+                              ...prev,
+                              [cand.candidateId]: buildTemplateQuestionDraft(
+                                nextName,
+                                questionType,
+                              ),
+                            }));
+                          }}
+                        />
+                        <Badge tone="slate">{cand.sourceReasonLabel}</Badge>
+                        <Badge tone="violet">
+                          {cand.pageNumbers.map((p) => `${p}쪽`).join(", ")}
+                        </Badge>
+                      </div>
+                      {cand.excerpt && (
+                        <p className="candidate-excerpt">“{cand.excerpt}”</p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <details
+                className="ws-inline-details"
+                style={{ marginTop: "12px" }}
+              >
+                <summary>원문 문장을 직접 지정해 개념 후보 추가하기</summary>
+                <div className="form-grid-two">
+                  <label className="ws-field">
+                    <span>개념 이름</span>
+                    <input
+                      value={selectedSentenceTitle}
+                      onChange={(e) => setSelectedSentenceTitle(e.target.value)}
+                      placeholder="예: Super-step 커밋"
+                    />
+                  </label>
+                  <label className="ws-field">
+                    <span>근거 문장 ({previewPage}쪽)</span>
+                    <input
+                      value={selectedSentence}
+                      onChange={(e) => setSelectedSentence(e.target.value)}
+                      placeholder="원문에서 핵심 문장을 붙여넣으세요"
+                    />
+                  </label>
+                </div>
+                <Button
+                  kind="secondary"
+                  disabled={
+                    !selectedSentenceTitle.trim() || !selectedSentence.trim()
+                  }
+                  onClick={addSentenceCandidate}
+                >
+                  <Icon name="plus" size={14} /> 후보에 추가
+                </Button>
+              </details>
+            </div>
 
             <div className="wizard-actions">
               <Button kind="ghost" onClick={resetWizard}>
                 다시 선택
               </Button>
               <Button onClick={() => setStep(3)}>
-                개념 후보 검토하기 ({candidates.length}건){" "}
-                <Icon name="arrow" size={15} />
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {step === 3 && extraction && (
-          <div className="wizard-body">
-            <div className="caution">
-              <Icon name="info" size={16} /> 아래 목록은{" "}
-              <strong>규칙 기반 학습 개념 후보</strong>(제목·소제목·반복
-              용어·용어 사전 일치)입니다. AI가 문서 의미를 완전 분석한 결과가
-              아니므로 학습할 개념을 직접 선택하거나 이름을 수정해 주세요.
-            </div>
-
-            <div className="inline-add-row">
-              <input
-                value={customCandName}
-                onChange={(e) => setCustomCandName(e.target.value)}
-                placeholder="목록에 없는 개념 직접 추가 (예: 트랜잭션 로그)"
-                aria-label="새 학습 개념 후보 이름"
-              />
-              <Button
-                kind="secondary"
-                disabled={!customCandName.trim()}
-                onClick={addManualCandidate}
-              >
-                <Icon name="plus" size={15} /> 후보 추가
-              </Button>
-            </div>
-
-            <div className="candidate-list">
-              {candidates.map((cand) => (
-                <div
-                  key={cand.candidateId}
-                  className={`candidate-row ${cand.selected ? "selected" : ""}`}
-                >
-                  <label className="candidate-check">
-                    <input
-                      type="checkbox"
-                      checked={cand.selected}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setCandidates((prev) =>
-                          prev.map((item) =>
-                            item.candidateId === cand.candidateId
-                              ? { ...item, selected: checked }
-                              : item,
-                          ),
-                        );
-                      }}
-                    />
-                    <span className="sr-only">{cand.name} 선택</span>
-                  </label>
-                  <div className="candidate-main">
-                    <div className="candidate-edit-head">
-                      <input
-                        className="candidate-name-input"
-                        value={cand.name}
-                        aria-label={`${cand.name} 개념 이름 수정`}
-                        onChange={(e) => {
-                          const nextName = e.target.value;
-                          setCandidates((prev) =>
-                            prev.map((item) =>
-                              item.candidateId === cand.candidateId
-                                ? { ...item, name: nextName }
-                                : item,
-                            ),
-                          );
-                          setQuestionDrafts((prev) => ({
-                            ...prev,
-                            [cand.candidateId]: buildTemplateQuestionDraft(
-                              nextName,
-                              questionType,
-                            ),
-                          }));
-                        }}
-                      />
-                      <Badge tone="slate">{cand.sourceReasonLabel}</Badge>
-                      <Badge tone="violet">
-                        {cand.pageNumbers.map((p) => `${p}쪽`).join(", ")}
-                      </Badge>
-                      {cand.matchedConceptId && (
-                        <Badge tone="teal">기존 등록 개념 일치</Badge>
-                      )}
-                    </div>
-                    {cand.excerpt && (
-                      <p className="candidate-excerpt">“{cand.excerpt}”</p>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="wizard-actions">
-              <Button kind="ghost" onClick={() => setStep(2)}>
-                이전 (추출 원문)
-              </Button>
-              <Button onClick={() => setStep(4)}>
                 질문 초안 확인 ({selectedCandidates.length}개 선택){" "}
                 <Icon name="arrow" size={15} />
               </Button>
@@ -1209,11 +1255,12 @@ export function MaterialManager({
           </div>
         )}
 
-        {step === 4 && extraction && (
+        {/* Step 3: Study Preparation (Review Questions -> Save -> Immediate Start / AI Ready) */}
+        {step === 3 && extraction && !savedResult && (
           <div className="wizard-body">
             <div className="form-grid-two">
               <label className="ws-field">
-                <span>기본 질문 유형 템플릿 (AI 생성 아님)</span>
+                <span>기본 질문 유형</span>
                 <select
                   value={questionType}
                   onChange={(e) => {
@@ -1237,11 +1284,11 @@ export function MaterialManager({
                 </select>
               </label>
               <div className="ws-field">
-                <span>저장 및 평가 안내</span>
+                <span>학습 안내</span>
                 <small className="wizard-note">
-                  신규 등록 개념은 검증된 평가 기준이 별도 등록되기 전까지
-                  <strong> 자기설명·근거 확인·자기점검</strong>으로 학습하며,
-                  자동 AI 채점 점수를 임의로 만들지 않습니다.
+                  저장한 개념은 바로 <strong>자기설명·자기점검</strong>으로
+                  공부할 수 있고, 아래에서 AI 학습 준비와 평가 기준을 확정하면
+                  로컬 AI 진단도 받을 수 있어요.
                 </small>
               </div>
             </div>
@@ -1252,7 +1299,7 @@ export function MaterialManager({
                   <div className="draft-question-card" key={cand.candidateId}>
                     <div className="review-rec-head">
                       <strong>{cand.name}</strong>
-                      <Badge tone="slate">템플릿 질문 초안 · 직접 수정 가능</Badge>
+                      <Badge tone="slate">템플릿 질문 초안 · 수정 가능</Badge>
                     </div>
                     <textarea
                       rows={2}
@@ -1273,14 +1320,13 @@ export function MaterialManager({
               </div>
             ) : (
               <p className="wizard-note">
-                선택한 개념 후보가 없습니다. 강의자료 원문만 저장해 두고 나중에
-                개념을 추가할 수 있습니다.
+                선택한 개념이 없어도 강의자료 원문만 먼저 저장해 둘 수 있어요.
               </p>
             )}
 
             <div className="wizard-actions">
-              <Button kind="ghost" onClick={() => setStep(3)}>
-                이전 (후보 선택)
+              <Button kind="ghost" onClick={() => setStep(2)}>
+                이전 (내용 확인)
               </Button>
               <Button
                 disabled={saving}
@@ -1297,18 +1343,18 @@ export function MaterialManager({
           </div>
         )}
 
-        {step === 5 && savedResult && (
+        {/* Step 3 Completed State */}
+        {step === 3 && savedResult && (
           <div className="wizard-body wizard-done">
             <div className="extraction-summary-bar">
               <Badge tone={savedResult.isTemporary ? "amber" : "green"}>
                 {savedResult.isTemporary
                   ? "임시 이용 중 (영구 저장 아님)"
-                  : "영구 저장 완료"}
+                  : "저장 완료"}
               </Badge>
               <strong>
                 {savedResult.material.title} (v{savedResult.material.version}) ·{" "}
-                {savedResult.material.pageCount}쪽 · 청크{" "}
-                {savedResult.material.chunkCount}개
+                {savedResult.material.pageCount}쪽
               </strong>
             </div>
             {saveWarning && (
@@ -1318,8 +1364,8 @@ export function MaterialManager({
             )}
             <p>
               {savedResult.isTemporary
-                ? "이 자료는 현재 탭 메모리에만 임시 보관되며 영구 자료 목록에는 등록되지 않았습니다. 새로고침하면 사라집니다."
-                : "원문 청크의 IndexedDB 영구 저장과 개수 검증을 마쳤으며, 학습 중 언제든 실제 페이지 원문을 근거 후보로 검색할 수 있습니다."}
+                ? "이 자료는 현재 탭 메모리에만 임시 보관되며 새로고침하면 사라져요."
+                : "강의자료 원문을 안전하게 저장했어요. 바로 학습을 시작하거나 아래 목록에서 로컬 AI 학습 준비를 진행할 수 있어요."}
             </p>
             <div className="wizard-actions">
               {savedResult.concepts[0] && (
@@ -1335,30 +1381,38 @@ export function MaterialManager({
                   <Icon name="arrow" size={15} />
                 </Button>
               )}
-              <Button kind="secondary" onClick={resetWizard}>
-                다른 자료 추가 등록
+              {!savedResult.isTemporary && (
+                <Button
+                  kind="secondary"
+                  disabled={indexingId !== null}
+                  onClick={() => void handleIndexMaterial(savedResult.material)}
+                >
+                  {indexingId === savedResult.material.id
+                    ? "자료를 준비하고 있어요..."
+                    : "AI 학습 준비 (로컬 색인)"}
+                </Button>
+              )}
+              <Button kind="ghost" onClick={resetWizard}>
+                다른 자료 추가
               </Button>
             </div>
           </div>
         )}
       </section>
 
+      {/* Temporary Materials (when IndexedDB fallback used) */}
       {tempMaterials.length > 0 && (
         <section
-          className="surface ws-card"
+          className="v36-card"
           aria-label="임시 이용 중인 자료 (세션 전용)"
         >
-          <div className="surface-head">
+          <div className="v36-card-head">
             <div>
-              <span className="eyebrow">임시 메모리 보관 · 영구 저장 아님</span>
+              <span className="eyebrow">임시 메모리 보관</span>
               <h2>임시 이용 자료 ({tempMaterials.length})</h2>
             </div>
             <Badge tone="amber">새로고침 시 사라짐</Badge>
           </div>
-          <p className="wizard-note">
-            IndexedDB 영구 저장 대신 임시 이용으로 등록된 자료입니다. 영구 자료
-            목록에는 포함되지 않으며 페이지를 새로고침하면 사라집니다.
-          </p>
           <div className="material-list">
             {tempMaterials.map((tm) => (
               <div className="material-item" key={tm.id}>
@@ -1369,8 +1423,7 @@ export function MaterialManager({
                       <Badge tone="amber">임시 이용</Badge>
                     </div>
                     <small>
-                      {tm.pageCount}쪽 · 청크 {tm.chunkCount}개 ·{" "}
-                      {tm.charCount.toLocaleString()}자
+                      {tm.pageCount}쪽 · {tm.charCount.toLocaleString()}자
                     </small>
                   </div>
                   <div className="material-item-actions">
@@ -1385,52 +1438,33 @@ export function MaterialManager({
                       onClick={() => {
                         removeTemporaryMaterial(tm.id);
                         setTempMaterials(getTemporaryMaterials());
-                        if (expandedMaterialId === tm.id) {
-                          setExpandedMaterialId(null);
-                          setViewedChunks([]);
-                        }
                       }}
                     >
                       닫기
                     </Button>
                   </div>
                 </div>
-                {expandedMaterialId === tm.id && (
-                  <div className="material-chunks-preview">
-                    {viewedChunks.map((ch) => (
-                      <div className="chunk-card" key={ch.chunkId}>
-                        <small>
-                          {ch.pageNumber}쪽 · 문단 {ch.paragraphIndex + 1}
-                        </small>
-                        <p>{ch.text}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             ))}
           </div>
         </section>
       )}
 
-      <section className="surface ws-card" aria-label="등록된 강의자료 목록">
-        <div className="surface-head">
+      {/* Registered Materials List */}
+      <section className="v36-card" aria-label="등록된 강의자료 목록">
+        <div className="v36-card-head">
           <div>
-            <span className="eyebrow">내 자료 보관함 · 영구 저장 · 로컬 RAG 색인</span>
+            <span className="eyebrow">내 자료 보관함</span>
             <h2>등록된 강의자료 ({workspace.materials.length})</h2>
           </div>
           <Button
             kind="ghost"
             onClick={() => void refreshServerRagState()}
           >
-            색인 상태 새로고침
+            <Icon name="refresh" size={14} /> 상태 새로고침
           </Button>
         </div>
-        <p className="wizard-note">
-          <Icon name="info" size={14} /> <strong>로컬 색인</strong> 버튼을 누르면
-          선택한 자료의 원문 청크가 내 PC 로컬 백엔드(127.0.0.1) SQLite에
-          저장·임베딩됩니다. 외부 서버나 클라우드 AI로 전송되지 않습니다.
-        </p>
+
         {indexFeedback && (
           <p
             className={`topic-feedback ${indexFeedback.tone === "error" ? "warning" : ""}`}
@@ -1440,14 +1474,9 @@ export function MaterialManager({
           </p>
         )}
         {deleteError && (
-          <div className="pre-submit-warning" role="alert">
-            <Icon name="alert" size={16} />
-            <div>
-              <strong>자료 삭제 실패</strong>
-              <p>{deleteError}</p>
-            </div>
-          </div>
+          <ErrorState title="자료 삭제 실패" detail={deleteError} />
         )}
+
         {workspace.materials.length > 0 ? (
           <div className="material-list">
             {workspace.materials.map((m) => {
@@ -1460,6 +1489,8 @@ export function MaterialManager({
                 m.persistenceStatus === "missing_content";
               const isReadError = audit?.status === "read_error";
               const idxBadge = resolveMaterialIndexBadge(m);
+              const serverStatus = indexStatusMap[m.id];
+
               return (
                 <div className="material-item" key={m.id}>
                   <div className="material-item-head">
@@ -1467,36 +1498,19 @@ export function MaterialManager({
                       <div className="review-rec-head">
                         <strong>{m.title}</strong>
                         <Badge tone="slate">{subjName}</Badge>
-                        <Badge tone="teal">
-                          {m.sourceType === "pdf_upload" ? "PDF 추출" : "텍스트 입력"}{" "}
-                          · v{m.version}
-                        </Badge>
                         {isMissingContent ? (
-                          <Badge tone="amber">원문 사용 불가 · 재업로드 필요</Badge>
+                          <Badge tone="amber">원문 재업로드 필요</Badge>
                         ) : isReadError ? (
-                          <Badge tone="slate">저장소 조회 오류</Badge>
+                          <Badge tone="slate">저장소 확인 필요</Badge>
                         ) : (
-                          <Badge tone="green">영구 저장</Badge>
+                          <Badge tone={idxBadge.tone}>{idxBadge.label}</Badge>
                         )}
-                        <Badge tone={idxBadge.tone}>{idxBadge.label}</Badge>
                       </div>
                       <small>
-                        {m.pageCount}쪽 · 청크 {m.chunkCount}개 ·{" "}
-                        {m.charCount.toLocaleString()}자 · 연결 개념{" "}
-                        {m.linkedConceptIds.length}개 · {formatDate(m.createdAt)}
+                        {m.sourceType === "pdf_upload" ? "PDF" : "텍스트"} ·{" "}
+                        {m.pageCount}쪽 · 연결 개념 {m.linkedConceptIds.length}개
+                        · {formatDate(m.createdAt)}
                       </small>
-                      {isMissingContent && (
-                        <p className="topic-feedback warning" role="status">
-                          원문 청크를 찾을 수 없습니다. 기존 학습 기록은 보존되며,
-                          자료를 다시 올리거나 확인 후 목록에서 정리할 수 있습니다.
-                        </p>
-                      )}
-                      {isReadError && (
-                        <p className="topic-feedback" role="status">
-                          IndexedDB 조회 오류({audit?.error})가 발생했습니다. 원문
-                          부재로 단정하지 않으며 다시 열기를 시도할 수 있습니다.
-                        </p>
-                      )}
                     </div>
                     <div className="material-item-actions">
                       <Button
@@ -1505,16 +1519,16 @@ export function MaterialManager({
                         onClick={() => void handleIndexMaterial(m)}
                       >
                         {indexingId === m.id
-                          ? "색인 중..."
+                          ? "준비 중..."
                           : idxBadge.status === "READY"
-                            ? "다시 색인"
+                            ? "다시 준비"
                             : "로컬 색인"}
                       </Button>
                       <Button
                         kind="secondary"
                         onClick={() => void toggleViewMaterial(m.id)}
                       >
-                        {isOpen ? "원문 닫기" : "원문 · 페이지 보기"}
+                        {isOpen ? "원문 닫기" : "원문 보기"}
                       </Button>
                       {deleteConfirmId === m.id ? (
                         <div className="inline-confirm">
@@ -1522,7 +1536,7 @@ export function MaterialManager({
                             kind="danger"
                             onClick={() => void handleDeleteMaterial(m.id)}
                           >
-                            {isMissingContent ? "메타데이터 정리 확인" : "삭제 확인"}
+                            삭제 확인
                           </Button>
                           <Button
                             kind="ghost"
@@ -1536,20 +1550,44 @@ export function MaterialManager({
                           kind="ghost"
                           onClick={() => setDeleteConfirmId(m.id)}
                         >
-                          <Icon name="trash" size={14} />{" "}
-                          {isMissingContent ? "정리" : "삭제"}
+                          <Icon name="trash" size={14} /> 삭제
                         </Button>
                       )}
                     </div>
                   </div>
+
+                  {/* Progressive Disclosure for technical metadata */}
+                  {serverStatus && (
+                    <details
+                      className="ws-inline-details"
+                      style={{ marginTop: "8px" }}
+                    >
+                      <summary>고급 상세 정보 (색인 · 임베딩)</summary>
+                      <div className="v36-dev-meta-strip" style={{ marginTop: "8px", paddingTop: "8px" }}>
+                        <span>버전: v{m.version}</span>
+                        <span>
+                          청크: {serverStatus.indexed_chunks}/
+                          {serverStatus.total_chunks}
+                        </span>
+                        {serverStatus.embedding_model && (
+                          <span>
+                            임베딩 모델: {serverStatus.embedding_model}
+                          </span>
+                        )}
+                        {serverStatus.embedding_dimension && (
+                          <span>차원: {serverStatus.embedding_dimension}</span>
+                        )}
+                      </div>
+                    </details>
+                  )}
+
                   {isOpen && (
                     <div className="material-chunks-preview">
                       {viewedChunks.length > 0 ? (
                         viewedChunks.map((ch) => (
                           <div className="chunk-card" key={ch.chunkId}>
                             <small>
-                              {ch.pageNumber}쪽 · 문단 {ch.paragraphIndex + 1} ·{" "}
-                              <code>{ch.chunkId}</code>
+                              {ch.pageNumber}쪽 · 문단 {ch.paragraphIndex + 1}
                               {ch.heading ? ` · ${ch.heading}` : ""}
                             </small>
                             <p>{ch.text}</p>
@@ -1557,8 +1595,7 @@ export function MaterialManager({
                         ))
                       ) : (
                         <small>
-                          {viewedError ??
-                            "저장된 원문 청크를 찾을 수 없습니다. (브라우저 저장소 초기화 시 재등록 필요)"}
+                          {viewedError ?? "저장된 원문을 찾을 수 없어요."}
                         </small>
                       )}
                     </div>
@@ -1569,28 +1606,29 @@ export function MaterialManager({
           </div>
         ) : (
           <p className="review-empty-inline">
-            아직 등록한 PDF나 텍스트 강의자료가 없습니다. 위에서 자료를 올리면
-            페이지별 원문과 개념 후보를 바로 확인할 수 있어요.
+            아직 등록한 PDF나 텍스트 강의자료가 없어요. 위에서 자료를 올리면
+            개념 후보와 질문을 바로 만들 수 있어요.
           </p>
         )}
       </section>
 
+      {/* Local AI Evaluation Criteria Section (Progressive Disclosure for technical IDs) */}
       <section
-        className="surface ws-card"
+        className="v36-card"
         aria-label="로컬 AI 평가 계약 구성"
       >
-        <div className="surface-head">
+        <div className="v36-card-head">
           <div>
-            <span className="eyebrow">로컬 AI RAG 평가 기준 · 사용자 검토 후 확정</span>
-            <h2>로컬 AI 평가 계약 구성 ({localContracts.length}건 확정)</h2>
+            <span className="eyebrow">내 자료 기반 로컬 AI 진단 기준</span>
+            <h2>내 자료 AI 평가 기준 설정 ({localContracts.length}건 확정)</h2>
           </div>
-          <Badge tone="violet">사용자 검토 기준 · 공식/교수자 승인 아님</Badge>
+          <Badge tone="violet">사용자 검토 기준 · 공식 승인 아님</Badge>
         </div>
 
-        <p className="wizard-note">
-          <Icon name="shield" size={14} /> 로컬 AI로 내 강의자료 개념을 평가하려면
-          먼저 위에서 자료를 <strong>로컬 색인</strong>한 뒤, 평가 기준 초안을
-          검토·수정해 확정해야 합니다. 미승인 초안은 평가에 사용되지 않습니다.
+        <p className="v36-subcopy" style={{ marginBottom: "14px" }}>
+          내 강의자료로 로컬 AI 진단을 받으려면 먼저 자료의{" "}
+          <strong>로컬 색인</strong>을 마친 뒤, 아래에서 평가 기준을 검토해
+          확정해 주세요.
         </p>
 
         {contractFeedback && (
@@ -1603,7 +1641,7 @@ export function MaterialManager({
         )}
 
         {localContracts.length > 0 && (
-          <div className="material-list">
+          <div className="material-list" style={{ marginBottom: "16px" }}>
             {localContracts.map((c) => {
               const matchedConcept = allConcepts.find(
                 (item) => item.id === c.conceptId,
@@ -1613,13 +1651,8 @@ export function MaterialManager({
                   <div className="material-item-head">
                     <div>
                       <div className="review-rec-head">
-                        <strong>
-                          {matchedConcept?.title ?? c.conceptId}
-                        </strong>
+                        <strong>{matchedConcept?.title ?? c.conceptId}</strong>
                         <Badge tone="green">확정됨 · v{c.version}</Badge>
-                        <Badge tone="slate">
-                          사용자 검토 기준 · 공식/교수자 승인 아님
-                        </Badge>
                       </div>
                       <small>
                         질문: {c.questionText} · 평가 항목 {c.criteria.length}개
@@ -1635,6 +1668,15 @@ export function MaterialManager({
                       </Button>
                     )}
                   </div>
+                  <details style={{ marginTop: "6px" }}>
+                    <summary style={{ fontSize: "12px", color: "var(--color-text-muted)", cursor: "pointer" }}>
+                      고급 상세 정보
+                    </summary>
+                    <small>
+                      계약 ID: <code>{c.contractId}</code> · 신뢰 수준:{" "}
+                      {c.trustLevel}
+                    </small>
+                  </details>
                 </div>
               );
             })}
@@ -1645,7 +1687,7 @@ export function MaterialManager({
           <div className="contract-builder-box">
             <div className="form-grid-two">
               <label className="ws-field">
-                <span>평가 계약을 만들 개념</span>
+                <span>평가 기준을 만들 개념</span>
                 <select
                   value={contractConceptId}
                   onChange={(e) => setContractConceptId(e.target.value)}
@@ -1658,7 +1700,7 @@ export function MaterialManager({
                 </select>
               </label>
               <div className="ws-field">
-                <span>근거로 연결할 색인 완료 자료</span>
+                <span>근거로 연결할 자료</span>
                 <div className="plan-concept-picker">
                   {indexedMaterials.map((m) => {
                     const checked = effectiveSelectedMaterialIds.includes(m.id);
@@ -1704,9 +1746,7 @@ export function MaterialManager({
             {contractDraft && (
               <div className="contract-draft-editor">
                 <div className="review-rec-head">
-                  <Badge tone="amber">
-                    미승인 초안 (확정 전 평가에 사용 불가)
-                  </Badge>
+                  <Badge tone="amber">미승인 초안 (확정 후 평가 적용)</Badge>
                   <Badge tone={draftWeightSum === 100 ? "green" : "amber"}>
                     가중치 합계: {draftWeightSum}/100
                   </Badge>
@@ -1785,13 +1825,6 @@ export function MaterialManager({
                           );
                         }}
                       />
-                      <small>
-                        연결 근거 청크:{" "}
-                        <code>{cr.evidenceIds.join(", ")}</code>
-                        {draftAvailableChunkIds.length > 0
-                          ? ` (사용 가능 ${draftAvailableChunkIds.length}개)`
-                          : ""}
-                      </small>
                     </div>
                   ))}
                 </div>
@@ -1819,79 +1852,70 @@ export function MaterialManager({
           </div>
         ) : (
           <p className="review-empty-inline">
-            로컬 AI 평가 계약을 만들려면 먼저 위 목록에서 강의자료를{" "}
-            <strong>로컬 색인</strong>해 주세요.
+            평가 기준을 만들려면 먼저 위 목록에서 강의자료의{" "}
+            <strong>로컬 색인</strong>을 진행해 주세요.
           </p>
         )}
       </section>
 
-      <section className="surface ws-card" aria-label="자료 기반 근거 검색">
-        <div className="surface-head">
-          <div>
-            <span className="eyebrow">로컬 근거 후보 검색</span>
-            <h2>강의자료 · 공식 참고 원문 검색</h2>
+      {/* Local Evidence Search */}
+      <details className="v36-card" aria-label="자료 기반 근거 검색">
+        <summary
+          style={{
+            cursor: "pointer",
+            fontWeight: 700,
+            fontSize: "15.5px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <span>등록된 강의자료에서 원문 문단 빠르게 찾기</span>
+          <Badge tone="slate">로컬 검색</Badge>
+        </summary>
+        <div style={{ marginTop: "14px" }}>
+          <div className="inline-add-row">
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleLocalSearch();
+              }}
+              placeholder="검색할 용어를 입력하세요 (예: Fan-out, 원자성, Checkpointer)"
+              aria-label="자료 근거 검색어"
+            />
+            <Button
+              kind="secondary"
+              disabled={!searchQuery.trim()}
+              onClick={() => void handleLocalSearch()}
+            >
+              <Icon name="search" size={15} /> 근거 찾기
+            </Button>
           </div>
-          <Badge tone="slate">로컬 키워드 · 문단 검색</Badge>
-        </div>
-        <div className="inline-add-row">
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleLocalSearch();
-            }}
-            placeholder="검색할 용어나 문장을 입력하세요 (예: Fan-out, 원자성, Checkpointer)"
-            aria-label="자료 근거 검색어"
-          />
-          <Button
-            kind="secondary"
-            disabled={!searchQuery.trim()}
-            onClick={() => void handleLocalSearch()}
-          >
-            <Icon name="search" size={15} /> 근거 찾기
-          </Button>
-        </div>
-        <p className="wizard-note">{LOCAL_SEARCH_DISCLAIMER}</p>
-        {searchResults !== null && (
-          <div className="evidence-search-list">
-            {searchResults.length > 0 ? (
-              searchResults.map((ev) => (
-                <div className="chunk-card" key={ev.id}>
-                  <div className="review-rec-head">
-                    <strong>{ev.materialName}</strong>
-                    <Badge
-                      tone={
-                        ev.evidenceType === "user_material"
-                          ? "teal"
-                          : ev.evidenceType === "official_doc"
-                            ? "violet"
-                            : "slate"
-                      }
-                    >
-                      {ev.evidenceType === "user_material"
-                        ? "내 강의자료"
-                        : ev.evidenceType === "official_doc"
-                          ? "공식 문서 참고"
-                          : "시연 개념 카드"}
-                    </Badge>
-                    <small>{ev.locator}</small>
+          <p className="wizard-note" style={{ marginTop: "8px" }}>
+            {LOCAL_SEARCH_DISCLAIMER}
+          </p>
+          {searchResults !== null && (
+            <div className="evidence-search-list">
+              {searchResults.length > 0 ? (
+                searchResults.map((ev) => (
+                  <div className="chunk-card" key={ev.id}>
+                    <div className="review-rec-head">
+                      <strong>{ev.materialName}</strong>
+                      <small>{ev.locator}</small>
+                    </div>
+                    <p>“{ev.excerpt}”</p>
                   </div>
-                  <p>“{ev.excerpt}”</p>
-                  {ev.sourceUrl && (
-                    <a href={ev.sourceUrl} target="_blank" rel="noreferrer">
-                      공식 문서 출처 열기
-                    </a>
-                  )}
-                </div>
-              ))
-            ) : (
-              <p className="review-empty-inline">
-                ‘{searchQuery}’와 일치하는 문단을 찾지 못했습니다.
-              </p>
-            )}
-          </div>
-        )}
-      </section>
+                ))
+              ) : (
+                <p className="review-empty-inline">
+                  ‘{searchQuery}’와 일치하는 문단을 찾지 못했어요.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

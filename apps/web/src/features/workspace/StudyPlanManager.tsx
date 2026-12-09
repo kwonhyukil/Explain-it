@@ -50,6 +50,9 @@ export function StudyPlanManager({
   const [minutesPerConcept, setMinutesPerConcept] = useState(15);
   const [selectedConceptIds, setSelectedConceptIds] = useState<string[]>([]);
   const [formError, setFormError] = useState("");
+  const [optimisticDone, setOptimisticDone] = useState<Record<string, boolean>>(
+    {},
+  );
 
   const subjectConcepts = allConcepts.filter((c) => c.subjectId === subjectId);
 
@@ -64,14 +67,14 @@ export function StudyPlanManager({
     );
   };
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     setFormError("");
     try {
       const targetIds =
         selectedConceptIds.length > 0
           ? selectedConceptIds
           : subjectConcepts.slice(0, 3).map((c) => c.id);
-      workspaceService.createStudyPlan({
+      await workspaceService.createStudyPlanLocked({
         title:
           title.trim() ||
           `${subjects.find((s) => s.id === subjectId)?.name ?? "전공"} 시험 대비 목표`,
@@ -197,7 +200,7 @@ export function StudyPlanManager({
           </label>
           <Button
             disabled={subjectConcepts.length === 0}
-            onClick={handleCreate}
+            onClick={() => void handleCreate()}
           >
             <Icon name="calendar" size={15} /> 학습 계획 등록하기
           </Button>
@@ -275,8 +278,9 @@ export function StudyPlanManager({
                     <Button
                       kind="ghost"
                       onClick={() => {
-                        workspaceService.deleteStudyPlan(plan.id);
-                        onRefresh();
+                        void workspaceService
+                          .deleteStudyPlanLocked(plan.id)
+                          .then(() => onRefresh());
                       }}
                     >
                       <Icon name="trash" size={14} /> 삭제
@@ -296,7 +300,11 @@ export function StudyPlanManager({
                   <ul className="plan-checklist">
                     {plan.conceptIds.map((cid) => {
                       const c = resolveConcept(cid, workspace);
-                      const done = plan.completedConceptIds.includes(cid);
+                      const toggleKey = `${plan.id}:${cid}`;
+                      const done =
+                        toggleKey in optimisticDone
+                          ? optimisticDone[toggleKey]
+                          : plan.completedConceptIds.includes(cid);
                       return (
                         <li key={cid} className={done ? "done" : ""}>
                           <label>
@@ -304,8 +312,21 @@ export function StudyPlanManager({
                               type="checkbox"
                               checked={done}
                               onChange={() => {
-                                workspaceService.togglePlanConcept(plan.id, cid);
-                                onRefresh();
+                                const nextDone = !done;
+                                setOptimisticDone((prev) => ({
+                                  ...prev,
+                                  [toggleKey]: nextDone,
+                                }));
+                                void workspaceService
+                                  .togglePlanConceptLocked(plan.id, cid)
+                                  .then(() => {
+                                    onRefresh();
+                                    setOptimisticDone((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[toggleKey];
+                                      return copy;
+                                    });
+                                  });
                               }}
                             />
                             <span>{c.title}</span>

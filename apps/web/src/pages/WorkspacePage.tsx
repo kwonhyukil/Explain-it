@@ -29,8 +29,8 @@ const CAPABILITY_LABEL: Record<
   EvaluationCapability,
   { text: string; tone: string }
 > = {
-  live_and_demo: { text: "실제 AI · 시연 지원", tone: "green" },
-  demo_only: { text: "시연 체험 지원", tone: "violet" },
+  live_and_demo: { text: "AI 진단 지원", tone: "green" },
+  demo_only: { text: "체험 지원", tone: "violet" },
   curated_self_check: { text: "자기점검 · 공식 참고", tone: "teal" },
   user_self_check: { text: "내 개념 · 자기점검", tone: "slate" },
 };
@@ -42,15 +42,15 @@ const DB_SCENARIO_MAP: Record<string, ScenarioId> = {
   index: "weak_concept",
 };
 
-type WorkspaceTab = "subjects" | "materials" | "plans";
+type WorkspaceTab = "materials" | "subjects" | "plans";
 
 export default function WorkspacePage() {
-  const { state, workspace, refreshWorkspace, start } = useAppContext();
+  const { state, workspace, aiMode, refreshWorkspace, start } = useAppContext();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const tabParam = searchParams.get("tab");
   const initialTab: WorkspaceTab =
-    tabParam === "materials" || tabParam === "plans" ? tabParam : "subjects";
+    tabParam === "subjects" || tabParam === "plans" ? tabParam : "materials";
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
 
   const subjects = getAllSubjects(workspace);
@@ -106,7 +106,7 @@ export default function WorkspacePage() {
     setTab(next);
     setWsError("");
     const nextParams: Record<string, string> = {};
-    if (next !== "subjects") nextParams.tab = next;
+    if (next !== "materials") nextParams.tab = next;
     if (selectedSubjectId) nextParams.subject = selectedSubjectId;
     setSearchParams(nextParams, { replace: true });
   };
@@ -140,7 +140,7 @@ export default function WorkspacePage() {
     void start(
       scenarioId,
       concept.id,
-      isDb ? "guided" : "free",
+      isDb && aiMode === "mock" ? "guided" : "free",
       "deep",
       undefined,
       undefined,
@@ -152,15 +152,20 @@ export default function WorkspacePage() {
         materialTitleSnapshot: linkedMat?.title,
         customQuestionText: concept.explainQuestion,
         customTransferQuestionText: concept.transferQuestion,
-        sessionEvaluationMode: isDb ? "demo_scenario" : "self_check",
+        sessionEvaluationMode: isDb
+          ? "demo_scenario"
+          : aiMode === "local_ai"
+            ? undefined
+            : "self_check",
       },
     );
   };
 
-  const handleCreateSubject = () => {
+  // P1-05: All workspace mutations serialized via Web Locks (`*Locked`)
+  const handleCreateSubject = async () => {
     setWsError("");
     try {
-      const { subject } = workspaceService.createSubject({
+      const { subject } = await workspaceService.createSubjectLocked({
         name: newSubjName,
         description: newSubjDesc,
         accent: newSubjAccent,
@@ -175,11 +180,11 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleUpdateSubject = () => {
+  const handleUpdateSubject = async () => {
     if (!editingSubjectId) return;
     setWsError("");
     try {
-      workspaceService.updateSubject(editingSubjectId, {
+      await workspaceService.updateSubjectLocked(editingSubjectId, {
         name: editSubjName,
         description: editSubjDesc,
       });
@@ -203,10 +208,10 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleCreateConcept = () => {
+  const handleCreateConcept = async () => {
     setWsError("");
     try {
-      workspaceService.createConcept({
+      await workspaceService.createConceptLocked({
         subjectId: activeSubject.id,
         unit: newConceptUnit || "사용자 등록 단원",
         title: newConceptTitle,
@@ -227,11 +232,11 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleUpdateConcept = () => {
+  const handleUpdateConcept = async () => {
     if (!editingConceptId) return;
     setWsError("");
     try {
-      workspaceService.updateConcept(editingConceptId, {
+      await workspaceService.updateConceptLocked(editingConceptId, {
         title: editConceptTitle,
         explainQuestion: editConceptQuestion,
       });
@@ -241,12 +246,12 @@ export default function WorkspacePage() {
       );
       const validCriteria = editCriteriaDraft.filter((c) => c.title.trim());
       if (existingCustomQ) {
-        workspaceService.updateCustomQuestion(existingCustomQ.id, {
+        await workspaceService.updateCustomQuestionLocked(existingCustomQ.id, {
           question: editConceptQuestion,
           criteria: validCriteria.length > 0 ? validCriteria : undefined,
         });
       } else if (editConceptQuestion.trim() || validCriteria.length > 0) {
-        workspaceService.createCustomQuestion({
+        await workspaceService.createCustomQuestionLocked({
           conceptId: editingConceptId,
           scope: "full_explanation",
           question: editConceptQuestion.trim() || editConceptTitle,
@@ -261,12 +266,22 @@ export default function WorkspacePage() {
     }
   };
 
+  const handleDeleteConcept = async (conceptId: string) => {
+    setWsError("");
+    try {
+      await workspaceService.deleteConceptLocked(conceptId);
+      refreshWorkspace();
+    } catch (err) {
+      setWsError(err instanceof Error ? err.message : "개념 삭제 실패");
+    }
+  };
+
   return (
-    <div className="workspace-page">
+    <div className="v36-page-stack">
       <Heading
-        eyebrow="개인 학습 공간"
-        title="나의 학습 공간"
-        detail="과목·강의자료·학습 단원·개념과 개인 학습 계획을 한곳에서 관리하고 바로 역설명 학습을 시작할 수 있어요."
+        eyebrow="내 학습자료"
+        title="나의 학습자료"
+        detail="강의 PDF나 필기를 올리고, 과목별 학습 개념과 계획을 한곳에서 관리하세요."
         action={
           tab === "subjects" ? (
             <Button
@@ -277,39 +292,44 @@ export default function WorkspacePage() {
             >
               <Icon name="plus" size={16} /> 새 과목 추가
             </Button>
+          ) : tab !== "materials" ? (
+            <Button onClick={() => switchTab("materials")}>
+              <Icon name="upload" size={16} /> 학습자료 추가
+            </Button>
           ) : undefined
         }
       />
 
-      <div className="learn-tabs" role="tablist" aria-label="나의 학습 공간 탭">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "subjects"}
-          className={tab === "subjects" ? "active" : ""}
-          onClick={() => switchTab("subjects")}
-        >
-          <Icon name="workspace" size={16} /> 내 과목 ({subjects.length})
-        </button>
+      <div className="v36-tabs" role="tablist" aria-label="내 학습자료 탭">
         <button
           type="button"
           role="tab"
           aria-selected={tab === "materials"}
-          className={tab === "materials" ? "active" : ""}
+          className={`v36-tab ${tab === "materials" ? "active" : ""}`}
           onClick={() => switchTab("materials")}
         >
-          <Icon name="fileText" size={16} /> 자료 등록 · 관리 (
-          {workspace.materials.length})
+          <Icon name="fileText" size={15} /> 내 강의자료{" "}
+          <b>{workspace.materials.length}</b>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "subjects"}
+          className={`v36-tab ${tab === "subjects" ? "active" : ""}`}
+          onClick={() => switchTab("subjects")}
+        >
+          <Icon name="workspace" size={15} /> 내 과목 · 개념{" "}
+          <b>{subjects.length}</b>
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={tab === "plans"}
-          className={tab === "plans" ? "active" : ""}
+          className={`v36-tab ${tab === "plans" ? "active" : ""}`}
           onClick={() => switchTab("plans")}
         >
-          <Icon name="calendar" size={16} /> 학습 계획 (
-          {workspace.studyPlans.length})
+          <Icon name="calendar" size={15} /> 학습 계획{" "}
+          <b>{workspace.studyPlans.length}</b>
         </button>
       </div>
 
@@ -337,8 +357,8 @@ export default function WorkspacePage() {
       ) : (
         <div className="workspace-stack">
           {showCreateSubject && (
-            <section className="surface ws-form-card" aria-label="새 과목 생성">
-              <div className="surface-head">
+            <section className="v36-card" aria-label="새 과목 생성">
+              <div className="v36-card-head">
                 <div>
                   <span className="eyebrow">과목 추가</span>
                   <h2>새 과목 만들기</h2>
@@ -381,12 +401,14 @@ export default function WorkspacePage() {
                 >
                   취소
                 </Button>
-                <Button onClick={handleCreateSubject}>과목 생성</Button>
+                <Button onClick={() => void handleCreateSubject()}>
+                  과목 생성
+                </Button>
               </div>
             </section>
           )}
 
-          <div className="subject-card-grid" aria-label="등록된 과목 목록">
+          <div className="v36-subject-strip" aria-label="등록된 과목 목록">
             {subjects.map((subj) => {
               const conceptsInSubj = allConcepts.filter(
                 (c) => c.subjectId === subj.id,
@@ -415,31 +437,23 @@ export default function WorkspacePage() {
                   key={subj.id}
                   type="button"
                   aria-pressed={selected}
-                  className={`subject-card ${selected ? "selected" : ""}`}
+                  className={`v36-subject-card ${selected ? "selected" : ""}`}
                   onClick={() => setSelectedSubjectId(subj.id)}
                 >
-                  <div className="subject-card-top">
-                    <span className={`concept-icon ${subj.accent}`}>
-                      {subj.name.slice(0, 2)}
-                    </span>
+                  <div className="v36-subject-card-top">
                     <Badge tone={studiedCount > 0 ? "teal" : "slate"}>
-                      {studiedCount > 0
-                        ? `학습 기록 ${studiedCount}/${conceptsInSubj.length}`
-                        : "학습 기록 없음"}
+                      개념 {conceptsInSubj.length}개
                     </Badge>
+                    {!subj.isBuiltIn && <Badge tone="violet">내 과목</Badge>}
                   </div>
                   <strong>{subj.name}</strong>
-                  <div className="subject-card-stats">
-                    <span>자료 {materialsCount}개</span>
-                    <span>·</span>
-                    <span>개념 {conceptsInSubj.length}개</span>
-                    <span>·</span>
-                    <span>복습 {dueReviewsCount}개</span>
-                  </div>
-                  <small className="subject-last-at">
+                  <small>
+                    자료 {materialsCount}개 · 복습 {dueReviewsCount}개
+                  </small>
+                  <small>
                     {lastStudyAt
-                      ? `마지막 학습: ${formatDate(lastStudyAt)}`
-                      : "아직 학습 기록이 없어요"}
+                      ? `최근: ${formatDate(lastStudyAt)}`
+                      : "아직 학습 전"}
                   </small>
                 </button>
               );
@@ -448,26 +462,24 @@ export default function WorkspacePage() {
 
           {activeSubject && (
             <section
-              className="surface subject-detail-panel"
+              className="v36-card"
               aria-label={`${activeSubject.name} 상세 관리`}
             >
-              <div className="surface-head subject-detail-head">
+              <div className="v36-card-head">
                 <div>
                   <span className="eyebrow">
                     선택한 과목 ·{" "}
-                    {activeSubject.isBuiltIn ? "기본 제공 과목" : "내 과목"}
+                    {activeSubject.isBuiltIn ? "기본 과목" : "내 과목"}
                   </span>
                   <h2>{activeSubject.name}</h2>
-                  <p className="subject-detail-desc">
-                    {activeSubject.description}
-                  </p>
+                  <p className="v36-subcopy">{activeSubject.description}</p>
                 </div>
-                <div className="subject-detail-actions">
+                <div className="v36-inline-actions">
                   <Button
                     kind="secondary"
                     onClick={() => switchTab("materials")}
                   >
-                    <Icon name="upload" size={15} /> 자료 등록
+                    <Icon name="upload" size={15} /> 자료 추가
                   </Button>
                   <Button
                     kind="secondary"
@@ -486,7 +498,7 @@ export default function WorkspacePage() {
                       setEditSubjDesc(activeSubject.description);
                     }}
                   >
-                    <Icon name="edit" size={14} /> 과목 수정
+                    <Icon name="edit" size={14} /> 수정
                   </Button>
                   {!activeSubject.isBuiltIn && (
                     <Button
@@ -532,24 +544,30 @@ export default function WorkspacePage() {
                     >
                       취소
                     </Button>
-                    <Button onClick={handleUpdateSubject}>변경 저장</Button>
+                    <Button onClick={() => void handleUpdateSubject()}>
+                      변경 저장
+                    </Button>
                   </div>
                 </div>
               )}
 
               {deleteImpact && (
-                <div className="pre-submit-warning" role="alertdialog" aria-label="과목 삭제 영향 확인">
+                <div
+                  className="pre-submit-warning"
+                  role="alertdialog"
+                  aria-label="과목 삭제 영향 확인"
+                >
                   <Icon name="alert" size={18} />
                   <div>
                     <strong>
-                      ‘{deleteImpact.subjectName}’ 과목을 정말 삭제할까요?
+                      ‘{deleteImpact.subjectName}’ 과목을 삭제할까요?
                     </strong>
                     <p>
                       연결된 자료 {deleteImpact.materialCount}개, 개념{" "}
                       {deleteImpact.conceptCount}개, 학습 계획{" "}
-                      {deleteImpact.studyPlanCount}개가 함께 삭제됩니다. 기존
-                      학습 기록({deleteImpact.sessionCount}건)은 기록 손실을
-                      막기 위해 개념 이름 스냅샷과 함께 학습 기록 화면에 보관됩니다.
+                      {deleteImpact.studyPlanCount}개가 함께 삭제돼요. 기존 학습
+                      기록({deleteImpact.sessionCount}건)은 학습 기록 화면에
+                      안전하게 남아요.
                     </p>
                   </div>
                   <div className="inline-confirm">
@@ -570,7 +588,10 @@ export default function WorkspacePage() {
               )}
 
               {showCreateConcept && (
-                <div className="ws-inline-edit-box" aria-label="새 학습 개념 추가">
+                <div
+                  className="ws-inline-edit-box"
+                  aria-label="새 학습 개념 추가"
+                >
                   <h3>‘{activeSubject.name}’에 새 학습 개념 추가</h3>
                   <div className="form-grid-two">
                     <label className="ws-field">
@@ -585,12 +606,7 @@ export default function WorkspacePage() {
                       <span>개념 이름</span>
                       <input
                         value={newConceptTitle}
-                        onChange={(e) => {
-                          setNewConceptTitle(e.target.value);
-                          if (!newConceptQuestion.trim() && e.target.value.trim()) {
-                            // Keep draft editable without overwriting user edits
-                          }
-                        }}
+                        onChange={(e) => setNewConceptTitle(e.target.value)}
                         placeholder="예: 캐시 일관성 프로토콜"
                       />
                     </label>
@@ -601,11 +617,11 @@ export default function WorkspacePage() {
                       <input
                         value={newConceptDesc}
                         onChange={(e) => setNewConceptDesc(e.target.value)}
-                        placeholder="이 개념의 핵심 주제를 한 줄로 요약하세요."
+                        placeholder="이 개념의 학습 목적을 한 줄로 적어 보세요."
                       />
                     </label>
                     <label className="ws-field">
-                      <span>질문 유형 템플릿 (AI 생성 아님)</span>
+                      <span>질문 유형 템플릿</span>
                       <select
                         value={newConceptQType}
                         onChange={(e) => {
@@ -613,7 +629,10 @@ export default function WorkspacePage() {
                           setNewConceptQType(nextT);
                           if (newConceptTitle.trim()) {
                             setNewConceptQuestion(
-                              buildTemplateQuestionDraft(newConceptTitle, nextT),
+                              buildTemplateQuestionDraft(
+                                newConceptTitle,
+                                nextT,
+                              ),
                             );
                           }
                         }}
@@ -630,7 +649,7 @@ export default function WorkspacePage() {
                     </label>
                   </div>
                   <label className="ws-field">
-                    <span>자기설명 질문 초안 (비우면 템플릿 자동 적용 · 직접 수정 가능)</span>
+                    <span>자기설명 질문 초안 (직접 수정 가능)</span>
                     <textarea
                       rows={2}
                       value={newConceptQuestion}
@@ -641,7 +660,7 @@ export default function WorkspacePage() {
                               newConceptTitle,
                               newConceptQType,
                             )
-                          : "개념 이름을 입력하면 템플릿 질문 초안이 준비됩니다."
+                          : "개념 이름을 입력하면 질문 초안이 자동으로 채워져요."
                       }
                     />
                   </label>
@@ -654,7 +673,7 @@ export default function WorkspacePage() {
                     </Button>
                     <Button
                       disabled={!newConceptTitle.trim()}
-                      onClick={handleCreateConcept}
+                      onClick={() => void handleCreateConcept()}
                     >
                       개념 추가
                     </Button>
@@ -698,7 +717,7 @@ export default function WorkspacePage() {
                                           : "slate"
                                     }
                                   >
-                                    {p?.status ?? "미시작"}
+                                    {p?.status ?? "학습 전"}
                                   </Badge>
                                 </div>
                                 <p>{c.description}</p>
@@ -726,10 +745,7 @@ export default function WorkspacePage() {
                                       />
                                     </label>
                                     <div className="ws-field">
-                                      <span>
-                                        질문별 자기점검 기준 (직접 수정 가능 · AI
-                                        생성 아님)
-                                      </span>
+                                      <span>질문별 자기점검 기준</span>
                                       {editCriteriaDraft.map((crit, idx) => (
                                         <div
                                           className="inline-add-row"
@@ -789,8 +805,8 @@ export default function WorkspacePage() {
                                           ])
                                         }
                                       >
-                                        <Icon name="plus" size={14} /> 자기점검
-                                        기준 항목 추가
+                                        <Icon name="plus" size={14} /> 점검 기준
+                                        항목 추가
                                       </Button>
                                     </div>
                                     <div className="wizard-actions">
@@ -803,7 +819,11 @@ export default function WorkspacePage() {
                                       >
                                         취소
                                       </Button>
-                                      <Button onClick={handleUpdateConcept}>
+                                      <Button
+                                        onClick={() =>
+                                          void handleUpdateConcept()
+                                        }
+                                      >
                                         저장
                                       </Button>
                                     </div>
@@ -827,11 +847,12 @@ export default function WorkspacePage() {
                                         setEditConceptQuestion(
                                           c.explainQuestion ?? "",
                                         );
-                                        const cq = workspace.customQuestions.find(
-                                          (q) =>
-                                            q.conceptId === c.id &&
-                                            q.scope === "full_explanation",
-                                        );
+                                        const cq =
+                                          workspace.customQuestions.find(
+                                            (q) =>
+                                              q.conceptId === c.id &&
+                                              q.scope === "full_explanation",
+                                          );
                                         setEditCriteriaDraft(
                                           cq?.selfCheckCriteria?.map((sc) => ({
                                             id: sc.id,
@@ -846,10 +867,9 @@ export default function WorkspacePage() {
                                     </Button>
                                     <Button
                                       kind="ghost"
-                                      onClick={() => {
-                                        workspaceService.deleteConcept(c.id);
-                                        refreshWorkspace();
-                                      }}
+                                      onClick={() =>
+                                        void handleDeleteConcept(c.id)
+                                      }
                                     >
                                       삭제
                                     </Button>
@@ -864,7 +884,7 @@ export default function WorkspacePage() {
                 ))
               ) : (
                 <p className="review-empty-inline">
-                  이 과목에 등록된 개념이 아직 없습니다. ‘자료 등록’으로 PDF나
+                  이 과목에 등록된 개념이 아직 없어요. ‘자료 추가’로 PDF나
                   텍스트에서 후보를 찾거나 ‘개념 추가’로 직접 등록해 보세요.
                 </p>
               )}
