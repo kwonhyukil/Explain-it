@@ -21,22 +21,23 @@ test("STB-05 & STB-06: 실제 브라우저 2개 탭에서 동시 자료 등록 �
     await p.goto("/workspace?tab=materials");
     await p.getByRole("tab", { name: /텍스트 직접 붙여넣기/ }).click();
     await p.getByPlaceholder(/예: LangGraph 3주차 실행 모델/).fill(title);
-    await p.getByPlaceholder(/강의 슬라이드나 노트 내용을 붙여넣으세요/).fill(body);
-    await p.getByRole("button", { name: /텍스트 추출 및 개념 후보 탐색/ }).click();
-    await p.getByRole("button", { name: /개념 후보 검토하기/ }).click();
+    await p
+      .getByPlaceholder(/강의 슬라이드나 노트 내용을 붙여넣으세요/)
+      .fill(body);
+    await p
+      .getByRole("button", { name: /텍스트 추출 및 개념 후보 탐색/ })
+      .click();
     await p.getByRole("button", { name: /질문 초안 확인/ }).click();
   }
 
-  // Trigger concurrent IndexedDB + localStorage transaction writes from 2 tabs simultaneously!
   await Promise.all([
     pageA.getByRole("button", { name: /강의자료 및 개념 저장/ }).click(),
     pageB.getByRole("button", { name: /강의자료 및 개념 저장/ }).click(),
   ]);
 
-  await expect(pageA.getByText("영구 저장 완료")).toBeVisible();
-  await expect(pageB.getByText("영구 저장 완료")).toBeVisible();
+  await expect(pageA.getByText("저장 완료")).toBeVisible();
+  await expect(pageB.getByText("저장 완료")).toBeVisible();
 
-  // Reload to verify persistent workspace + IndexedDB has BOTH materials with zero lost update
   await pageA.reload();
   await expect(
     pageA.locator(".material-item").filter({ hasText: "분산합의 Raft 노트" }),
@@ -174,7 +175,8 @@ test("v3.5 E2E: 로컬 AI 설정 → 자료 등록·로컬 색인 → 평가 계
             {
               id: "LC-1",
               keyword: "체크포인트 스냅샷",
-              description: "각 super-step마다 그래프 상태를 스냅샷으로 저장함을 설명",
+              description:
+                "각 super-step마다 그래프 상태를 스냅샷으로 저장함을 설명",
               weight: 60,
               required: true,
               evidenceIds: ["chunk-e2e-1"],
@@ -323,7 +325,8 @@ test("v3.5 E2E: 로컬 AI 설정 → 자료 등록·로컬 색인 → 평가 계
           ],
           hasUnsupportedClaim: false,
           evidenceConflict: false,
-          hintForNextStep: "thread_id로 중단 지점을 이어가는 원리를 보충해 보세요.",
+          hintForNextStep:
+            "thread_id로 중단 지점을 이어가는 원리를 보충해 보세요.",
         },
         providerMetrics: {
           modelName: "qwen2.5:3b",
@@ -364,14 +367,15 @@ test("v3.5 E2E: 로컬 AI 설정 → 자료 등록·로컬 색인 → 평가 계
     });
   });
 
-  // 1. Guide page: verify Local AI settings, external API non-usage badge, and select model
-  await page.goto("/guide");
-  await expect(page.getByText("외부 유료 API 미사용", { exact: true })).toBeVisible();
+  // 1. Settings > AI tab: verify external API non-usage, Ollama connected, select Local AI & model
+  await page.goto("/settings?tab=ai");
+  await expect(
+    page.getByText("외부 유료 API 미사용", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Ollama 연결됨")).toBeVisible();
-  await expect(page.getByText("미설치 · hybrid_only 폴백")).toBeVisible();
-  await page
-    .getByLabel("로컬 평가 모델 (설치된 모델만 표시)")
-    .selectOption("qwen2.5:3b");
+  await expect(page.getByText(/Hybrid 검색으로 자동 동작/)).toBeVisible();
+  await page.getByLabel("로컬 평가 모델").selectOption("qwen2.5:3b");
+  await page.getByRole("radio", { name: /로컬 AI \(Ollama\)/ }).click();
 
   // 2. Upload text material & run Local RAG Index
   await page.goto("/workspace?tab=materials");
@@ -384,61 +388,54 @@ test("v3.5 E2E: 로컬 AI 설정 → 자료 등록·로컬 색인 → 평가 계
     .fill(
       "# Checkpointer 핵심 원리\nCheckpointer는 각 super-step 종료 시 그래프 상태 스냅샷을 저장합니다.\nthread_id를 이용해 중단된 대화를 정확히 복구하고 재개할 수 있습니다.",
     );
-  await page.getByRole("button", { name: /텍스트 추출 및 개념 후보 탐색/ }).click();
-  await page.getByRole("button", { name: /개념 후보 검토하기/ }).click();
+  await page
+    .getByRole("button", { name: /텍스트 추출 및 개념 후보 탐색/ })
+    .click();
   await page.getByRole("button", { name: /질문 초안 확인/ }).click();
   await page.getByRole("button", { name: /강의자료 및 개념 저장/ }).click();
-  await expect(page.getByText("영구 저장 완료")).toBeVisible();
+  await expect(page.getByText("저장 완료")).toBeVisible();
 
-  // Trigger Local Index on the saved material
   const materialCard = page
     .locator(".material-item")
     .filter({ hasText: "Checkpointer 아키텍처 노트" });
-  await expect(materialCard).toContainText("미색인");
+  await expect(materialCard).toContainText("학습 준비 전");
   await materialCard.getByRole("button", { name: "로컬 색인" }).click();
-  await expect(materialCard).toContainText(/색인 완료 \(1\/1 청크\)/);
+  await expect(materialCard).toContainText("학습 준비 완료");
 
   // 3. Draft -> Review -> Confirm Local AI Evaluation Contract
-  const contractSection = page.locator('section[aria-label="로컬 AI 평가 계약 구성"]');
-  await contractSection.getByRole("button", { name: /초안 생성 \(로컬 AI\)/ }).click();
+  const contractSection = page.locator(
+    'section[aria-label="로컬 AI 평가 계약 구성"]',
+  );
+  await contractSection
+    .getByRole("button", { name: /초안 생성 \(로컬 AI\)/ })
+    .click();
   await expect(
-    contractSection.getByText("미승인 초안 (확정 전 평가에 사용 불가)"),
+    contractSection.getByText(/미승인 초안/),
   ).toBeVisible();
   await expect(contractSection.getByText("가중치 합계: 100/100")).toBeVisible();
   await contractSection.getByRole("button", { name: /평가 계약 확정/ }).click();
   await expect(contractSection.getByText("확정됨 · v1")).toBeVisible();
-  await expect(
-    contractSection.getByText("사용자 검토 기준 · 공식/교수자 승인 아님").first(),
-  ).toBeVisible();
 
   // 4. Start session from confirmed contract & evaluate in Local AI mode
   await contractSection
     .getByRole("button", { name: /로컬 AI로 학습하기/ })
     .click();
-  await expect(page).toHaveURL(/\/session\//);
-
-  // Switch topbar mode to 로컬 AI
-  await page
-    .locator(".mode-switch")
-    .getByRole("button", { name: "로컬 AI" })
-    .click();
-  await expect(
-    page.getByText(/로컬 AI 모드 \(Ollama\)/),
-  ).toBeVisible();
-  await expect(
-    page.getByText(/사용자 검토 자료 계약 v1/),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/learn\/session\//);
+  // P0-01: Contract's exact questionText is displayed
+  await expect(page.locator(".v36-question-card")).toContainText(
+    "핵심 상태 저장 역할을 설명해 보세요",
+  );
 
   await page
     .getByRole("textbox", { name: "나의 설명" })
-    .fill("Checkpointer는 각 super-step 끝날 때 그래프 상태를 스냅샷으로 저장하는 구성요소입니다.");
+    .fill(
+      "Checkpointer는 각 super-step 끝날 때 그래프 상태를 스냅샷으로 저장하는 구성요소입니다.",
+    );
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
 
-  // Verify Local AI provenance, deterministic score (60/100 -> 6/10 RETRY), and real workflow events viewer
-  await expect(page.getByText("로컬 AI (Ollama · qwen2.5:3b)")).toBeVisible();
-  await expect(page.getByText("Hybrid (Reranker 미사용)")).toBeVisible();
+  await expect(page.getByText("로컬 AI · qwen2.5:3b")).toBeVisible();
   await expect(
-    page.getByText(/사용자 검토 자료 계약 \(공식\/교수자 승인 아님\)/),
+    page.getByText(/내가 검토한 자료 기준 \(공식\/교수자 승인 아님\)/),
   ).toBeVisible();
 
   const wfPanel = page.locator(".workflow-events-panel");
@@ -449,16 +446,15 @@ test("v3.5 E2E: 로컬 AI 설정 → 자료 등록·로컬 색인 → 평가 계
 
   // 5. Verify History & Analytics isolate Local AI from Gemini Live and Mock
   await page.goto("/history");
-  await expect(page.getByRole("tab", { name: /로컬 AI 1/ })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /실제 AI 0/ })).toBeVisible();
-  await page.getByRole("tab", { name: /로컬 AI 1/ }).click();
+  await expect(page.getByRole("tab", { name: /로컬 AI \(1\)/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /실제 AI \(0\)/ })).toBeVisible();
+  await page.getByRole("tab", { name: /로컬 AI \(1\)/ }).click();
   await expect(page.getByText("로컬 AI 평가 (Ollama)").first()).toBeVisible();
 
   await page.goto("/analytics");
   await page.getByRole("tab", { name: /로컬 AI 1/ }).click();
   await expect(page.getByText("로컬 AI 기준").first()).toBeVisible();
 
-  // Zero calls to Gemini paid API!
   expect(geminiCalls).toBe(0);
 });
 
@@ -550,17 +546,17 @@ test("v3.5 E2E: Ollama 연결 실패 시 초안 보존·외부 API 미호출·�
     });
   });
 
-  // Default mode must remain Mock ("체험 모드")
-  await page.goto("/guide");
+  // Default mode must remain Mock
+  await page.goto("/settings?tab=ai");
   await expect(
-    page.locator(".mode-switch").getByRole("button", { name: "체험 모드" }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("radio", { name: /시연 체험 모드/ }),
+  ).toHaveAttribute("aria-checked", "true");
 
-  // GPU unavailable (N/A) degrades gracefully when monitor is opened
-  await page.getByRole("button", { name: "GPU · 시스템 모니터 열기" }).click();
+  // GPU unavailable (N/A) degrades gracefully in Developer Tools tab
+  await page.getByRole("tab", { name: /개발자 도구/ }).click();
   await expect(page.getByText("GPU 미감지 / N/A")).toBeVisible();
 
-  // Start self-check concept, pre-select a model in localStorage, switch to 로컬 AI, hit Ollama 503 -> preserve draft & fallback to SelfCheck!
+  // Select Local AI mode with pre-saved model, start ACID (static support -> calls /local/evaluate -> 503) -> preserves draft & 0 Gemini calls!
   await page.evaluate(() => {
     localStorage.setItem(
       "explain-it-local-ai-settings-v1",
@@ -573,29 +569,29 @@ test("v3.5 E2E: Ollama 연결 실패 시 초안 보존·외부 API 미호출·�
       }),
     );
   });
+  await page.getByRole("tab", { name: /AI 설정/ }).click();
+  await page.getByRole("radio", { name: /로컬 AI \(Ollama\)/ }).click();
 
   await page.goto("/learn");
-  await page.getByRole("tab", { name: /AI Agent 및 LangGraph/ }).click();
-  await page.getByRole("button", { name: /Reducer/ }).first().click();
-  await page.getByRole("button", { name: /이 여정 시작하기/ }).click();
-
   await page
-    .locator(".mode-switch")
-    .getByRole("button", { name: "로컬 AI" })
+    .locator(".v36-concept-card")
+    .filter({ hasText: "ACID 트랜잭션" })
+    .getByRole("button", { name: /학습 시작/ })
     .click();
 
   const myDraft =
-    "Reducer는 병렬 노드의 상태 업데이트 충돌을 막기 위해 병합 규칙을 정의하는 함수입니다.";
+    "원자성은 트랜잭션의 모든 연산이 전부 성공하거나 전부 취소되도록 보장하는 성질입니다.";
   await page.getByRole("textbox", { name: "나의 설명" }).fill(myDraft);
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
 
-  // Error shown, draft preserved, ZERO Gemini calls
-  await expect(page.locator(".global-error")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "나의 설명" })).toHaveValue(myDraft);
+  await expect(page.getByRole("alert")).toContainText(/로컬 Ollama 서버에 연결할 수 없습니다/);
+  await expect(page.getByRole("textbox", { name: "나의 설명" })).toHaveValue(
+    myDraft,
+  );
   expect(geminiCalls).toBe(0);
 
   // Fallback to 자기점검 preserves the draft and shows SelfCheckPanel
-  await page.getByRole("button", { name: "자기점검으로 전환" }).click();
+  await page.getByRole("button", { name: "자기점검으로 진행" }).click();
   await expect(page.getByText(myDraft)).toBeVisible();
   await expect(page.locator(".self-check-row").first()).toBeVisible();
 });
