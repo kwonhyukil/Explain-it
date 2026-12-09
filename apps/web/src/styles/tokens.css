@@ -1,0 +1,117 @@
+/* Explain-It v3.6 Competition Edition — Focus & Growth Design System Tokens */
+
+:root {
+  /* Brand & Accent */
+  --color-primary: #6757d9;
+  --color-primary-dark: #5140bd;
+  --color-primary-light: #f0edff;
+  --color-primary-ring: rgba(103, 87, 217, 0.28);
+  --color-accent: #a78bfa;
+
+  /* Neutrals */
+  --color-bg: #f7f8fc;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f8fafc;
+  --color-surface-hover: #f1f5f9;
+  --color-text-primary: #1e293b;
+  --color-text-secondary: #52607a; /* WCAG AA >= 6.0:1 on #F7F8FC and #FFFFFF */
+  --color-text-muted: #64748b; /* WCAG AA 4.58:1 on #FFFFFF */
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+
+  /* Semantic Status (always paired with icon + text) */
+  --color-success: #15803d;
+  --color-success-bg: #f0fdf4;
+  --color-success-border: #bbf7d0;
+  --color-warning: #b45309;
+  --color-warning-bg: #fffbeb;
+  --color-warning-border: #fde68a;
+  --color-error: #b91c1c;
+  --color-error-bg: #fef2f2;
+  --color-error-border: #fecaca;
+  --color-neutral: #64748b;
+  --color-neutral-bg: #f1f5f9;
+  --color-neutral-border: #cbd5e1;
+  --color-teal: #0f766e;
+  --color-teal-bg: #f0fdfa;
+  --color-teal-border: #99f6e4;
+
+  /* Typography */
+  --font-sans: "Pretendard Variable", "Pretendard", -apple-system,
+    BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic",
+    "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-hero: clamp(2rem, 3.6vw, 3rem);
+  --text-page-title: clamp(1.5rem, 2.5vw, 2rem);
+  --text-question: clamp(1.3rem, 2.2vw, 1.75rem);
+  --text-section: clamp(1.125rem, 1.5vw, 1.32rem);
+  --text-body: 0.975rem;
+  --text-small: 0.85rem;
+  --text-xs: 0.78rem;
+
+  /* Spacing (4px / 8px system) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radius */
+  --radius-sm: 8px;
+  --radius-btn: 12px;
+  --radius-card: 16px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  /* Subtle elevation (no heavy shadows) */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+
+  /* Layout */
+  --sidebar-width: 244px;
+  --sidebar-tablet-width: 76px;
+  --topbar-height: 60px;
+  --content-max: 1120px;
+  --focus-max: 780px;
+  --btn-min-height: 44px;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+}
+
+/* Large text accessibility mode */
+html[data-text-scale="large"] {
+  font-size: 112.5%;
+  --text-body: 1.06rem;
+  --text-small: 0.94rem;
+  --text-xs: 0.86rem;
+  --btn-min-height: 48px;
+}
+
+/* Reduced motion: respects both OS preference and explicit Settings toggle */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
