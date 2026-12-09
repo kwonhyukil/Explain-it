@@ -445,21 +445,39 @@ class LocalDocumentStore:
         self,
         active_embedding_model: str,
         active_preprocessing_version: str = PREPROCESSING_VERSION,
+        *,
+        active_embedding_digest: str | None = None,
+        active_embedding_dimension: int | None = None,
     ) -> list[str]:
-        """Marks READY documents STALE when active embedding model or preprocessing changed (RAG-05)."""
+        """Marks READY documents STALE when active embedding model, digest, dimension, or preprocessing changed (RAG-05 / P1-04)."""
         now = self._now()
         with self._lock:
             cur = self._conn.cursor()
             rows = cur.execute(
                 """
-                SELECT document_id FROM documents
+                SELECT document_id, embedding_model, embedding_model_digest,
+                       embedding_dimension, preprocessing_version
+                FROM documents
                 WHERE index_status = 'READY'
                   AND embedding_model IS NOT NULL
-                  AND (embedding_model != ? OR preprocessing_version != ?)
                 """,
-                (active_embedding_model, active_preprocessing_version),
             ).fetchall()
-            stale_ids = [str(r["document_id"]) for r in rows]
+            stale_ids: list[str] = []
+            for r in rows:
+                model_mismatch = str(r["embedding_model"]) != active_embedding_model
+                prep_mismatch = str(r["preprocessing_version"] or "") != active_preprocessing_version
+                digest_mismatch = bool(
+                    active_embedding_digest
+                    and r["embedding_model_digest"]
+                    and str(r["embedding_model_digest"]) != active_embedding_digest
+                )
+                dim_mismatch = bool(
+                    active_embedding_dimension is not None
+                    and r["embedding_dimension"] is not None
+                    and int(r["embedding_dimension"]) != active_embedding_dimension
+                )
+                if model_mismatch or prep_mismatch or digest_mismatch or dim_mismatch:
+                    stale_ids.append(str(r["document_id"]))
             if stale_ids:
                 cur.executemany(
                     "UPDATE documents SET index_status = 'STALE', updated_at = ? WHERE document_id = ?",

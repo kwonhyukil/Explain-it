@@ -74,6 +74,32 @@ class OllamaProvider:
         )
         self._external_client = http_client
         self._timeout_seconds = timeout_seconds
+        self._digest_cache: dict[str, tuple[float, str | None]] = {}
+
+    async def resolve_model_digest(self, model_name: str) -> str | None:
+        """Best-effort lookup of installed Ollama model digest from `/api/tags` (P1-03 & P1-04)."""
+        key = model_name.strip()
+        if not key:
+            return None
+        now = time.monotonic()
+        cached = self._digest_cache.get(key)
+        if cached is not None and (now - cached[0]) < 30.0:
+            return cached[1]
+        try:
+            models = await self.list_installed_models()
+        except Exception:
+            return None
+        digest: str | None = None
+        for entry in models:
+            name = str(entry.get("name", ""))
+            model = str(entry.get("model", ""))
+            if name == key or model == key or (":" not in key and name == f"{key}:latest"):
+                raw_digest = entry.get("digest")
+                if isinstance(raw_digest, str) and raw_digest.strip():
+                    digest = raw_digest.strip()
+                break
+        self._digest_cache[key] = (now, digest)
+        return digest
 
     def _make_local_client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -386,10 +412,12 @@ class OllamaProvider:
 
         eval_count = data.get("eval_count")
         eval_duration = data.get("eval_duration")
+        resolved_model_name = str(data.get("model") or model)
+        model_digest = await self.resolve_model_digest(resolved_model_name)
         metrics = ProviderMetrics(
             provider="ollama",
-            model_name=str(data.get("model") or model),
-            model_digest=None,
+            model_name=resolved_model_name,
+            model_digest=model_digest,
             total_duration_ms=ns_to_ms(data.get("total_duration")) or wall_ms,
             load_duration_ms=ns_to_ms(data.get("load_duration")),
             eval_duration_ms=ns_to_ms(eval_duration),

@@ -19,6 +19,7 @@ from app.evaluation.candidate_validator import (
     CriterionContractView,
     validate_candidate_strict,
 )
+from app.evaluation.injection_guard import apply_injection_defense
 from app.evaluation.local_contracts import LocalContractStore, LocalEvaluationContract
 from app.monitoring.metrics import SystemMetricsTracker
 from app.providers.base import (
@@ -586,7 +587,7 @@ async def run_local_evaluation_workflow(
         )
         _check_cancelled(run)
 
-        # Stage 11: Strict Post-Response Cross-Validation (including delivered_evidence_ids!)
+        # Stage 11: Strict Post-Response Cross-Validation (including delivered_evidence_ids & P1-01 injection defense!)
         run.emit("validate_candidate", "running")
         approved_source_ids = {ev["id"] for ev in available_evidence}
         try:
@@ -601,7 +602,21 @@ async def run_local_evaluation_workflow(
             run.emit("validate_candidate", "failed", summary=msg)
             metrics_tracker.record_failure("validate_candidate", "CANDIDATE_INVALID", msg)
             raise
-        run.emit("validate_candidate", "completed", summary="항목·근거 교차검증 통과")
+
+        validated, injection_check = apply_injection_defense(
+            answer=payload.answer,
+            candidate=validated,
+            criteria=criteria_views,
+        )
+        if injection_check.escalate_to_hold:
+            hold_forced_reason = injection_check.hold_reason
+            run.emit(
+                "validate_candidate",
+                "completed",
+                summary="평가 지시 문구 감지 · 자동 통과 차단(보류 전환)",
+            )
+        else:
+            run.emit("validate_candidate", "completed", summary="항목·근거 교차검증 통과")
 
         # Stage 12–13: Handover to Deterministic PolicyEngine
         run.emit("apply_policy_handover", "completed", summary="검증된 후보를 PolicyEngine으로 전달")
@@ -625,7 +640,7 @@ async def run_local_evaluation_workflow(
         return LocalEvaluateOutput(
             run_id=run.run_id,
             candidate=validated,
-            hold_forced_reason=None,
+            hold_forced_reason=hold_forced_reason,
             retrieval_mode=retrieval_mode,
             contract_source=contract_source,
             contract_id=resolved_contract_id,

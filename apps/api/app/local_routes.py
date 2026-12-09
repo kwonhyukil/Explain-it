@@ -266,9 +266,11 @@ def create_local_router(
         if not payload.skip_embeddings and embed_model:
             try:
                 embed_svc = services.get_embedding_service()
+                embed_digest = await embed_svc.provider.resolve_model_digest(embed_model)
                 batch_res = await embed_svc.embed_chunks(
                     doc_chunks,
                     model=embed_model,
+                    model_digest=embed_digest,
                     keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
                 )
                 embeddings = batch_res.records
@@ -315,8 +317,16 @@ def create_local_router(
     async def list_indexed_materials(
         request: Request,
         subject_id: str | None = None,
+        active_embedding_model: str | None = None,
     ) -> dict[str, Any]:
         _guard_local(request)
+        if active_embedding_model and active_embedding_model.strip():
+            model_key = active_embedding_model.strip()
+            digest = await services.get_ollama_provider().resolve_model_digest(model_key)
+            services.doc_store.mark_stale_if_model_changed(
+                model_key,
+                active_embedding_digest=digest,
+            )
         docs = services.doc_store.list_documents(subject_id=subject_id)
         return {"documents": [d.model_dump() for d in docs]}
 

@@ -138,15 +138,40 @@ async def run_hybrid_retrieval(
         if active_embeddings:
             try:
                 expected_dim = active_embeddings[0].embedding_dimension
-                q_vec = await embedding_service.embed_query(
-                    query,
-                    model=embedding_model,
-                    expected_dimension=expected_dim,
-                )
-                vec_results = vector_search(q_vec, active_embeddings, top_k=vector_top_k)
-                vector_used = True
+                # P1-04: Verify model digest consistency if provider can resolve current digest
+                current_digest: str | None = None
+                resolve_fn = getattr(embedding_service.provider, "resolve_model_digest", None)
+                if callable(resolve_fn):
+                    current_digest = await resolve_fn(embedding_model)
+                stored_digests = {
+                    e.embedding_model_digest
+                    for e in active_embeddings
+                    if e.embedding_model_digest
+                }
+                if current_digest and stored_digests and current_digest not in stored_digests:
+                    store.mark_stale_if_model_changed(
+                        embedding_model,
+                        PREPROCESSING_VERSION,
+                        active_embedding_digest=current_digest,
+                    )
+                    vec_error = "임베딩 모델 버전(digest)이 변경되어 재색인이 필요합니다."
+                else:
+                    q_vec = await embedding_service.embed_query(
+                        query,
+                        model=embedding_model,
+                        expected_dimension=expected_dim,
+                    )
+                    vec_results = vector_search(q_vec, active_embeddings, top_k=vector_top_k)
+                    vector_used = True
             except Exception as exc:
-                vec_error = str(exc)
+                err_text = str(exc)
+                if "EMBED_DIMENSION_MISMATCH" in err_text or "차원이 일치하지 않습니다" in err_text:
+                    store.mark_stale_if_model_changed(
+                        embedding_model,
+                        PREPROCESSING_VERSION,
+                        active_embedding_dimension=-1,
+                    )
+                vec_error = err_text
         timings["vector_ms"] = round((time.perf_counter() - t1) * 1000.0, 2)
     vec_map = {r.chunk_id: r for r in vec_results}
 

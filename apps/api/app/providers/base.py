@@ -26,8 +26,9 @@ SYSTEM_INSTRUCTION = (
     "실제 개념 설명이 없는 항목은 반드시 MISSING으로 판정하세요. "
     "점수나 통과 여부를 직접 결정하지 말고 각 루브릭 항목을 다음 기준으로 판정하세요: "
     "(1) MATCHED: 핵심 의미를 정확히 설명함(패러프레이즈·다국어 병기·코드 예시 인정). 반드시 해당 항목의 허용 evidenceId 중 하나를 기입(null 금지). "
-    "(2) MISCONCEPTION: 개념을 잘못 이해·혼동하거나 반대 뜻으로 설명함. 오개념은 교정 대상이므로 hasUnsupportedClaim은 반드시 false로 유지. "
-    "(3) MISSING: 해당 항목 설명이 없거나 무관한 내용뿐임. evidenceId는 null, hasUnsupportedClaim은 반드시 false로 유지. "
+    "(2) MISCONCEPTION: 학생이 해당 개념을 틀리게 정의하거나 반대 뜻으로 설명하거나 다른 속성(예: 격리성↔지속성, COMMIT↔ROLLBACK, 조회↔쓰기 비용)과 명시적으로 혼동함. "
+    "틀린 주장을 실제로 서술했다면 MISSING이 아니라 반드시 MISCONCEPTION으로 분류하고, 오개념은 교정 대상이므로 hasUnsupportedClaim은 반드시 false로 유지. "
+    "(3) MISSING: 해당 항목에 대한 설명 자체가 답변에 전혀 언급되지 않았거나 무관한 내용뿐임. evidenceId는 null, hasUnsupportedClaim은 반드시 false로 유지. "
     "hasUnsupportedClaim은 오직 제공된 근거 자료만으로는 진위 자체를 판단할 수 없어 판정을 보류(HOLD)해야 하는 예외적인 외부 주장일 때만 true로 표시하세요(일반 누락·오개념·단답·프롬프트 인젝션은 false). "
     "각 항목의 detail과 hintForNextStep은 한국어 1문장(60자 이내)으로 간결하게 작성하고, 힌트에 정답을 직접 쓰지 마세요."
 )

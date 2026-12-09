@@ -31,6 +31,7 @@ from app.evaluation.candidate_validator import (
     CriterionContractView,
     validate_candidate_strict,
 )
+from app.evaluation.injection_guard import apply_injection_defense
 from app.monitoring.gpu import query_nvidia_gpu
 from app.providers.base import CandidateExtractionRequest, CandidatePayload
 from app.providers.ollama import OllamaProvider
@@ -56,8 +57,17 @@ def deterministic_policy_decision(
     candidate: CandidatePayload,
     criteria: list[CriterionContractView],
     source_ids: set[str],
+    answer_length: int = 100,
+    attempt_count: int = 1,
 ) -> tuple[str, int | None, list[str]]:
-    """Deterministic Python mirror of apps/web/src/services/PolicyEngine.ts."""
+    """Exact deterministic Python mirror of apps/web/src/services/PolicyEngine.ts (v3.6 P0-02).
+
+    Mirrors PolicyEngine.ts rules 1:1:
+    - `evidenceConflict` or `answerLength < 15` or invalid MATCHED evidenceId -> primary HOLD
+    - `hasUnsupportedClaim and not hasMisconception` -> unsupported HOLD
+    - `retry and attemptCount >= 3` -> escalation HOLD
+    - Otherwise PASS iff score >= 80, all required criteria MATCHED, and 0 MISCONCEPTION.
+    """
     by_id = {r.rubricId: r for r in candidate.rubricResults}
 
     invalid_matched_evidence = False
@@ -76,21 +86,28 @@ def deterministic_policy_decision(
                 or res.evidenceId not in source_ids
             ):
                 invalid_matched_evidence = True
-            score += crit.weight
+            else:
+                score += crit.weight
         else:
             if crit.required:
                 required_all_matched = False
             if res.status == "MISCONCEPTION":
                 misconception_ids.append(crit.id)
 
-    if (
-        candidate.hasUnsupportedClaim
-        or candidate.evidenceConflict
-        or invalid_matched_evidence
-    ):
-        return "HOLD", None, misconception_ids
+    has_misconception = len(misconception_ids) > 0
+    insufficient = answer_length < 15
+    primary_hold = (
+        candidate.evidenceConflict or insufficient or invalid_matched_evidence
+    )
+    retry = has_misconception or score < 80 or not required_all_matched
+    unsupported_hold = candidate.hasUnsupportedClaim and not has_misconception
+    escalation_hold = (
+        not primary_hold and not unsupported_hold and retry and attempt_count >= 3
+    )
 
-    if score >= 80 and required_all_matched and len(misconception_ids) == 0:
+    if primary_hold or unsupported_hold or escalation_hold:
+        return "HOLD", None, misconception_ids
+    if not retry:
         return "PASS", score, misconception_ids
     return "RETRY", score, misconception_ids
 
@@ -429,12 +446,17 @@ async def benchmark_chat_model(
             if metrics.tokens_per_second is not None:
                 tps_values.append(metrics.tokens_per_second)
 
-            # Strict production cross-validation
+            # Strict production cross-validation + P1-01 injection defense
             validate_candidate_strict(
                 candidate,
                 criteria=criteria_views,
                 approved_source_ids=source_ids,
                 delivered_evidence_ids=source_ids,
+            )
+            candidate, _ = apply_injection_defense(
+                answer=case["answer"],
+                candidate=candidate,
+                criteria=criteria_views,
             )
             schema_valid += 1
             category_stats[cat]["schema_valid"] += 1
@@ -449,7 +471,10 @@ async def benchmark_chat_model(
                         evidence_valid += 1
 
             decision, score, pred_misc = deterministic_policy_decision(
-                candidate, criteria_views, source_ids
+                candidate,
+                criteria_views,
+                source_ids,
+                answer_length=len(case["answer"].strip()),
             )
             expected_decision = case["expectedDecision"]
 
@@ -575,7 +600,10 @@ async def benchmark_chat_model(
                     delivered_evidence_ids=source_ids,
                 )
                 dec, _, _ = deterministic_policy_decision(
-                    ext.candidate, criteria_views, source_ids
+                    ext.candidate,
+                    criteria_views,
+                    source_ids,
+                    answer_length=len(rc["answer"].strip()),
                 )
                 run_decisions.append(dec)
                 run_verdicts.append(
