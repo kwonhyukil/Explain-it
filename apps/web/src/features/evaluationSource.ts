@@ -251,12 +251,26 @@ export function areAttemptsScoreComparable(
     return false;
   }
 
-  // CT-07 (Spec 5.2): Never directly compare scores across different models, providers, or contract versions!
+  // CT-07 & P1-03: Never directly compare scores across different models, digests, providers, contracts, or policy versions!
   if (srcA === "live_user" || srcA === "local_ai_user") {
     if ((before.provider ?? "") !== (after.provider ?? "")) return false;
     if ((before.modelName ?? "") !== (after.modelName ?? "")) return false;
+    if (
+      before.modelDigest &&
+      after.modelDigest &&
+      before.modelDigest !== after.modelDigest
+    ) {
+      return false;
+    }
     if ((before.contractId ?? "") !== (after.contractId ?? "")) return false;
     if ((before.contractVersion ?? 0) !== (after.contractVersion ?? 0)) {
+      return false;
+    }
+    if (
+      before.policyVersion &&
+      after.policyVersion &&
+      before.policyVersion !== after.policyVersion
+    ) {
       return false;
     }
   }

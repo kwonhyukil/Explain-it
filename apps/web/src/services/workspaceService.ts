@@ -1090,4 +1090,116 @@ export const workspaceService = {
     writeWorkspaceState(next);
     return next;
   },
+
+  // P1-05: Cross-tab Web Locks serialized async mutations for subjects, concepts, questions, and study plans!
+  async createSubjectLocked(input: {
+    name: string;
+    description?: string;
+    accent?: string;
+  }): Promise<{ state: WorkspaceState; subject: Subject }> {
+    return withWorkspaceLock(() => workspaceService.createSubject(input));
+  },
+
+  async updateSubjectLocked(
+    subjectId: string,
+    input: { name: string; description?: string },
+  ): Promise<WorkspaceState> {
+    return withWorkspaceLock(() =>
+      workspaceService.updateSubject(subjectId, input),
+    );
+  },
+
+  async createConceptLocked(input: {
+    subjectId: string;
+    unit?: string;
+    title: string;
+    description?: string;
+    definition?: string;
+    explainQuestion?: string;
+    quickQuestion?: string;
+    questionType?: QuestionType;
+    linkedMaterialIds?: string[];
+    linkedChunkIds?: string[];
+  }): Promise<{ state: WorkspaceState; concept: LearningConcept }> {
+    return withWorkspaceLock(() => workspaceService.createConcept(input));
+  },
+
+  async updateConceptLocked(
+    conceptId: string,
+    input: Partial<
+      Pick<
+        LearningConcept,
+        "title" | "unit" | "description" | "explainQuestion" | "quickQuestion"
+      >
+    >,
+  ): Promise<WorkspaceState> {
+    return withWorkspaceLock(() =>
+      workspaceService.updateConcept(conceptId, input),
+    );
+  },
+
+  async deleteConceptLocked(conceptId: string): Promise<WorkspaceState> {
+    return withWorkspaceLock(() => workspaceService.deleteConcept(conceptId));
+  },
+
+  async createCustomQuestionLocked(input: {
+    conceptId: string;
+    scope: RubricScope;
+    question: string;
+    questionType?: QuestionType;
+    criteria?: {
+      title: string;
+      description: string;
+      required: boolean;
+      evidenceIds?: string[];
+    }[];
+    evidenceIds?: string[];
+  }): Promise<{ state: WorkspaceState; question: LearningQuestion }> {
+    return withWorkspaceLock(() => workspaceService.createCustomQuestion(input));
+  },
+
+  async updateCustomQuestionLocked(
+    questionId: string,
+    input: {
+      question?: string;
+      scope?: RubricScope;
+      criteria?: {
+        id?: string;
+        title: string;
+        description: string;
+        required: boolean;
+        evidenceIds?: string[];
+      }[];
+    },
+  ): Promise<{ state: WorkspaceState; question: LearningQuestion }> {
+    return withWorkspaceLock(() =>
+      workspaceService.updateCustomQuestion(questionId, input),
+    );
+  },
+
+  async createStudyPlanLocked(input: {
+    title: string;
+    subjectId: string;
+    unitName?: string;
+    conceptIds: string[];
+    targetDate: string;
+    includeTargetDate?: boolean;
+    availableMinutesPerDay: number;
+    estimatedMinutesPerConcept?: number;
+  }): Promise<{ state: WorkspaceState; plan: StudyPlan }> {
+    return withWorkspaceLock(() => workspaceService.createStudyPlan(input));
+  },
+
+  async togglePlanConceptLocked(
+    planId: string,
+    conceptId: string,
+  ): Promise<WorkspaceState> {
+    return withWorkspaceLock(() =>
+      workspaceService.togglePlanConcept(planId, conceptId),
+    );
+  },
+
+  async deleteStudyPlanLocked(planId: string): Promise<WorkspaceState> {
+    return withWorkspaceLock(() => workspaceService.deleteStudyPlan(planId));
+  },
 };

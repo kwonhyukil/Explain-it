@@ -131,6 +131,15 @@ export const mockService: LearningService = {
       submit(session, answer, selfScore),
     );
   },
+  async submitSelfCheckAnswer(
+    sessionId: string,
+    answer: string,
+    selfScore: number | null,
+  ) {
+    return updateSession(sessionId, (session) =>
+      submit(session, answer, selfScore, undefined, { forceSelfCheck: true }),
+    );
+  },
   async updateSelfCheck(
     sessionId: string,
     attemptId: string,

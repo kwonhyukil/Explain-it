@@ -312,10 +312,13 @@ export interface SubmitProvenance {
   modelDigest?: string;
   contractId?: string;
   contractVersion?: number;
+  evaluatedQuestionText?: string;
+  evaluatedQuestionId?: string;
   evidenceSnapshotId?: string;
   policyVersion?: string;
   retrievalMode?: import("./types").RetrievalExecutionMode;
   evaluatedAt?: string;
+  forceSelfCheck?: boolean;
 }
 
 export function submit(
@@ -351,7 +354,7 @@ export function submit(
 
   // Phase 5: Self-explanation & Self-check flow for expanded curated concepts and user-authored concepts
   // unless a verified Local/Live AI evaluation was produced against a confirmed contract.
-  if (isSelfCheckSession(session) && !liveEvaluation) {
+  if ((isSelfCheckSession(session) || provenance?.forceSelfCheck) && !liveEvaluation) {
     const scope: RubricScope =
       step.rubricScope ??
       (learningMode === "quick_check"
@@ -490,21 +493,26 @@ export function submit(
 
   const flowEval = effectiveEvaluation ?? demoEvaluation!;
 
+  const effectiveQuestionId =
+    provenance?.evaluatedQuestionId ?? step.questionId;
+  const effectiveQuestionText =
+    provenance?.evaluatedQuestionText ?? step.question;
+
   const attempt: Attempt = {
     id: attemptId,
     conceptId: session.conceptId,
     stepIndex: session.stepIndex,
     round,
     phase: step.phase,
-    questionId: step.questionId,
-    rubricId: step.rubricId ?? flowEval.rubricId,
+    questionId: effectiveQuestionId,
+    rubricId: flowEval.rubricId ?? step.rubricId,
     rubricScope: scope,
     targetCriterionIds: step.targetCriterionIds,
-    question: step.question,
+    question: effectiveQuestionText,
     questionSnapshot: {
-      questionId: step.questionId,
-      questionText: step.question,
-      rubricId: step.rubricId ?? flowEval.rubricId,
+      questionId: effectiveQuestionId,
+      questionText: effectiveQuestionText,
+      rubricId: flowEval.rubricId ?? step.rubricId,
       rubricScope: scope,
       rubricVersion: flowEval.rubricVersion,
     },

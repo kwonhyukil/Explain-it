@@ -22,7 +22,7 @@ try {
   const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
   if (process.argv.includes("--check")) {
     const existing = fs.existsSync(outPath)
-      ? fs.readFileSync(outPath, "utf8")
+      ? fs.readFileSync(outPath, "utf8").replace(/\r\n/g, "\n")
       : "";
     if (existing !== serialized) {
       console.error(

@@ -400,7 +400,7 @@ function parseState(raw: string | null): DemoState | null {
         }
         return true;
       }
-      if (src === "live_user") {
+      if (src === "live_user" || src === "local_ai_user") {
         return (
           isValidEvalObject(attempt.userEvaluation ?? attempt.evaluation) &&
           (attempt.evaluation === null || isValidEvalObject(attempt.evaluation))

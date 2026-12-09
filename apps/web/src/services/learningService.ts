@@ -22,8 +22,11 @@ import { evaluateLive } from "./LiveAIService";
 import {
   evaluateWithLocalAI,
   getRunEvents,
+  isDocumentPendingServerDelete,
   listLocalContracts,
+  LocalAIError,
   readLocalAiSettings,
+  resolveMatchingLocalContract,
 } from "./LocalAIService";
 import { mockService } from "./mockService";
 
@@ -35,22 +38,51 @@ export interface LearningServiceHooks {
   onRunFinished?: (runId: string) => void;
 }
 
+export interface RetryIsolationScope {
+  evaluationSource?: "live_user" | "local_ai_user";
+  provider?: "gemini" | "ollama";
+  modelName?: string;
+  contractId?: string;
+  contractVersion?: number;
+}
+
 /**
  * Counts consecutive unresolved Live/Local AI RETRY attempts for the same concept & rubric scope
- * AFTER the latest PASS for that (conceptId, scope).
+ * AFTER the latest PASS for that (conceptId, scope) — P1-03: isolated by model & contract when provided!
  */
 export function countConsecutiveLiveRetries(
   sessions: LearningSession[],
   conceptId: string,
   targetScope: RubricScope,
+  isolation?: RetryIsolationScope,
 ): number {
   const liveAttempts = sessions
     .filter((s) => s.origin !== "sample" && s.conceptId === conceptId)
     .flatMap((s) => s.attempts)
-    .filter(
-      (a) =>
-        canUseForLiveAnalytics(a) && getRubricScope(a) === targetScope,
-    )
+    .filter((a) => {
+      if (!canUseForLiveAnalytics(a) || getRubricScope(a) !== targetScope) {
+        return false;
+      }
+      if (isolation?.evaluationSource && a.evaluationSource !== isolation.evaluationSource) {
+        return false;
+      }
+      if (isolation?.provider && (a.provider ?? "") !== isolation.provider) {
+        return false;
+      }
+      if (isolation?.modelName && (a.modelName ?? "") !== isolation.modelName) {
+        return false;
+      }
+      if (isolation?.contractId && (a.contractId ?? "") !== isolation.contractId) {
+        return false;
+      }
+      if (
+        typeof isolation?.contractVersion === "number" &&
+        (a.contractVersion ?? 0) !== isolation.contractVersion
+      ) {
+        return false;
+      }
+      return true;
+    })
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 
   let retriesSincePass = 0;
@@ -98,11 +130,6 @@ export function createLearningService(
           throw new Error("현재 답변을 제출할 수 없습니다.");
         }
         const settings = readLocalAiSettings();
-        const priorRetries = countConsecutiveLiveRetries(
-          state.sessions,
-          session.conceptId,
-          targetScope,
-        );
         const previousAttempt =
           step.phase === "REVISE" ? session.attempts.at(-1) : undefined;
         const previousEval = previousAttempt
@@ -130,12 +157,53 @@ export function createLearningService(
           const contracts = await listLocalContracts({
             conceptId: session.conceptId,
           });
-          confirmedContract =
-            contracts.find(
-              (c) =>
-                c.phase === step.phase && c.rubricScope === targetScope,
-            ) ?? contracts[0];
+          // P0-01: Strictly resolve matching contract (NEVER fall back to contracts[0]!)
+          const matched = resolveMatchingLocalContract(contracts, {
+            conceptId: session.conceptId,
+            phase: step.phase,
+            rubricScope: targetScope,
+            questionId: step.questionId,
+          });
+          if (!matched) {
+            throw new LocalAIError(
+              "NO_MATCHING_CONTRACT",
+              "현재 학습 단계와 질문에 일치하는 확정된 평가 계약이 없습니다. '내 학습자료'에서 이 단계의 평가 기준을 구성하거나 자기점검으로 학습해 주세요.",
+            );
+          }
+          const deletedRef = matched.documentVersions.find((ref) =>
+            isDocumentPendingServerDelete(ref.documentId),
+          );
+          if (deletedRef) {
+            throw new LocalAIError(
+              "DELETED_MATERIAL_PENDING_SYNC",
+              "삭제된 학습자료의 서버 색인 동기화가 완료되지 않아 로컬 AI 평가를 실행할 수 없습니다. '내 학습자료'에서 삭제 동기화를 완료해 주세요.",
+            );
+          }
+          confirmedContract = matched;
         }
+
+        const expectedContractId = confirmedContract
+          ? confirmedContract.contractId
+          : step.questionId
+            ? `static:${session.conceptId}:${step.questionId}`
+            : undefined;
+        const expectedContractVersion = confirmedContract
+          ? confirmedContract.version
+          : 1;
+
+        // P1-03: Separate consecutive retry counts by model & evaluation contract!
+        const priorRetries = countConsecutiveLiveRetries(
+          state.sessions,
+          session.conceptId,
+          targetScope,
+          {
+            evaluationSource: "local_ai_user",
+            provider: "ollama",
+            modelName: settings.selectedChatModel || undefined,
+            contractId: expectedContractId,
+            contractVersion: expectedContractVersion,
+          },
+        );
 
         const runId = generateStableId("run");
         const controller = new AbortController();
@@ -212,8 +280,11 @@ export function createLearningService(
               modelDigest: localRes.modelDigest,
               contractId: localRes.contractId,
               contractVersion: localRes.contractVersion,
+              evaluatedQuestionText:
+                localRes.questionText ?? confirmedContract?.questionText,
+              evaluatedQuestionId: confirmedContract?.questionId ?? step.questionId,
               evidenceSnapshotId: localRes.evidenceSnapshotId,
-              policyVersion: "policy-v3.5",
+              policyVersion: "policy-v3.6",
               retrievalMode: localRes.retrievalMode,
               evaluatedAt: new Date().toISOString(),
             },
@@ -253,6 +324,10 @@ export function createLearningService(
         state.sessions,
         session.conceptId,
         targetScope,
+        {
+          evaluationSource: "live_user",
+          provider: "gemini",
+        },
       );
 
       const previousAttempt =
@@ -304,7 +379,7 @@ export function createLearningService(
         {
           evaluationSource: "live_user",
           provider: "gemini",
-          policyVersion: "policy-v3.5",
+          policyVersion: "policy-v3.6",
           evaluatedAt: new Date().toISOString(),
         },
       );

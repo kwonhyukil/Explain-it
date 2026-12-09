@@ -750,6 +750,11 @@ export interface LearningService {
     answer: string,
     selfScore: number | null,
   ): Promise<LearningSession>;
+  submitSelfCheckAnswer?(
+    sessionId: string,
+    answer: string,
+    selfScore: number | null,
+  ): Promise<LearningSession>;
   updateSelfCheck?(
     sessionId: string,
     attemptId: string,

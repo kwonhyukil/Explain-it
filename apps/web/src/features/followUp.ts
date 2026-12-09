@@ -3,7 +3,9 @@ import { getFlowEvaluation, isUngradedAttempt } from "./evaluationSource";
 
 export interface RevisionCoach {
   misconceptions: { code: string; title: string; reason: string }[];
-  missing: { code: string; title: string }[];
+  missing: { code: string; title: string; reason?: string }[];
+  primaryCriterionId: string;
+  primaryCriterionTitle: string;
   followUpQuestion: string;
   liveHint?: string;
   isReferenceOnly: boolean;
@@ -79,7 +81,7 @@ export function buildRevisionCoach(
     .map((j) => ({ code: j.code, title: j.title, reason: j.reason }));
   const missing = judgments
     .filter((j) => j.verdict === "MISSING")
-    .map((j) => ({ code: j.code, title: j.title }));
+    .map((j) => ({ code: j.code, title: j.title, reason: j.reason }));
 
   if (!misconceptions.length && !missing.length) return null;
 
@@ -94,6 +96,8 @@ export function buildRevisionCoach(
   return {
     misconceptions,
     missing,
+    primaryCriterionId: primary.code,
+    primaryCriterionTitle: primary.title,
     followUpQuestion,
     liveHint,
     isReferenceOnly: isUngradedAttempt(previousAttempt),

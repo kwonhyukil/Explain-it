@@ -15,7 +15,130 @@ import type {
 import { evaluatePolicy, type Candidate } from "./PolicyEngine";
 
 const LOCAL_SETTINGS_KEY = "explain-it-local-ai-settings-v1";
+const PENDING_INDEX_DELETES_KEY = "explain-it-pending-index-deletes-v1";
 const API_BASE = "/api/v1";
+
+export interface PendingIndexDelete {
+  documentId: string;
+  title?: string;
+  failedAt: string;
+  lastError: string;
+  attempts: number;
+}
+
+export interface ServerIndexDeleteResult {
+  ok: boolean;
+  status?: number;
+  error?: string;
+  offline?: boolean;
+}
+
+export function readPendingIndexDeletes(): PendingIndexDelete[] {
+  try {
+    const raw = localStorage.getItem(PENDING_INDEX_DELETES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is PendingIndexDelete =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as PendingIndexDelete).documentId === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function writePendingIndexDeletes(items: PendingIndexDelete[]): void {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(PENDING_INDEX_DELETES_KEY);
+      return;
+    }
+    localStorage.setItem(PENDING_INDEX_DELETES_KEY, JSON.stringify(items));
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+export function recordPendingIndexDelete(
+  documentId: string,
+  error: string,
+  title?: string,
+): PendingIndexDelete[] {
+  const existing = readPendingIndexDeletes();
+  const now = new Date().toISOString();
+  const idx = existing.findIndex((item) => item.documentId === documentId);
+  if (idx >= 0) {
+    existing[idx] = {
+      ...existing[idx],
+      title: title ?? existing[idx].title,
+      failedAt: now,
+      lastError: error,
+      attempts: existing[idx].attempts + 1,
+    };
+  } else {
+    existing.unshift({
+      documentId,
+      title,
+      failedAt: now,
+      lastError: error,
+      attempts: 1,
+    });
+  }
+  writePendingIndexDeletes(existing);
+  return existing;
+}
+
+export function clearPendingIndexDelete(documentId: string): PendingIndexDelete[] {
+  const next = readPendingIndexDeletes().filter(
+    (item) => item.documentId !== documentId,
+  );
+  writePendingIndexDeletes(next);
+  return next;
+}
+
+export function isDocumentPendingServerDelete(documentId: string): boolean {
+  return readPendingIndexDeletes().some((item) => item.documentId === documentId);
+}
+
+/**
+ * P0-01: Strictly matches a confirmed local evaluation contract to the active step.
+ * NEVER falls back to `contracts[0]` across different concepts, scopes, or incompatible phases!
+ */
+export function resolveMatchingLocalContract(
+  contracts: LocalEvaluationContract[],
+  target: {
+    conceptId: string;
+    phase: Phase;
+    rubricScope: RubricScope;
+    questionId?: string;
+  },
+): LocalEvaluationContract | null {
+  const matching = contracts.filter((c) => {
+    if (c.conceptId !== target.conceptId) return false;
+    if (c.rubricScope !== target.rubricScope) return false;
+    const phaseCompatible =
+      c.phase === target.phase ||
+      (target.phase === "REVISE" &&
+        c.phase === "EXPLAIN" &&
+        target.rubricScope === "full_explanation");
+    return phaseCompatible;
+  });
+  if (matching.length === 0) return null;
+
+  // Sort latest version first
+  const sorted = [...matching].sort(
+    (a, b) =>
+      b.version - a.version || b.createdAt.localeCompare(a.createdAt),
+  );
+  if (target.questionId) {
+    const exactQ = sorted.find((c) => c.questionId === target.questionId);
+    if (exactQ) return exactQ;
+  }
+  return sorted[0] ?? null;
+}
 
 export interface LocalAiSettings {
   selectedChatModel: string;
@@ -241,8 +364,14 @@ export async function getSystemGpuTelemetry(
 export async function listIndexedMaterials(
   subjectId?: string,
   fetchImpl: typeof fetch = fetch,
+  activeEmbeddingModel?: string,
 ): Promise<ServerMaterialIndexStatus[]> {
-  const query = subjectId ? `?subject_id=${encodeURIComponent(subjectId)}` : "";
+  const params = new URLSearchParams();
+  if (subjectId) params.set("subject_id", subjectId);
+  if (activeEmbeddingModel) {
+    params.set("active_embedding_model", activeEmbeddingModel);
+  }
+  const query = params.toString() ? `?${params.toString()}` : "";
   const res = await fetchImpl(`${API_BASE}/materials/index-list${query}`);
   if (!res.ok) return [];
   const data = (await res.json()) as { documents?: ServerMaterialIndexStatus[] };
@@ -301,14 +430,58 @@ export async function indexMaterialOnServer(
 export async function deleteMaterialIndexOnServer(
   documentId: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+): Promise<ServerIndexDeleteResult> {
   try {
-    await fetchImpl(`${API_BASE}/materials/${encodeURIComponent(documentId)}/index`, {
-      method: "DELETE",
-    });
-  } catch {
-    // Local API may be offline in pure-frontend Mock mode; do not block browser material deletion
+    const res = await fetchImpl(
+      `${API_BASE}/materials/${encodeURIComponent(documentId)}/index`,
+      {
+        method: "DELETE",
+      },
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      const err = extractApiError(
+        body,
+        `서버 색인 삭제 동기화에 실패했습니다 (HTTP ${res.status}).`,
+      );
+      return { ok: false, status: res.status, error: err.message };
+    }
+    clearPendingIndexDelete(documentId);
+    return { ok: true, status: res.status };
+  } catch (err) {
+    return {
+      ok: false,
+      offline: true,
+      error:
+        err instanceof Error
+          ? err.message
+          : "로컬 서버에 연결할 수 없어 색인 삭제가 보류되었습니다.",
+    };
   }
+}
+
+export async function retryPendingIndexDeletes(
+  fetchImpl: typeof fetch = fetch,
+): Promise<{
+  syncedIds: string[];
+  remaining: PendingIndexDelete[];
+}> {
+  const pending = readPendingIndexDeletes();
+  if (pending.length === 0) return { syncedIds: [], remaining: [] };
+  const syncedIds: string[] = [];
+  for (const item of pending) {
+    const res = await deleteMaterialIndexOnServer(item.documentId, fetchImpl);
+    if (res.ok) {
+      syncedIds.push(item.documentId);
+    } else {
+      recordPendingIndexDelete(
+        item.documentId,
+        res.error ?? "서버 삭제 동기화 실패",
+        item.title,
+      );
+    }
+  }
+  return { syncedIds, remaining: readPendingIndexDeletes() };
 }
 
 export async function draftLocalContract(
@@ -458,6 +631,7 @@ export interface LocalEvaluateResult {
   contractSource: "static_db" | "user_reviewed_material";
   contractId: string;
   contractVersion?: number;
+  questionText?: string;
   evidenceSnapshotId: string;
   modelName: string;
   modelDigest?: string;
@@ -505,6 +679,16 @@ export async function evaluateWithLocalAI(input: {
 
   let requestBody: Record<string, unknown>;
   if (input.confirmedContract) {
+    // P0-03: Block using any material whose server delete sync is still pending!
+    const deletedRef = input.confirmedContract.documentVersions.find((ref) =>
+      isDocumentPendingServerDelete(ref.documentId),
+    );
+    if (deletedRef) {
+      throw new LocalAIError(
+        "DELETED_MATERIAL_PENDING_SYNC",
+        "삭제된 학습자료의 서버 동기화가 완료되지 않아 이 평가 계약을 사용할 수 없습니다. '내 학습자료'에서 삭제 동기화를 먼저 완료해 주세요.",
+      );
+    }
     requestBody = {
       run_id: runId,
       model_name: input.modelName,
@@ -617,6 +801,10 @@ export async function evaluateWithLocalAI(input: {
     contractId: String(body.contractId ?? ""),
     contractVersion:
       typeof body.contractVersion === "number" ? body.contractVersion : undefined,
+    questionText:
+      typeof body.questionText === "string"
+        ? body.questionText
+        : input.confirmedContract?.questionText,
     evidenceSnapshotId: String(body.evidenceSnapshotId ?? ""),
     modelName: String(body.providerMetrics?.modelName ?? input.modelName),
     modelDigest: body.providerMetrics?.modelDigest ?? undefined,

@@ -561,13 +561,24 @@ export function buildTodayStudyRecommendations(
     const c = resolveConcept(rec.conceptId, ws);
     results.push({
       id: `review-${rec.conceptId}-${rec.source}`,
-      kind: rec.source === "live" ? "live_review" : "mock_review",
-      basisLabel: rec.source === "live" ? "실제 AI 기준" : "체험용 복습",
+      kind:
+        rec.source === "live" || rec.source === "local_ai"
+          ? "live_review"
+          : "mock_review",
+      basisLabel:
+        rec.source === "live"
+          ? "실제 AI 기준"
+          : rec.source === "local_ai"
+            ? "로컬 AI 기준"
+            : "체험용 복습",
       conceptId: rec.conceptId,
       conceptTitle: c.title,
       subjectName: c.course,
       reasonText: rec.reasonText,
-      priority: rec.source === "live" ? rec.priority + 20 : rec.priority - 20,
+      priority:
+        rec.source === "live" || rec.source === "local_ai"
+          ? rec.priority + 20
+          : rec.priority - 20,
       review: rec,
       scenarioId: rec.scenarioId,
     });
