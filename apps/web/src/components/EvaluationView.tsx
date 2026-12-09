@@ -15,7 +15,9 @@ import {
 } from "../features/speech";
 import type { Attempt, Verdict } from "../types";
 import { Icon } from "./Icon";
-import { Badge, verdictName } from "./UiPrimitives";
+import { CriterionFeedback } from "./learning/CriterionFeedback";
+import { DiagnosisSummary } from "./learning/DiagnosisSummary";
+import { Badge } from "./UiPrimitives";
 
 const highlightMarker: Record<Verdict, string> = {
   MATCH: "✓ ",
@@ -29,45 +31,34 @@ export function EvaluationView({
   attempt,
   before,
   revisionCount = 1,
+  hideBeforeAfter = false,
 }: {
   conceptId: string;
   attempt: Attempt;
   before?: Attempt;
   revisionCount?: number;
+  hideBeforeAfter?: boolean;
 }) {
   const source = getAttemptSource(attempt);
   const isLocalAi = source === "local_ai_user";
   const live = source === "live_user" || isLocalAi;
-  const retrievalModeLabel =
-    attempt.retrievalMode === "hybrid_reranked"
-      ? "Hybrid + Rerank"
-      : attempt.retrievalMode === "hybrid_only"
-        ? "Hybrid (Reranker 미사용)"
-        : attempt.retrievalMode === "keyword_only"
-          ? "키워드 검색 (BM25)"
-          : attempt.retrievalMode === "local_keyword"
-            ? "로컬 키워드 검색"
-            : attempt.retrievalMode === "retrieval_failed"
-              ? "검색 실패 (보류)"
-              : null;
   const isUserMaterialContract = Boolean(
     attempt.contractId?.startsWith("local-contract-"),
   );
   const isUngradedFreeInput = isUngradedAttempt(attempt);
   const effectiveEval = getEffectiveEvaluation(attempt);
   const referenceEval = getDemoReferenceEvaluation(attempt);
-  // Display effective evaluation if verified/demo-sample; otherwise display reference demo evaluation clearly separated.
   const e = effectiveEval ?? referenceEval;
 
   const firstPriorityIssue =
     e?.judgments.find(
       (j) => j.verdict === "MISCONCEPTION" || j.verdict === "HOLD",
     )?.code ?? null;
-  const [open, setOpen] = useState<string | null>(firstPriorityIssue);
+  const [openCode, setOpenCode] = useState<string | null>(firstPriorityIssue);
   const [speaking, setSpeaking] = useState(false);
 
   useEffect(() => {
-    setOpen(firstPriorityIssue);
+    setOpenCode(firstPriorityIssue);
     stopSpeaking();
     setSpeaking(false);
   }, [attempt.id, firstPriorityIssue]);
@@ -77,17 +68,16 @@ export function EvaluationView({
   if (!e) {
     return (
       <div className="evaluation">
-        <section className="surface ungraded-user-card" role="status">
-          <div className="surface-head">
+        <section className="v36-card" role="status">
+          <div className="v36-card-head">
             <div>
               <span className="eyebrow">내 답변 · 미평가</span>
-              <h2>작성한 답변을 안전하게 보관 중이에요</h2>
+              <h2>작성한 설명을 안전하게 보관 중이에요</h2>
             </div>
             <Badge tone="slate">미검증 · 실제 평가 없음</Badge>
           </div>
-          <p className="ungraded-copy">
-            이 답변에 연결된 평가 결과가 없어 실제 점수나 오개념으로 계산하지
-            않습니다.
+          <p className="v36-subcopy" style={{ marginBottom: "14px" }}>
+            이 답변에 연결된 평가 결과가 없어 점수나 오개념으로 계산하지 않아요.
           </p>
           <p className="answer-copy">{attempt.answer}</p>
         </section>
@@ -96,62 +86,65 @@ export function EvaluationView({
   }
 
   const canSpeak = supportsSpeechSynthesis();
-  const counts = { MATCH: 0, MISSING: 0, MISCONCEPTION: 0, HOLD: 0 };
-  e.judgments.forEach((j) => counts[j.verdict]++);
-
   const matchedItems = e.judgments.filter((j) => j.verdict === "MATCH");
   const misconceptionItems = e.judgments.filter(
     (j) => j.verdict === "MISCONCEPTION",
   );
   const missingItems = e.judgments.filter((j) => j.verdict === "MISSING");
+  const holdItems = e.judgments.filter((j) => j.verdict === "HOLD");
 
   const maxTotal = e.maxScore ?? 10;
   const scorePercent = getEvaluationScorePercent(e);
-
   const mood = e.passed === null ? "hold" : e.passed ? "pass" : "revise";
   const gap =
     isUngradedFreeInput || scorePercent === null || attempt.selfScore === null
       ? null
       : attempt.selfScore - scorePercent;
 
-  const statusBadge =
-    isUngradedFreeInput
-      ? source === "legacy_unverified"
-        ? { label: "출처 미상 · 미검증", tone: "slate" }
-        : { label: "미검증 · 자유 입력", tone: "slate" }
-      : e.passed === null
-        ? { label: "판정 보류", tone: "slate" }
-        : misconceptionItems.length > 0
-          ? { label: "오개념 발견", tone: "amber" }
-          : e.passed
-            ? { label: "이해 완료", tone: "green" }
-            : { label: "보충 필요", tone: "amber" };
+  const statusBadge = isUngradedFreeInput
+    ? source === "legacy_unverified"
+      ? { label: "출처 미상 · 미검증", tone: "slate" }
+      : { label: "자유 입력 · 미평가", tone: "slate" }
+    : e.passed === null
+      ? { label: "판정 보류", tone: "slate" }
+      : misconceptionItems.length > 0
+        ? { label: "다르게 이해한 개념 있음", tone: "red" }
+        : e.passed
+          ? { label: "이해 확인", tone: "green" }
+          : { label: "보완 필요", tone: "amber" };
 
+  // Section 14.6: Honest verdict copy based strictly on PolicyEngine decision
   const bannerHeadline =
     mood === "pass"
-      ? "설명이 명확해졌어요"
+      ? "핵심 개념을 충분히 설명했어요."
       : mood === "hold"
-        ? "판정을 보류합니다"
-        : "다시 설명해 볼까요?";
+        ? "현재 자료만으로는 정확하게 판단하기 어려워요."
+        : "조금 더 생각해 볼 부분이 있어요.";
 
   const constructiveFeedback = (() => {
-    if (mood === "hold") return e.summary;
+    if (mood === "hold") {
+      return (
+        e.holdReason ||
+        e.summary ||
+        "근거가 충분하지 않거나 확인이 필요해 판정을 보류했어요."
+      );
+    }
     const parts: string[] = [];
     if (matchedItems.length > 0) {
       parts.push(
-        `'${matchedItems[0].title}'${matchedItems.length > 1 ? ` 등 ${matchedItems.length}개 핵심 항목` : ""}은 잘 짚었습니다.`,
+        `'${matchedItems[0].title}'${matchedItems.length > 1 ? ` 등 ${matchedItems.length}개 개념` : ""}은 정확하게 설명했어요.`,
       );
     }
     if (misconceptionItems.length > 0) {
       parts.push(
-        `다만 '${misconceptionItems[0].title}' 개념을 다른 뜻과 혼동한 부분이 있어 근거를 확인하고 바로잡아 보세요.`,
+        `'${misconceptionItems[0].title}' 부분은 원래 의미와 조금 다르게 이해한 내용이 보여서 근거를 확인하고 바로잡아 보면 좋아요.`,
       );
     } else if (missingItems.length > 0) {
       parts.push(
-        `다만 '${missingItems[0].title}'${missingItems.length > 1 ? ` 외 ${missingItems.length - 1}개` : ""} 설명이 빠져 있어 보충해 보세요.`,
+        `'${missingItems[0].title}'${missingItems.length > 1 ? ` 외 ${missingItems.length - 1}개` : ""} 내용을 덧붙이면 설명이 훨씬 완성돼요.`,
       );
     } else if (mood === "pass") {
-      parts.push("핵심 개념을 빠짐없이 정확하게 설명했어요.");
+      parts.push("핵심 개념을 빠짐없이 자신의 말로 잘 정리했어요.");
     }
     return parts.join(" ") || e.summary;
   })();
@@ -163,12 +156,12 @@ export function EvaluationView({
       return;
     }
     const scoreText = isUngradedFreeInput
-      ? "자유 입력 답변은 체험 모드에서 채점되지 않고 그대로 저장되었습니다."
+      ? "자유 입력 답변은 체험 모드에서 채점되지 않고 보관되었습니다."
       : e.total === null
-        ? "점수는 보류되었습니다."
+        ? "근거 확인이 필요해 점수가 보류되었습니다."
         : `진단 점수는 ${maxTotal}점 만점에 ${e.total}점입니다.`;
     const ok = speakKorean(
-      `${bannerHeadline}. ${constructiveFeedback} ${scoreText}`,
+      `${bannerHeadline} ${constructiveFeedback} ${scoreText}`,
       () => setSpeaking(false),
     );
     setSpeaking(ok);
@@ -178,93 +171,114 @@ export function EvaluationView({
     ? attempt.evaluatedAnswer || attempt.answer
     : attempt.demoSampleAnswer || attempt.evaluatedAnswer || attempt.answer;
 
+  const provenanceText = isLocalAi
+    ? isUserMaterialContract
+      ? "로컬 AI 진단 · 내가 검토한 자료 기준 (공식/교수자 승인 아님)"
+      : "로컬 AI 진단 · 로컬 승인 근거 기준"
+    : live
+      ? "실제 AI 진단 · 승인 개념 근거 기준"
+      : isUngradedFreeInput
+        ? "참고용 시연 예시 진단 · 내 자유 입력의 평가가 아니에요"
+        : "시연 예시 답변 진단 (체험 모드)";
+
   return (
-    <div className="evaluation">
+    <div className="evaluation" style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
       {isUngradedFreeInput && (
-        <section className="surface ungraded-user-card" role="status">
-          <div className="surface-head">
+        <section className="v36-card" role="status">
+          <div className="v36-card-head" style={{ marginBottom: "10px" }}>
             <div>
               <span className="eyebrow">
                 {source === "legacy_unverified"
                   ? "이전 기록 · 출처 미상"
-                  : "내 자유 입력 · 미검증"}
+                  : "내 자유 입력 · 미평가"}
               </span>
-              <h2>작성한 답변을 안전하게 저장했어요</h2>
+              <h3>작성한 설명을 안전하게 저장했어요</h3>
             </div>
             <Badge tone="slate">미검증 · 실제 평가 없음</Badge>
           </div>
-          <p className="ungraded-copy">
-            체험 모드에서는 직접 작성한 자유 입력의 의미를 AI가 채점하지 않아요.
-            내 답변의 점수·오개념 개수·실제 이해도 통계 및 취약 개념 추천에는
-            반영되지 않으며, 아래에는{" "}
-            <strong>참고용 시연 예시 진단</strong>이 별도로 제공됩니다.
+          <p className="v36-subcopy" style={{ marginTop: 0 }}>
+            체험 모드에서는 직접 쓴 자유 입력을 AI가 채점하지 않아요. 내 통계나
+            복습 추천에는 반영되지 않으며, 아래에 참고용 시연 진단 화면을 함께
+            보여드려요.
           </p>
-          <details className="user-answer-details">
+          <details className="user-answer-details" style={{ marginTop: "10px" }}>
             <summary>내가 작성한 답변 보기</summary>
             <p className="answer-copy">{attempt.answer}</p>
           </details>
         </section>
       )}
 
-      <div className={`result-banner ${mood}`}>
-        <span className="result-icon">
-          <Icon
-            name={
-              mood === "pass" ? "check" : mood === "hold" ? "info" : "alert"
-            }
-            size={27}
-          />
-        </span>
-        <div>
-          <div className="result-banner-tags">
+      {/* Top Honest Diagnosis Summary Banner */}
+      <section className={`v36-diagnosis-banner ${mood}`} aria-label="진단 요약">
+        <div style={{ flex: 1, minWidth: "240px" }}>
+          <div className="v36-inline-actions">
             <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>
             {isLocalAi && (
               <Badge tone="teal">
-                로컬 AI (Ollama{attempt.modelName ? ` · ${attempt.modelName}` : ""})
+                로컬 AI{attempt.modelName ? ` · ${attempt.modelName}` : ""}
               </Badge>
             )}
-            {isLocalAi && retrievalModeLabel && (
-              <Badge tone="slate">{retrievalModeLabel}</Badge>
-            )}
-            <small>
-              {isLocalAi
-                ? isUserMaterialContract
-                  ? "로컬 AI가 내 답변에서 추출한 진단 · 사용자 검토 자료 계약 (공식/교수자 승인 아님)"
-                  : "로컬 AI가 내 답변에서 추출한 진단 · 로컬 승인 근거 기준"
-                : live
-                  ? "실제 AI가 내 답변에서 추출한 진단 · 시연용 근거 카드 기준"
-                  : isUngradedFreeInput
-                    ? "참고용 · 사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"
-                    : "사전 등록된 예시 답변의 시연 진단 · 내 입력의 평가가 아닙니다"}
+            <small style={{ fontSize: "12.5px", color: "var(--color-text-secondary)" }}>
+              {provenanceText}
             </small>
           </div>
           <h2>{bannerHeadline}</h2>
-          <p>{constructiveFeedback}</p>
-          {e.summary !== constructiveFeedback && (
-            <p className="result-sub-summary">{e.summary}</p>
-          )}
+          <p style={{ margin: "6px 0 0", color: "var(--color-text-secondary)", fontSize: "14.5px", lineHeight: 1.6 }}>
+            {constructiveFeedback}
+          </p>
           {e.decision === "HOLD" && (
-            <p role="alert">
-              근거 부족/충돌로 판정이 보류되었습니다. {e.holdReason}
-            </p>
-          )}
-          {live && e.decision === "RETRY" && e.hintForNextStep && (
-            <p>
-              <strong>다음 학습 행동:</strong> {e.hintForNextStep}
-            </p>
-          )}
-          {canSpeak && (
-            <button
-              type="button"
-              className={`tts-btn result-tts ${speaking ? "active" : ""}`}
-              onClick={toggleSpeakSummary}
+            <p
+              role="alert"
+              style={{
+                margin: "10px 0 0",
+                fontSize: "13.5px",
+                color: "var(--color-text-primary)",
+                fontWeight: 600,
+              }}
             >
-              <Icon name={speaking ? "volumeOff" : "volume"} size={15} />
-              {speaking ? "읽기 멈춤" : "진단 결과 듣기"}
-            </button>
+              보류 안내: 근거가 부족하거나 충돌하여 점수와 통과 여부를 확정하지
+              않았어요.{e.holdReason ? ` (${e.holdReason})` : ""}
+            </p>
           )}
+          <div className="v36-diagnosis-counts">
+            <Badge tone="green" icon="check">
+              이해 {matchedItems.length}
+            </Badge>
+            <Badge tone={misconceptionItems.length > 0 ? "red" : "slate"} icon="xCircle">
+              다르게 이해 {misconceptionItems.length}
+            </Badge>
+            <Badge tone={missingItems.length > 0 ? "amber" : "slate"} icon="alert">
+              빠진 개념 {missingItems.length}
+            </Badge>
+            {holdItems.length > 0 && (
+              <Badge tone="slate" icon="info">
+                판정 보류 {holdItems.length}
+              </Badge>
+            )}
+            {canSpeak && (
+              <button
+                type="button"
+                className={`tts-btn ${speaking ? "active" : ""}`}
+                onClick={toggleSpeakSummary}
+              >
+                <Icon name={speaking ? "volumeOff" : "volume"} size={14} />
+                {speaking ? "읽기 멈춤" : "결과 듣기"}
+              </button>
+            )}
+          </div>
         </div>
-        <div className="result-number">
+
+        <div
+          className="result-number"
+          style={{
+            minWidth: "108px",
+            padding: "14px 18px",
+            borderRadius: "14px",
+            background: "var(--color-surface)",
+            border: "1px solid var(--color-border)",
+            textAlign: "center",
+          }}
+        >
           {e.total === null ? (
             <>
               <strong>—</strong>
@@ -287,73 +301,19 @@ export function EvaluationView({
             </>
           )}
         </div>
-      </div>
+      </section>
 
-      <div className="concept-breakdown" aria-label="이해 항목과 부족 항목 요약">
-        <div className="breakdown-col match">
-          <strong>
-            <Icon name="check" size={15} /> 정확하게 설명한 개념 (
-            {matchedItems.length})
-          </strong>
-          {matchedItems.length ? (
-            <ul>
-              {matchedItems.map((j) => (
-                <li key={j.code}>{j.title}</li>
-              ))}
-            </ul>
-          ) : (
-            <p>확인된 일치 항목이 아직 없어요.</p>
-          )}
-        </div>
-        <div className="breakdown-col misconception">
-          <strong>
-            <Icon name="alert" size={15} /> 잘못 이해한 개념 (
-            {misconceptionItems.length})
-          </strong>
-          {misconceptionItems.length ? (
-            <ul>
-              {misconceptionItems.map((j) => (
-                <li key={j.code}>
-                  <button
-                    type="button"
-                    className="breakdown-jump"
-                    onClick={() => setOpen(j.code)}
-                  >
-                    {j.title}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>발견된 오개념이 없어요.</p>
-          )}
-        </div>
-        <div className="breakdown-col missing">
-          <strong>
-            <Icon name="info" size={15} /> 설명에서 빠진 개념 (
-            {missingItems.length})
-          </strong>
-          {missingItems.length ? (
-            <ul>
-              {missingItems.map((j) => (
-                <li key={j.code}>
-                  <button
-                    type="button"
-                    className="breakdown-jump"
-                    onClick={() => setOpen(j.code)}
-                  >
-                    {j.title}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>누락된 핵심 개념이 없어요.</p>
-          )}
-        </div>
-      </div>
+      {/* 3-Block Visual Breakdown (A: Match / B: Misconception / C: Missing) */}
+      <DiagnosisSummary
+        matchedItems={matchedItems}
+        misconceptionItems={misconceptionItems}
+        missingItems={missingItems}
+        holdItems={holdItems}
+        onSelectCriterion={(code) => setOpenCode(code)}
+      />
 
-      {before && attempt.phase === "REVISE" && (
+      {/* Revision Before/After inline comparison */}
+      {!hideBeforeAfter && before && attempt.phase === "REVISE" && (
         <BeforeAfter
           conceptId={conceptId}
           before={before}
@@ -362,14 +322,17 @@ export function EvaluationView({
         />
       )}
 
+      {/* Answer Sentence Highlights + Self-Assessment Comparison */}
       <div className="comparison">
-        <section className="surface">
-          <div className="surface-head">
+        <section className="v36-card">
+          <div className="v36-card-head" style={{ marginBottom: "14px" }}>
             <div>
               <span className="eyebrow">
-                {live ? "내 답변 확인" : "참고 예시 확인"}
+                {live ? "내 설명 문장 분석" : "참고 예시 문장 분석"}
               </span>
-              <h2>{live ? "진단 대상 내 답변" : "진단 대상 예시 답변"}</h2>
+              <h3 style={{ fontSize: "17px", marginTop: "2px" }}>
+                {live ? "내가 작성한 설명" : "진단 대상 예시 답변"}
+              </h3>
             </div>
             <Badge
               tone={
@@ -377,17 +340,21 @@ export function EvaluationView({
               }
             >
               {live && attempt.usedSampleAnswer
-                ? "예시 참고 기록 · 독립 성취 제외"
+                ? "예시 참고 · 독립 성취 제외"
                 : attempt.assisted
-                  ? "힌트 사용"
-                  : "도움 없이 작성"}
+                  ? "힌트 참고"
+                  : "독립 작성"}
             </Badge>
           </div>
           <p className="answer-copy">
             {buildHighlightSegments(displayAnswerSource, e.judgments).map(
               (seg) => {
                 if (seg.judgments.length === 0 || !seg.primaryVerdict) {
-                  return <span key={`plain-${seg.start}-${seg.end}`}>{seg.text}</span>;
+                  return (
+                    <span key={`plain-${seg.start}-${seg.end}`}>
+                      {seg.text}
+                    </span>
+                  );
                 }
                 const primary = seg.judgments[0];
                 const allTitles = seg.judgments.map((j) => j.title).join(", ");
@@ -398,7 +365,7 @@ export function EvaluationView({
                     type="button"
                     className={`sentence-highlight ${seg.primaryVerdict.toLowerCase()}`}
                     title={allTitles}
-                    onClick={() => setOpen(primary.code)}
+                    onClick={() => setOpenCode(primary.code)}
                     aria-label={`${allTitles} 근거 보기`}
                   >
                     <em className="highlight-tag" aria-hidden="true">
@@ -411,42 +378,30 @@ export function EvaluationView({
               },
             )}
           </p>
-          {missingItems.map((j) => (
-            <div className="missing-note" key={j.code}>
-              누락 · {j.title}: {j.reason}
-            </div>
-          ))}
-          {isUngradedFreeInput && (
-            <div className="caution">
-              위 문장은 사전 등록된 예시 답변입니다. 내가 작성한 답변은 위
-              '내 자유 입력' 카드에 별도로 보존됩니다.
-            </div>
-          )}
           <small className="keyword-note">
-            {isLocalAi
-              ? `로컬 AI(Ollama${attempt.modelName ? ` · ${attempt.modelName}` : ""}) 후보 추출 결과를 서버 스키마 검증과 결정론적 PolicyEngine으로 판정했습니다.`
-              : live
-                ? "실제 AI 진단의 근거 ID와 형식을 검증했습니다."
-                : "표시된 문장(✓ 맞음 · ✕ 오개념)을 누르면 아래 근거가 펼쳐집니다."}
+            표시된 문장(✓ 이해 · ✕ 다르게 이해 · ? 보류)을 누르면 아래 근거가
+            바로 열려요.
           </small>
         </section>
 
-        <section className="surface">
-          <div className="surface-head">
+        <section className="v36-card">
+          <div className="v36-card-head" style={{ marginBottom: "14px" }}>
             <div>
-              <span className="eyebrow">예상과 실제 비교</span>
-              <h2>생각과 진단의 차이</h2>
+              <span className="eyebrow">이해 감각 확인</span>
+              <h3 style={{ fontSize: "17px", marginTop: "2px" }}>
+                예상한 이해도와 진단 비교
+              </h3>
             </div>
           </div>
           <div className="gap-values">
             <span>
-              <small>예상한 이해도</small>
+              <small>내가 예상한 이해도</small>
               <strong>
-                {attempt.selfScore === null ? "미입력" : `${attempt.selfScore}%`}
+                {attempt.selfScore === null ? "미선택" : `${attempt.selfScore}%`}
               </strong>
             </span>
             <span>
-              <small>{isUngradedFreeInput ? "참고 예시 점수" : "진단 점수"}</small>
+              <small>{isUngradedFreeInput ? "참고 예시 점수" : "진단 결과"}</small>
               <strong>
                 {scorePercent === null ? "보류" : `${scorePercent}%`}
               </strong>
@@ -454,124 +409,41 @@ export function EvaluationView({
           </div>
           <div className="gap-note">
             {isUngradedFreeInput
-              ? "자유 입력 답변은 체험 모드에서 미평가 상태이므로 실제 메타인지 격차를 산정하지 않습니다."
+              ? "체험 모드의 자유 입력은 실제 채점되지 않아 격차를 계산하지 않아요."
               : gap === null
-                ? "판정 보류 또는 자기평가 미입력으로 격차를 계산하지 않습니다."
+                ? "판정이 보류되었거나 자기평가를 선택하지 않아 격차를 계산하지 않아요."
                 : gap === 0
-                  ? "예상과 진단 점수가 정확히 일치합니다!"
+                  ? "예상한 이해도와 진단 결과가 정확히 일치해요."
                   : Math.abs(gap) <= 15
-                    ? `격차가 ${Math.abs(gap)}%p로 예상과 실제 이해도가 잘 맞았습니다.`
+                    ? `차이가 ${Math.abs(gap)}%p로 자신의 이해 상태를 잘 파악하고 있어요.`
                     : gap > 0
-                      ? `예상보다 ${gap}%p 낮았습니다. 근거를 다시 살펴보세요.`
-                      : `예상보다 ${Math.abs(gap)}%p 높았습니다.`}
+                      ? `예상보다 ${gap}%p 낮았어요. 빠진 부분이나 오개념을 확인해 보세요.`
+                      : `예상보다 ${Math.abs(gap)}%p 더 정확하게 설명했어요.`}
           </div>
         </section>
       </div>
 
-      <section className="surface">
-        <div className="surface-head">
+      {/* Expandable Criterion-by-Criterion Evidence */}
+      <section className="v36-card" aria-label="항목별 근거 확인">
+        <div className="v36-card-head">
           <div>
-            <span className="eyebrow">채점 기준별 확인 · 상세 근거</span>
-            <h2>항목별 상세 진단</h2>
+            <span className="eyebrow">평가 기준 · 자료 근거</span>
+            <h3>항목별 상세 진단 및 근거</h3>
           </div>
-          <Badge tone="slate">
-            일치 {counts.MATCH} · 누락 {counts.MISSING} · 오개념{" "}
-            {counts.MISCONCEPTION}
-            {counts.HOLD > 0 ? ` · 보류 ${counts.HOLD}` : ""}
-          </Badge>
+          <Badge tone="slate">기준 {e.rubricVersion}</Badge>
         </div>
-        <div className="judgments">
-          {e.judgments.map((j, index) => {
-            const itemMax = j.maxScore ?? 2;
-            return (
-              <div className="judgment" key={j.code}>
-                <button
-                  type="button"
-                  onClick={() => setOpen(open === j.code ? null : j.code)}
-                  aria-expanded={open === j.code}
-                >
-                  <span className="judgment-index">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <span className="judgment-name">
-                    <strong>{j.title}</strong>
-                    <small>{j.reason}</small>
-                    {j.evidence.length > 0 && (
-                      <small className="citation-badge">
-                        [근거: {j.evidence[0].locator}]
-                      </small>
-                    )}
-                  </span>
-                  <span className={`verdict ${j.verdict.toLowerCase()}`}>
-                    <Icon
-                      name={
-                        j.verdict === "MATCH"
-                          ? "check"
-                          : j.verdict === "HOLD"
-                            ? "info"
-                            : "alert"
-                      }
-                      size={14}
-                    />
-                    {verdictName[j.verdict]}
-                  </span>
-                  <b>{j.score === null ? "—" : `${j.score}/${itemMax}`}</b>
-                  <span className="judgment-toggle-label">
-                    {open === j.code ? "닫기" : "근거 보기"}
-                    <Icon
-                      name="chevron"
-                      size={16}
-                      className={open === j.code ? "rotated" : ""}
-                    />
-                  </span>
-                </button>
-                {open === j.code && (
-                  <div className="evidence">
-                    <p>{j.reason}</p>
-                    {j.evidence.length ? (
-                      j.evidence.map((srcItem) => (
-                        <blockquote key={srcItem.id}>
-                          <small>
-                            <Icon name="book" size={14} /> {srcItem.source} ·{" "}
-                            {srcItem.locator}
-                          </small>
-                          <span>“{srcItem.quote}”</span>
-                          {srcItem.sourceUrl ? (
-                            <a
-                              href={srcItem.sourceUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              출처 URL
-                            </a>
-                          ) : (
-                            <small>시연용 개념 카드 근거</small>
-                          )}
-                          <em>
-                            {isLocalAi
-                              ? isUserMaterialContract
-                                ? "사용자 등록 강의자료 로컬 RAG 근거 · 공식/교수자 승인 기준 아님"
-                                : "로컬 서버 승인 근거 · PolicyEngine 결정론적 검증"
-                              : `${srcItem.kind === "verified" ? "확인된 자료" : "데모용 근거 예시"} · 실제 강의자료 원문 검증은 향후 적용 예정입니다.`}
-                          </em>
-                        </blockquote>
-                      ))
-                    ) : (
-                      <div className="no-evidence">
-                        <Icon name="info" size={15} /> 충분한 근거가 없어 판정을
-                        보류했습니다.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        <p className="rubric-foot">
-          <Icon name="shield" size={16} /> 적용 기준({e.rubricVersion}) · 통과
-          기준: 80%(8/{maxTotal}) 이상 · 필수 항목 충족 · 오개념 0건 · 근거 부족
-          시 점수 보류
+        <CriterionFeedback
+          judgments={e.judgments}
+          openCode={openCode}
+          onToggleOpen={(code) =>
+            setOpenCode((prev) => (prev === code ? null : code))
+          }
+          isLocalAi={isLocalAi}
+          isUserMaterialContract={isUserMaterialContract}
+        />
+        <p className="rubric-foot" style={{ marginTop: "14px" }}>
+          <Icon name="shield" size={15} /> 통과 기준: 80%(8/{maxTotal}) 이상 ·
+          필수 항목 충족 · 오개념 0건 · 근거 부족 시 판정 보류
         </p>
       </section>
     </div>
