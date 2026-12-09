@@ -1,37 +1,37 @@
 import type React from "react";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import type { LearningSession, Phase, Verdict } from "../types";
 
 export const verdictName: Record<Verdict, string> = {
-  MATCH: "일치",
-  MISSING: "누락",
-  MISCONCEPTION: "오개념",
+  MATCH: "이해한 내용",
+  MISSING: "빠진 내용",
+  MISCONCEPTION: "다르게 이해함",
   HOLD: "판정 보류",
 };
 
 export const phaseName: Record<Phase, string> = {
-  EXPLAIN: "자기설명",
-  REVISE: "자기 교정",
-  TRANSFER: "응용 검증",
+  EXPLAIN: "설명하기",
+  REVISE: "다시 설명하기",
+  TRANSFER: "응용 확인",
 };
 
 export const statusName: Record<LearningSession["status"], string> = {
-  WAITING_INPUT: "답변 작성 중",
-  SHOWING_RESULT: "진단 확인",
+  WAITING_INPUT: "설명 작성 중",
+  SHOWING_RESULT: "AI 진단 확인",
   REVIEW_REQUIRED: "판정 보류",
   COMPLETED: "학습 완료",
-  PAUSED: "중단됨",
+  PAUSED: "임시 저장됨",
 };
 
 export const learningStatusName: Record<
   NonNullable<LearningSession["learningStatus"]>,
   string
 > = {
-  NOT_STARTED: "미검증",
-  NEEDS_CORRECTION: "교정 필요",
-  EXPLANATION_PASSED: "독립 설명 통과",
-  REVISION_PASSED: "재설명 통과",
-  TRANSFER_PASSED: "응용 검증 통과",
+  NOT_STARTED: "학습 전",
+  NEEDS_CORRECTION: "다시 생각해 보기",
+  EXPLANATION_PASSED: "설명 완료",
+  REVISION_PASSED: "교정 확인",
+  TRANSFER_PASSED: "응용 완료",
   REVIEW_REQUIRED: "판정 보류",
 };
 
@@ -46,7 +46,7 @@ export const formatDate = (s: string) =>
 export function Label() {
   return (
     <span className="demo-label">
-      <Icon name="spark" size={13} /> 시연용 <span>가상 예시</span>
+      <Icon name="spark" size={13} /> 시연 모드
     </span>
   );
 }
@@ -54,11 +54,18 @@ export function Label() {
 export function Badge({
   children,
   tone = "violet",
+  icon,
 }: {
   children: React.ReactNode;
   tone?: string;
+  icon?: IconName;
 }) {
-  return <span className={`badge badge-${tone}`}>{children}</span>;
+  return (
+    <span className={`badge badge-${tone}`}>
+      {icon && <Icon name={icon} size={13} />}
+      {children}
+    </span>
+  );
 }
 
 export function Button({
@@ -66,14 +73,29 @@ export function Button({
   onClick,
   kind = "primary",
   disabled = false,
+  type = "button",
+  className = "",
+  ariaLabel,
+  title,
 }: {
   children: React.ReactNode;
   onClick?: () => void;
   kind?: "primary" | "secondary" | "ghost" | "danger";
   disabled?: boolean;
+  type?: "button" | "submit" | "reset";
+  className?: string;
+  ariaLabel?: string;
+  title?: string;
 }) {
   return (
-    <button className={`btn btn-${kind}`} onClick={onClick} disabled={disabled}>
+    <button
+      type={type}
+      className={`btn btn-${kind} ${className}`.trim()}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      title={title}
+    >
       {children}
     </button>
   );
@@ -85,7 +107,7 @@ export function Heading({
   detail,
   action,
 }: {
-  eyebrow: string;
+  eyebrow?: string;
   title: string;
   detail?: string;
   action?: React.ReactNode;
@@ -93,11 +115,11 @@ export function Heading({
   return (
     <div className="heading">
       <div>
-        <span className="eyebrow">{eyebrow}</span>
+        {eyebrow && <span className="eyebrow">{eyebrow}</span>}
         <h1>{title}</h1>
         {detail && <p>{detail}</p>}
       </div>
-      {action}
+      {action && <div className="heading-action">{action}</div>}
     </div>
   );
 }
@@ -106,19 +128,44 @@ export function Empty({
   title,
   detail,
   action,
+  icon = "layers",
 }: {
   title: string;
   detail: string;
   action?: React.ReactNode;
+  icon?: IconName;
 }) {
   return (
     <div className="empty">
-      <span>
-        <Icon name="layers" size={26} />
+      <span className="empty-icon">
+        <Icon name={icon} size={26} />
       </span>
       <h3>{title}</h3>
       <p>{detail}</p>
       {action}
+    </div>
+  );
+}
+
+export function ErrorState({
+  title,
+  detail,
+  actions,
+}: {
+  title: string;
+  detail: string;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="error-state-box" role="alert">
+      <div className="error-state-head">
+        <Icon name="alert" size={18} />
+        <div>
+          <strong>{title}</strong>
+          <p>{detail}</p>
+        </div>
+      </div>
+      {actions && <div className="error-state-actions">{actions}</div>}
     </div>
   );
 }

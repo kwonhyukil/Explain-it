@@ -3,16 +3,24 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet } from "react-router";
 import type { AppOutletContext } from "./appContext";
 import { Icon } from "./components/Icon";
-import { Shell } from "./components/Shell";
+import { AppShell, isFocusModePath } from "./components/layout/AppShell";
 import {
+  applyReducedMotion,
   applyTextScale,
+  readReducedMotion,
   readTextScale,
+  saveReducedMotion,
   saveTextScale,
   type TextScale,
 } from "./features/accessibility";
 import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
-import { cancelWorkflowRun } from "./services/LocalAIService";
+import {
+  cancelWorkflowRun,
+  readPendingIndexDeletes,
+  retryPendingIndexDeletes,
+  type PendingIndexDelete,
+} from "./services/LocalAIService";
 import { recoverPendingMaterialOperations } from "./services/materialOperationService";
 import { mockService } from "./services/mockService";
 import { readWorkspaceState } from "./services/workspaceService";
@@ -26,6 +34,18 @@ import type {
   WorkspaceState,
 } from "./types";
 
+const AI_MODE_SESSION_KEY = "explain-it-ai-mode-v1";
+
+function readTabAiMode(): AiMode {
+  try {
+    const raw = sessionStorage.getItem(AI_MODE_SESSION_KEY);
+    if (raw === "local_ai" || raw === "live" || raw === "mock") return raw;
+  } catch {
+    // Fallback to mock when sessionStorage is unavailable
+  }
+  return "mock";
+}
+
 export default function App() {
   const path = usePath();
   const navigate = useAppNavigate();
@@ -37,21 +57,34 @@ export default function App() {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [aiMode, setAiModeState] = useState<AiMode>("mock");
+  const [aiMode, setAiModeState] = useState<AiMode>(() => readTabAiMode());
   const [modeSwitchNotice, setModeSwitchNotice] = useState("");
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   const [textScale, setTextScale] = useState<TextScale>(() => readTextScale());
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() =>
+    readReducedMotion(),
+  );
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
     readWorkspaceState(),
   );
+  const [pendingIndexDeletes, setPendingIndexDeletes] = useState<
+    PendingIndexDelete[]
+  >(() => readPendingIndexDeletes());
+
   const refreshWorkspace = () => setWorkspace(readWorkspaceState());
+  const refreshPendingIndexDeletes = () =>
+    setPendingIndexDeletes(readPendingIndexDeletes());
 
   useEffect(() => {
     applyTextScale(textScale);
   }, [textScale]);
+
+  useEffect(() => {
+    applyReducedMotion(reducedMotion);
+  }, [reducedMotion]);
 
   useEffect(() => {
     let active = true;
@@ -60,20 +93,30 @@ export default function App() {
         setWorkspace(readWorkspaceState());
       }
     });
+    if (readPendingIndexDeletes().length > 0) {
+      void retryPendingIndexDeletes().then((res) => {
+        if (active) setPendingIndexDeletes(res.remaining);
+      });
+    }
     return () => {
       active = false;
     };
   }, []);
 
   const setAiMode = (next: AiMode) => {
+    try {
+      sessionStorage.setItem(AI_MODE_SESSION_KEY, next);
+    } catch {
+      // Best-effort tab persistence
+    }
     setAiModeState((prev) => {
-      if (prev !== next && path.startsWith("/session/")) {
+      if (prev !== next && isFocusModePath(path)) {
         setModeSwitchNotice(
           next === "live"
-            ? "진행 중인 학습에서 '실제 AI (Gemini)' 모드로 전환했어요. 이전 체험·로컬 AI 기록과 다른 평가 출처 점수는 합산하거나 직접 비교하지 않습니다."
+            ? "외부 AI(Gemini) 모드로 전환했어요. 이전 기록과 다른 평가 출처의 점수는 합산하거나 직접 비교하지 않아요."
             : next === "local_ai"
-              ? "진행 중인 학습에서 '로컬 AI (Ollama)' 모드로 전환했어요. 내 PC 로컬 모델과 확정된 자료 근거로 분석하며, 다른 모델·출처 점수와 합산하지 않습니다."
-              : "진행 중인 학습에서 '체험 모드'로 전환했어요. 이후 제출은 시연용 예시 진단으로 안내되며 실제 이해도 통계에는 포함되지 않습니다.",
+              ? "로컬 AI(Ollama) 모드로 전환했어요. 내 PC 로컬 모델과 확정된 자료로 분석해요."
+              : "시연 체험 모드로 전환했어요. 실제 AI 평가와 분리되어 안내돼요.",
         );
       }
       return next;
@@ -84,6 +127,14 @@ export default function App() {
     setTextScale((prev) => {
       const next: TextScale = prev === "large" ? "normal" : "large";
       saveTextScale(next);
+      return next;
+    });
+  };
+
+  const toggleReducedMotion = () => {
+    setReducedMotion((prev) => {
+      const next = !prev;
+      saveReducedMotion(next);
       return next;
     });
   };
@@ -150,7 +201,7 @@ export default function App() {
         context,
       );
       await refresh();
-      navigate(`/session/${s.id}`);
+      navigate(`/learn/session/${s.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -209,7 +260,7 @@ export default function App() {
     try {
       if (kind === "submit") {
         if (aiMode === "mock") {
-          await new Promise((r) => setTimeout(r, 550));
+          await new Promise((r) => setTimeout(r, 420));
         }
         await learningService.submitAnswer(
           sessionId,
@@ -217,11 +268,9 @@ export default function App() {
           score === undefined ? null : score,
         );
       } else if (kind === "submit_self_check") {
-        await mockService.submitAnswer(
-          sessionId,
-          answer ?? "",
-          score === undefined ? null : score,
-        );
+        await (
+          mockService.submitSelfCheckAnswer ?? mockService.submitAnswer
+        )(sessionId, answer ?? "", score === undefined ? null : score);
       } else if (kind === "hint") {
         await mockService.requestHint(sessionId);
       } else if (kind === "continue") {
@@ -247,25 +296,30 @@ export default function App() {
   };
 
   useEffect(() => {
-    document.title = "Explain-It · AI 역설명 개념 학습";
+    document.title = "Explain-It · 읽었다고, 이해한 것은 아닙니다";
   }, []);
 
-  if (isPending || !state)
+  if (isPending || !state) {
     return (
       <div className="app-loading">
         <i />
         <strong>학습 공간을 준비하고 있어요</strong>
       </div>
     );
+  }
 
   const outletContext: AppOutletContext = {
     state,
     workspace,
     refreshWorkspace,
+    pendingIndexDeletes,
+    refreshPendingIndexDeletes,
     aiMode,
     setAiMode,
     textScale,
     toggleTextScale,
+    reducedMotion,
+    toggleReducedMotion,
     busy,
     activeRunId,
     workflowEvents,
@@ -284,25 +338,17 @@ export default function App() {
     action,
   };
 
+  const inFocus = isFocusModePath(path);
+
   return (
-    <Shell
-      path={path}
-      state={state}
-      aiMode={aiMode}
-      setAiMode={setAiMode}
-      textScale={textScale}
-      toggleTextScale={toggleTextScale}
-    >
-      {aiMode === "live" && (
-        <div className="live-notice" role="status">
-          실제 AI 모드 (Gemini): 작성한 답변이 서버를 통해 외부 AI로 전달됩니다.
-          개인정보는 입력하지 마세요.
-        </div>
-      )}
-      {aiMode === "local_ai" && (
-        <div className="local-ai-notice" role="status">
-          로컬 AI 모드 (Ollama): 작성한 답변과 색인된 자료 근거가 내 PC 로컬
-          서버(127.0.0.1)에서만 처리되며 외부 유료 AI API를 호출하지 않습니다.
+    <AppShell path={path} aiMode={aiMode}>
+      {!inFocus && aiMode === "live" && (
+        <div className="v36-notice-bar warning" role="status">
+          <Icon name="info" size={16} />
+          <span>
+            외부 AI(Gemini) 모드가 켜져 있어요. 답변이 외부 서버로 전달되니
+            개인정보는 입력하지 마세요.
+          </span>
         </div>
       )}
       {modeSwitchNotice && (
@@ -318,9 +364,9 @@ export default function App() {
           </button>
         </div>
       )}
-      {error && (
+      {error && !isFocusModePath(path) && (
         <div className="global-error" role="alert">
-          <Icon name="alert" size={17} /> {error}
+          <Icon name="alert" size={17} /> <span>{error}</span>
           {(aiMode === "live" || aiMode === "local_ai") && (
             <button
               type="button"
@@ -339,10 +385,10 @@ export default function App() {
               className="fallback-button"
               onClick={() => {
                 setError("");
-                navigate("/guide");
+                navigate("/settings?tab=ai");
               }}
             >
-              로컬 AI 설정
+              AI 설정 열기
             </button>
           )}
           <button
@@ -364,6 +410,6 @@ export default function App() {
       >
         <Outlet context={outletContext} />
       </Suspense>
-    </Shell>
+    </AppShell>
   );
 }

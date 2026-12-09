@@ -1,0 +1,30 @@
+import { Icon } from "../Icon";
+import { isNavActive, MAIN_NAV_ITEMS } from "./DesktopNavigation";
+
+export function MobileNavigation({
+  path,
+  onNavigate,
+}: {
+  path: string;
+  onNavigate: (href: string) => void;
+}) {
+  return (
+    <nav className="v36-mobile-nav" aria-label="모바일 하단 메뉴">
+      {MAIN_NAV_ITEMS.map((item) => {
+        const active = isNavActive(path, item);
+        return (
+          <button
+            key={item.href}
+            type="button"
+            className={`v36-mobile-nav-item ${active ? "active" : ""}`}
+            aria-current={active ? "page" : undefined}
+            onClick={() => onNavigate(item.href)}
+          >
+            <Icon name={item.icon} size={20} />
+            <span>{item.shortName}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

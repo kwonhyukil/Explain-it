@@ -1,6 +1,7 @@
 import { useOutletContext } from "react-router";
 import type { TextScale } from "./features/accessibility";
 import type { AiMode } from "./services/learningService";
+import type { PendingIndexDelete } from "./services/LocalAIService";
 import type {
   Attempt,
   DemoState,
@@ -16,6 +17,8 @@ export interface AppOutletContext {
   state: DemoState;
   workspace: WorkspaceState;
   refreshWorkspace: () => void;
+  pendingIndexDeletes: PendingIndexDelete[];
+  refreshPendingIndexDeletes: () => void;
   aiMode: AiMode;
   setAiMode: (mode: AiMode) => void;
   activeRunId: string | null;
@@ -23,6 +26,8 @@ export interface AppOutletContext {
   cancelActiveEvaluation: () => Promise<void>;
   textScale: TextScale;
   toggleTextScale: () => void;
+  reducedMotion: boolean;
+  toggleReducedMotion: () => void;
   busy: boolean;
   error: string;
   clearError: () => void;
