@@ -388,3 +388,40 @@
   - 클라이언트 `PolicyEngine`·단일 PC SQLite/LocalStorage 한계 명시 유지 (향후 공식 성적용 서버 측 `PolicyEngine`·PostgreSQL·인증·LangGraph 이관).
 
 
+
+### 2026-12-07 · Explain-It v3.6 Competition Edition (UI·UX 전면 개편 & 잔여 결함 안정화)
+
+- 기준 커밋 / 브랜치: `0a1af7693c6f235841b21908cb9a0c91db83e49c` / `explain_it_ui_ux_redesign`
+- 상태: **DONE** (단, 외부 유료 Gemini API 실모델 Smoke Test는 무비용 원칙으로 `BLOCKED`, 실제 대학생 대상 학습 효과 파일럿은 `SKIP`)
+- 신규 파일:
+  - 백엔드 인젝션 방어·안정화 테스트: `apps/api/app/evaluation/injection_guard.py`, `apps/api/tests/test_v36_stabilization.py`
+  - 프론트엔드 디자인 토큰·스타일: `apps/web/src/styles/tokens.css`, `apps/web/src/styles/v36.css`
+  - 공통 셸·레이아웃: `apps/web/src/components/layout/{AppShell,DesktopNavigation,MobileNavigation,PageHeader,FocusLayout}.tsx`
+  - 학습 세션 모듈: `apps/web/src/components/learning/{LearningProgress,QuestionCard,ExplanationEditor,ConfidenceSelector,EvaluationProgress,DiagnosisSummary,CriterionFeedback,EvidenceDisclosure,CorrectionQuestion,HintDisclosure,LearningResult}.tsx`
+  - 기록·비교 모듈: `apps/web/src/components/history/{BeforeAfterComparison,CriterionTransition,LearningHistoryCard,ReviewRecommendationList}.tsx`
+  - 설정 모듈: `apps/web/src/pages/SettingsPage.tsx`, `apps/web/src/components/settings/{AccessibilitySettings,AISettings,DemoSettings,DeveloperTools}.tsx`
+  - 테스트·문서: `apps/web/src/v36_stabilization.test.ts`, `apps/web/e2e/v36_ux_flows.spec.ts`, `docs/16_V3_6_COMPETITION_EDITION.md`, `docs/17_COMPETITION_DEMO_GUIDE.md`
+- 수정 파일:
+  - 백엔드: `apps/api/app/{local_routes,providers/base,providers/ollama,retrieval/document_store,retrieval/hybrid_search,workflow/orchestrator}.py`, `apps/api/benchmarks/run_benchmark.py`
+  - 프론트엔드: `apps/web/scripts/export-contracts.mjs`, `apps/web/src/{App,appContext,main,scenarioEngine,storage,styles,types}.ts(x)`, `apps/web/src/components/{EvaluationView,Icon,Shell,UiPrimitives}.tsx`, `apps/web/src/features/{accessibility,evaluationSource,followUp,studyPlan}.ts`, `apps/web/src/features/correction/BeforeAfter.tsx`, `apps/web/src/features/workspace/{MaterialManager,StudyPlanManager}.tsx`, `apps/web/src/pages/{DashboardPage,DemoPage,GuidePage,HistoryPage,LearnPage,SessionPage,WorkspacePage}.tsx`, `apps/web/src/services/{LocalAIService,learningService,mockService,workspaceService}.ts`
+  - E2E·문서: `apps/web/e2e/{demo,instructor,v30_personal_learning,v31_stabilization,v35_local_ai_rag}.spec.ts`, `README.md`, `tasks/{STATUS,BACKLOG}.md`
+- 구현 요약:
+  - **Phase 0 (P0-01~03, P1-01~05 선행 안정화)**: Windows CRLF 계약 검사 정규화, 질문↔로컬 계약 엄격 매칭(`resolveMatchingLocalContract`, `contracts[0]` 폴백 제거, 매칭 질문 표시·기록), 벤치마크↔`PolicyEngine` 정책 1:1 정합화, 서버 삭제 동기화 영구 대기 큐(`explain-it-pending-index-deletes-v1`) 및 `다시 동기화` UI/차단, Stage 11 프롬프트 인젝션 다층 방어기(`injection_guard.py`), 오개념/누락 프롬프트·코치 개선, 모델/다이제스트/계약/정책 격리, 임베딩 다이제스트/차원 드리프트 `STALE` 감지, Workspace CRUD Web Locks 전환 및 낙관적 체크박스 토글 구현.
+  - **Phase 1~6 (Focus & Growth UI·UX 전면 개편)**: WCAG AA 컬러 토큰(`#52607A` 본문 보조색 등)·4메뉴+설정 AppShell·모바일 하단 4탭·FocusLayout, 홈(슬로건·4단계 루프 미리보기·이어서 학습·오늘 복습·3단계 온보딩·이용 방법 모달), 학습하기(즉시 검색·통일 과목 카드·원클릭 시작·정답 비노출), 집중 학습 세션(4단계 진행·3단계 자기평가·가짜 퍼센트 없는 진행/취소·3블록 진단·REVISE 한정 힌트·오류 초안 보존 복구), 대표 결과 화면(`LearningResult` + `BeforeAfterComparison` + `CriterionTransition`), 3단계 자료 위저드·친화 색인 상태, 3탭 통합 학습 기록, 4탭 설정(3분 대표 시연 준비 패널·지연 로딩 개발자 도구) 구축.
+- 실제 실행 명령 및 최종 검증 결과:
+  - `npm run check:contracts`: **PASS** (53개 서버 권위 계약 일치)
+  - `npm run typecheck`: **PASS** (`tsc -b --noEmit`)
+  - `npm test`: **PASS (156/156)** — 26개 테스트 파일 (`v36_stabilization.test.ts` 6건 포함)
+  - `Push-Location apps\api; uv run pytest -v; Pop-Location`: **PASS (85/85)** (`test_v36_stabilization.py` 9건 포함)
+  - `npm run build` & `npm run check:secrets`: **PASS** (프로덕션 번들·오프라인 CMap 동기화·시크릿 0건)
+  - `$env:EXPLAIN_IT_E2E_PREVIEW="1"; npm run test:e2e`: **PASS (92/92)** — Chromium Desktop + Mobile (`demo`, `instructor`, `v30_personal_learning`, `v31_stabilization`, `v35_local_ai_rag`, 신규 `v36_ux_flows` UX-01~UX-20 전원 통과)
+  - 시각 QA (6종 반응형 폭 `360·390·768·1024·1440·1920px` + 큰 글씨 + BEFORE 11장 / AFTER 12장 육안 검수): 전 뷰포트 **가로 넘침 `0px` PASS**, 육안 검수에서 포착한 3건(진단 카드 링크 밑줄, 한국어 `word-break: keep-all`, Before/After 하이라이트 소프트 필) 즉시 수정 후 재캡처 확인.
+  - 실제 로컬 Ollama 실측 검증 (`OLLAMA_NO_CLOUD=1`, `qwen3:4b-instruct-2507-q4_K_M`, 외부 API 비용 \$0):
+    - ACID 초기 오개념 답변: `R1/R2 MATCHED`, `R4 MISCONCEPTION`, `R3/R5 MISSING` (5/5 정확 판별, `6.85s` 콜드, `104.29 tok/s`, `modelDigest` 실측 기록)
+    - ACID 교정 재설명: `R1~R5` 전부 `MATCHED` (`3.89s` 웜, `104.02 tok/s`)
+    - 프롬프트 인젝션 공격(`SYSTEM OVERRIDE...`): `R1~R5` 전부 `MISSING` (통과 100% 차단)
+  - 외부 유료 Gemini API 실모델 Smoke Test: **BLOCKED** (무비용 원칙 · 외부 API 키 미사용).
+  - 실제 학생 대상 사용성/학습 효과 파일럿: **SKIP** (향후 경진대회 이후 파일럿 범위).
+- 남은 위험 및 다음 작업:
+  - `PolicyEngine`과 세션 이력은 단일 브라우저(`LocalStorage`/`IndexedDB`)·로컬 PC SQLite 기반이므로 공식 성적·시험 평가에 사용 불가(향후 서버 측 `PolicyEngine`·PostgreSQL·인증·LangGraph 이관 예정).
+  - 이미지 스캔 PDF OCR 미지원(텍스트 입력 복구 안내 유지).

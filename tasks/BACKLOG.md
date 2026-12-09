@@ -162,3 +162,18 @@
 | V35-P7 | 10 | P1 | `.env.example`, `docs/13_V3_5_LOCAL_AI_RAG.md`(Mermaid 8종), `docs/14_LOCAL_AI_SETUP.md`, `docs/15_MODEL_BENCHMARK.md`, `README`/`STATUS`/`BACKLOG` | DONE | 최종 검증 완료 |
 | V35-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test 및 실사용자 파일럿 | BLOCKED / SKIP | 무비용 원칙 · 외부 키 미사용 |
 | V35-NEXT | - | P3 | 소형 모델 프롬프트 인젝션 사전 방어기 · 오개념 재현율 개선 · 서버 측 `PolicyEngine`/PostgreSQL/인증/LangGraph 이관 | TODO | v3.5 후속 과제 |
+
+## v3.6 Competition Edition — UI·UX 전면 개편 및 안정화 (2026-12-07)
+
+| ID | Phase | 우선 | 항목 | 상태 | 비고 |
+|---|---|---|---|---|---|
+| V36-P0 | 0 | P0 | v3.5 잔여 결함 해결(P0-01~03 질문↔계약 일치·벤치마크 정책 정합·삭제 동기화 큐, P1-01~05 인젝션 방어기·오개념 프롬프트·모델/계약 격리·임베딩 STALE·Web Locks CRUD) | DONE | Vitest 156/156 · pytest 85/85 PASS |
+| V36-P1 | 1 | P0 | Focus & Growth 디자인 시스템(`tokens.css`, `v36.css`), 4메뉴+설정 `AppShell`, 모바일 하단 4탭, `FocusLayout`, `SettingsPage` 4탭 | DONE | WCAG AA 대비 · E2E PASS |
+| V36-P2 | 2 | P0 | 홈(`DashboardPage`) 슬로건·4단계 루프 미리보기·이어서 학습·복습·온보딩·모달 및 학습하기(`LearnPage`) 검색·원클릭 시작·정답 비노출 | DONE | `UX-01~03`, `UX-08` E2E PASS |
+| V36-P3 | 3 | P0 | 집중 모드 학습 세션(`SessionPage`, `components/learning/*`): 4단계 진행·3단계 자기평가·진행/취소·3블록 진단·REVISE 한정 힌트·오류 복구 | DONE | `UX-04~06`, `UX-11~12`, `UX-17~18` PASS |
+| V36-P4 | 4 | P0 | 대표 학습 결과 화면(`LearningResult`, `BeforeAfterComparison`, `CriterionTransition`) 및 통합 3탭 `HistoryPage` | DONE | `UX-07`, `UX-09`, `UX-15~16` PASS |
+| V36-P5 | 5 | P0 | `내 학습자료` 3단계 위저드·친화 색인 상태·삭제 동기화 재시도 UI·`DemoPage` 디자인 통일 | DONE | `UX-10`, `UX-19~20` PASS |
+| V36-P6 | 6 | P0 | E2E 92/92(`UX-01~UX-20` 포함), 6종 뷰포트(`360~1920px`) 0px 넘침·12장 시각 QA, 로컬 Ollama 실측 검증 | DONE | 92/92 E2E · 로컬 `qwen3:4b` 3케이스 실측 PASS |
+| V36-P7 | 7 | P1 | `docs/16_V3_6_COMPETITION_EDITION.md`, `docs/17_COMPETITION_DEMO_GUIDE.md`, `README`/`STATUS`/`BACKLOG` 갱신 | DONE | 최종 검증 완료 |
+| V36-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test | BLOCKED | 무비용 원칙 · 외부 키 미사용 |
+| V36-PILOT | - | P3 | 실제 대학생 사용성·학습 효과 파일럿 | SKIP | 자동화 테스트와 별도 수행 필요 |

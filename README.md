@@ -1,5 +1,20 @@
 # Explain-It · Knowledge Lab
 
+> **읽었다고, 이해한 것은 아닙니다.** — *AI에게 배우는 것에서, AI에게 설명하는 것으로.*
+
+## v3.6 Competition Edition (UI·UX 전면 개편 & 안정화)
+
+2026 X+AI 융합 아이디어 창의경진대회 제출을 위해 기존 v3.5의 AI·RAG·데이터 신뢰성 엔진을 100% 보존하면서, 학생 중심의 **Focus & Growth(집중과 성장)** 디자인 시스템과 정보 구조로 UI·UX를 전면 개편하고 v3.5 잔여 P0/P1 결함을 선행 해결했습니다.
+
+- **간결한 4메뉴 정보 구조 & 집중 모드**: 메인 탐색을 `홈` · `학습하기` · `내 학습자료` · `학습 기록` 4개(+ 하단 `설정`)로 통합하고, 모바일 하단 4탭 고정 내비게이션과 학습 전용 `FocusLayout`(`설명하기 → AI 진단 → 다시 설명하기 → 결과 확인`)을 적용했습니다.
+- **대표 화면 고도화 (3블록 진단 & 교정 전후 비교)**: 진단 결과에서 `정확하게 이해한 개념` · `다르게 이해한 개념` · `설명에 빠진 개념` 3블록과 펼침 근거를 제공하고, 완료 화면(`LearningResult`)에서 동일 기준 점수 변화(`4/10 → +6점 성장 → 10/10`), 항목별 상태 전이(`CriterionTransition`), 좌우 문장 비교(`BeforeAfterComparison`)를 시각화했습니다.
+- **내 학습자료 3단계 단순화 & 통합 기록/설정**: 자료 등록을 3단계(`자료 추가 → 내용 확인 → 학습 준비`)와 사용자 친화 색인 상태로 단순화하고, `학습 기록`을 3탭(`전체 기록 · 복습할 개념 · 과목별 학습`)으로, `설정`을 4탭(`일반 설정 · AI 설정 · 시연 설정 · 개발자 도구`)으로 정리했습니다.
+- **v3.5 잔여 결함 P0/P1 선행 안정화**: 질문↔평가 계약 엄격 매칭(`contracts[0]` 폴백 제거), 벤치마크↔`PolicyEngine` 정책 1:1 정합화, 브라우저↔서버 자료 삭제 동기화 영구 대기 큐 및 `다시 동기화` UI, Stage 11 프롬프트 인젝션 다층 방어기(`injection_guard.py`), 모델/다이제스트/계약/정책 격리, 임베딩 다이제스트·차원 드리프트 `STALE` 검증, Workspace CRUD Web Locks 전환을 완료했습니다.
+- **검증 현황**: `check:contracts` PASS(53계약), `typecheck` PASS, Vitest **156/156 PASS**, FastAPI pytest **85/85 PASS**, Vite build & `check:secrets` PASS, Playwright E2E **92/92 PASS**(데스크톱·모바일, `UX-01~UX-20` 포함), 6종 뷰포트(`360~1920px`) 가로 넘침 `0px` 및 12개 화면 시각 QA 완료, 로컬 Ollama(`qwen3:4b-instruct-2507-q4_K_M`, `OLLAMA_NO_CLOUD=1`, 외부 비용 \$0) ACID 오개념→교정·인젝션 차단 실측 PASS.
+- 자세한 명세와 3분 시연 가이드는 아래 문서를 참고하세요:
+  - [v3.6 Competition Edition UI·UX 개편 및 안정화 명세](docs/16_V3_6_COMPETITION_EDITION.md)
+  - [경진대회 3분 대표 시연 가이드](docs/17_COMPETITION_DEMO_GUIDE.md)
+
 ## v3.5 Local AI & RAG Learning Coach (Phase 0~11)
 
 - **Phase 0 선행 보안·데이터 무결성 안정화 (`FIX-01~06`)**: `request.stream()` 기반 실제 스트리밍 요청/응답 바이트 상한(일반 32KB / 색인 4MB -> 즉시 413/502), `SlidingWindowRateLimiter`의 `max_buckets` fail-closed 차단, 브라우저 **Web Locks API(`navigator.locks`) 멀티탭 직렬화**, 6단계 자료 작업 저널(`PENDING~ROLLED_BACK/FAILED`) 및 다중 자료 과목 삭제 Forward Recovery, IndexedDB 근거 조회 5상태(`usableForAiEvaluation`), `SelfCheck` 기준 `(conceptId, questionId, rubricScope, criterionId, criterionVersion)` 스코프 격리를 구현했습니다.
@@ -134,5 +149,7 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [v3.5 Local AI & RAG 아키텍처 명세 (Mermaid 8종)](docs/13_V3_5_LOCAL_AI_RAG.md)
 - [v3.5 로컬 AI & RAG 설치·실행 가이드](docs/14_LOCAL_AI_SETUP.md)
 - [v3.5 로컬 모델 품질·성능 실측 벤치마크](docs/15_MODEL_BENCHMARK.md)
+- [v3.6 Competition Edition UI·UX 개편 및 안정화 명세](docs/16_V3_6_COMPETITION_EDITION.md)
+- [경진대회 3분 대표 시연 가이드](docs/17_COMPETITION_DEMO_GUIDE.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.
