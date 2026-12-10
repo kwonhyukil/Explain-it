@@ -425,3 +425,39 @@
 - 남은 위험 및 다음 작업:
   - `PolicyEngine`과 세션 이력은 단일 브라우저(`LocalStorage`/`IndexedDB`)·로컬 PC SQLite 기반이므로 공식 성적·시험 평가에 사용 불가(향후 서버 측 `PolicyEngine`·PostgreSQL·인증·LangGraph 이관 예정).
   - 이미지 스캔 PDF OCR 미지원(텍스트 입력 복구 안내 유지).
+
+
+
+### 2026-12-10 · Explain-It v4.0 — PDF-First Personal AI Learning Studio (Phase 0~6)
+
+- 기준 커밋 / 브랜치: `d526df1` (`explain_it_ui_ux_redesign` 보존) → 신규 브랜치 `v4_pdf_learning_studio`
+- 상태: **DONE** (P0 경진대회 필수 및 P1 사용성/안정성/RTX 5060 실측 완료; 외부 유료 Gemini API 실모델 Smoke Test `BLOCKED`, 실제 대학생 대상 파일럿 `SKIP`, P2 항목은 경진대회 이후 범위로 보류)
+- 신규 파일:
+  - 샘플 PDF 및 생성 스크립트: `apps/web/scripts/generate-sample-pdfs.mjs`, `apps/web/public/samples/{os-deadlock-lecture,db-transaction-acid-lecture}.pdf`, `apps/web/src/data/samplePdfs.ts`
+  - 백엔드 Two-Stage AI 파이프라인·테스트: `apps/api/app/evaluation/pdf_blueprint.py`, `apps/api/tests/test_v40_pdf_pipeline.py`
+  - 프론트엔드 PDF Studio·페이지·스타일·테스트: `apps/web/src/services/pdfStudioPipeline.ts`, `apps/web/src/components/materials/PdfUploadDropzone.tsx`, `apps/web/src/pages/{MaterialsLibraryPage,MaterialDetailPage}.tsx`, `apps/web/src/styles/v40.css`, `apps/web/src/v40_pdf_pipeline.test.ts`, `apps/web/e2e/v40_pdf_studio.spec.ts`
+  - 문서: `docs/18_V4_0_PDF_LEARNING_STUDIO.md`
+- 수정/제거 파일:
+  - 백엔드: `apps/api/app/providers/ollama.py`, `apps/api/app/evaluation/local_contracts.py`, `apps/api/app/local_routes.py`, `apps/api/app/workflow/orchestrator.py`
+  - 프론트엔드: `apps/web/src/{App,main,scenarioEngine,styles,types}.ts(x)`, `apps/web/src/styles/{tokens,v36}.css`, `apps/web/src/components/layout/{DesktopNavigation,MobileNavigation,PageHeader}.tsx`, `apps/web/src/components/{EvaluationView,settings/DemoSettings}.tsx`, `apps/web/src/features/documents/conceptExtractor.ts`, `apps/web/src/pages/{DashboardPage,HistoryPage,LearnPage,SessionPage,WorkspacePage}.tsx`, `apps/web/src/services/{LocalAIService,PolicyEngine,documentService,learningService,workspaceService}.ts`
+  - 제거: 레거시 가짜 PDF 시뮬레이터 `apps/web/src/features/documents/DocumentStart.tsx`
+  - 테스트·문서: `apps/web/src/services/documentService.test.ts`, `apps/web/e2e/{demo,instructor,v30_personal_learning,v31_stabilization,v35_local_ai_rag,v36_ux_flows}.spec.ts`, `docs/17_COMPETITION_DEMO_GUIDE.md`, `README.md`, `tasks/{STATUS,BACKLOG}.md`
+- 구현 요약:
+  - **Phase 0**: 실제 3쪽 체험용 제작 샘플 PDF 2종(운영체제 교착 상태·데이터베이스 트랜잭션과 ACID, `"체험용 제작 자료 (실제 대학 배포 자료 아님)"` 명시), `documentService` 반복 머리글/바닥글 제거 및 저텍스트 슬라이드 감지, DB 정적 개념 오매칭 차단.
+  - **Phase 1**: 길이 적응형 Stage 1 Blueprint(`full_document` vs `toc_and_stratified`, GBNF `enum` 청크 ID 잠금), Stage 2 `prepare-concept`(`source_pages` 우선 스코프 격리 + Hybrid RAG Top-6 + `sourceQuote` 원문 인용 검증 + 필수 항목 비삭제 보존), `POST /api/v1/local/warmup`, 서버 in-flight 중복 요청 방지.
+  - **Phase 2~4 (P0)**: 3+1 내비게이션(`홈 · 내 강의실 · 학습 기록` + `설정`), 사전 카탈로그를 숨긴 PDF-First 홈(`PdfUploadDropzone` + 4단계 실제 진행 카드 + 취소/복구), `내 강의실`(`/materials`) 및 `강의자료 상세`(`/materials/:documentId`, PDF 원문 페이지 뷰어·스포일러 방지 로드맵·백그라운드 Stage 2 프리페치), 역설명 세션 연동·원문 근거 표시·교정·Before & After 결과 비교, 오프라인 규칙 기반 + 자기점검 정직 폴백, 명시적 비상 Mock 분리.
+  - **Phase 5 (P1 & RTX 5060 실측)**: 진단 후 불변 `v(N+1)` 평가 기준 수정 UI(이전 `v1` 보존 · 교차 버전 비교 차단), 자료 제목/과목 수정·개념 추가/수정·`AI로 다시 분석`, 시연 설정 사전 워밍업 버튼, `NVIDIA GeForce RTX 5060 8GB` 실측 벤치마크(3도메인 6/6 `autoConfirmed`, 23/23 `quoteCoverage 0.946~1.000`, 인지심리학 3쪽 간접 인젝션 100% 방어, 피크 VRAM `5,966/8,151 MiB (73.2%)`, OS Deadlock 오개념 `3.04s` → 교정 3/3 PASS `2.84s`).
+  - **Phase 6**: E2E 전 스위트 동기화 및 `v40_pdf_studio.spec.ts`(`V4-01~V4-12`) 추가, 9종 스크린샷 시각 QA 및 36매트릭스(`6폭×6라우트`) 검수(3건 시각 결함 발견·수정 후 전 구간 가로 넘침 `0px`).
+- 최종 코드 수정 이후 실제 실행 명령 및 검증 결과:
+  - `npm run check:contracts`: **PASS** (53 contracts)
+  - `npm run typecheck`: **PASS** (`tsc -b --noEmit`)
+  - `npm test`: **PASS (162/162)** — 27개 파일 (`documentService.test.ts` 6건, `v40_pdf_pipeline.test.ts` 4건 포함)
+  - `npm run build` & `npm run check:secrets`: **PASS** (시크릿 0건)
+  - `Push-Location apps\api; uv run pytest -v; Pop-Location`: **PASS (89/89)** (`test_v40_pdf_pipeline.py` 4건 포함)
+  - `$env:EXPLAIN_IT_E2E_PREVIEW="1"; npm run test:e2e`: **PASS (104/104)** — Chromium Desktop + Mobile (기존 6종 스펙 + 신규 `v40_pdf_studio.spec.ts` `V4-01~V4-12` 전원 통과)
+  - 시각 QA (9종 스크린샷 육안 검수 + `360·390·768·1024·1440·1920px` × 6라우트 = 36매트릭스): **가로 넘침 `0px` PASS** (`← 내 강의실` 정렬, 모바일 탭 줄바꿈, 360px 결과 버튼/모델 배지 넘침 3건 수정 후 재검증)
+  - 외부 유료 Gemini API 실모델 Smoke Test: **BLOCKED** (무비용 원칙 · 외부 키 미사용)
+  - 실제 대학생 대상 사용성/학습 효과 파일럿: **SKIP** (경진대회 이후 과제)
+- 남은 위험 및 한계:
+  - `auto_verified_from_pdf` 기준은 구조·청크 ID·원문 인용 존재를 검증하지만 소형 모델의 의미적 완전성을 보증하지 않으며, 공식 성적/시험 평가 용도로 사용할 수 없음(진단 후 불변 `v(N+1)` 직접 수정 지원).
+  - 단일 브라우저/로컬 PC SQLite 저장 한계 및 이미지 스캔 PDF OCR 미지원(텍스트 붙여넣기 복구 유지).

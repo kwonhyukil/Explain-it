@@ -177,3 +177,18 @@
 | V36-P7 | 7 | P1 | `docs/16_V3_6_COMPETITION_EDITION.md`, `docs/17_COMPETITION_DEMO_GUIDE.md`, `README`/`STATUS`/`BACKLOG` 갱신 | DONE | 최종 검증 완료 |
 | V36-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test | BLOCKED | 무비용 원칙 · 외부 키 미사용 |
 | V36-PILOT | - | P3 | 실제 대학생 사용성·학습 효과 파일럿 | SKIP | 자동화 테스트와 별도 수행 필요 |
+
+
+## v4.0 PDF-First Personal AI Learning Studio (2026-12-10 · `v4_pdf_learning_studio`)
+
+| ID | Phase | 우선 | 항목 | 상태 | 비고 |
+|---|---|---|---|---|---|
+| V4-P0 | 0 | P0 | 실제 체험용 제작 샘플 PDF 2종(`os-deadlock`, `db-acid`), `documentService` 반복 헤더/푸터 정리·저텍스트 경고, DB 정적 개념 오매칭 차단 | DONE | `documentService.test.ts` 6/6 PASS |
+| V4-P1 | 1 | P0 | 길이 적응형 Stage 1 Blueprint(`full_document`/`toc_and_stratified`), Stage 2 `prepare-concept`(`source_pages` 격리 + GBNF `enum` + `sourceQuote` 검증), `warmup`, in-flight 중복 방지 | DONE | FastAPI pytest 89/89 PASS |
+| V4-P2 | 2 | P0 | 프론트엔드 타입·`PolicyEngine` PDF 출처 라벨·`LocalAIService`·`pdfStudioPipeline`(취소/중복/오프라인 폴백)·`learningService` On-Demand Stage 2 | DONE | Vitest 162/162 PASS |
+| V4-P3 | 3 | P0 | 3+1 내비게이션(`홈 · 내 강의실 · 학습 기록` + `설정`), PDF-First 홈(`PdfUploadDropzone`), `내 강의실`, `강의자료 상세`(PDF 원문 뷰어·스포일러 방지 로드맵), 가짜 `DocumentStart` 제거 | DONE | `V4-01~04`, `V4-08~09` E2E PASS |
+| V4-P4 | 4 | P0 | PDF 개념 역설명 세션 연동·AI 진단(원문 근거)·교정 질문·Before/After 결과 비교·명시적 비상 Mock 분리 | DONE | `V4-05`, `V4-07`, `V4-10~11` E2E PASS |
+| V4-P5 | 5 | P1 | 진단 후 불변 `v(N+1)` 평가 기준 수정 UI, 자료/개념 수정·`AI로 다시 분석`, 시연 워밍업 버튼, RTX 5060 8GB 3도메인 실측 벤치마크 및 스코프/GBNF 최적화 | DONE | `V4-06` E2E · RTX 5060 실측 6/6 자동확정 · 3/3 PASS |
+| V4-P6 | 6 | P1 | 전체 E2E 104/104(`V4-01~V4-12` 포함), 6종 뷰포트 36매트릭스 `0px` 넘침·9종 시각 QA, `docs/18_V4_0_PDF_LEARNING_STUDIO.md`·`docs/17_COMPETITION_DEMO_GUIDE.md`·`README`/`STATUS`/`BACKLOG` | DONE | 총 355/355 자동화 테스트 PASS |
+| V4-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test | BLOCKED | 무비용 원칙 · 외부 키 미사용 |
+| V4-PILOT | - | P3 | 실제 대학생 사용성·학습 효과 파일럿 및 P2(OCR·인증·PostgreSQL/LangGraph 이관·100쪽+ 요약) | SKIP / TODO | 경진대회 이후 범위 |

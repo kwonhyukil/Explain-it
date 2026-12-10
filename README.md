@@ -2,6 +2,21 @@
 
 > **읽었다고, 이해한 것은 아닙니다.** — *AI에게 배우는 것에서, AI에게 설명하는 것으로.*
 
+## v4.0 PDF-First Personal AI Learning Studio (최신 · `v4_pdf_learning_studio`)
+
+2026 X+AI 융합 아이디어 창의경진대회 출품을 위해, 사전 정의된 과목 중심 구조에서 **학생이 직접 올린 강의자료 PDF만으로 개인 맞춤형 AI 역설명 학습 공간을 자동 생성하는 스튜디오**로 진화했습니다. 기존 Local AI(Ollama)·Hybrid RAG·결정론적 `PolicyEngine`·데이터 출처 격리 엔진은 100% 유지합니다.
+
+- **PDF-First 홈 & 3+1 정보 구조**: 최초 접속 시 사전 등록 32개 개념 카탈로그를 숨기고, **PDF 업로드(또는 텍스트 붙여넣기) + 체험용 제작 샘플 PDF 2종(`운영체제 — 교착 상태`, `데이터베이스 — 트랜잭션과 ACID`)**을 중심에 배치합니다. 메인 내비게이션을 `홈`(/) · `내 강의실`(/materials) · `학습 기록`(/history) + 하단 `설정`(/settings)으로 통합했습니다.
+- **Two-Stage Just-in-Time AI 파이프라인**:
+  - **Stage 1 (`POST /api/v1/materials/blueprint`)**: 짧은 PDF는 전체 원문(`full_document`), 긴 PDF는 전체 목차/소제목+초·중·후반부 균등 샘플(`toc_and_stratified`)로 핵심 개념 로드맵과 역설명 질문을 자동 생성합니다.
+  - **Stage 2 (`POST /api/v1/materials/prepare-concept`)**: 개념 선택 시 `source_pages` 우선 격리 + Hybrid RAG Top-6 + GBNF `enum` 실존 청크 잠금 + `sourceQuote` 원문 인용 검증으로 평가 기준을 준비하고, `PDF 원문 기반 AI 생성 기준 (공식 승인 아님)`으로 정직하게 표시합니다.
+- **불변 버전 기준 수정(P1) & PDF 원문 연동**: 진단 후 학생이 기준을 수정하면 기존 `v1` 기록을 보존한 채 불변 `v(N+1)`(`user_reviewed_material`)을 생성하며 교차 버전 점수 비교를 자동 차단합니다. `내 강의실` 상세 화면에서 PDF 원문 페이지 뷰어·개념 추가/수정·`AI로 다시 분석`을 지원합니다.
+- **RTX 5060 8GB 로컬 실측 최적화 (`OLLAMA_NO_CLOUD=1`, 외부 비용 \$0)**: `qwen3:4b-instruct-2507-q4_K_M` + `qwen3-embedding:0.6b` 환경에서 사전 워밍업(`2.07s`), 3쪽 PDF Stage 1(`4.95~7.39s`), 3개 도메인(운영체제·데이터베이스·인지심리학 간접 인젝션 포함) 6/6 개념 자동 확정 및 23/23 기준 원문 인용 검증(`quoteCoverage 0.946~1.000`), 피크 VRAM `5,966 / 8,151 MiB (73.2%)`, OS Deadlock 오개념(`3.04s`)→교정 3/3 PASS(`2.84s`) 실측 완료.
+- **검증 현황**: `check:contracts` PASS(53계약), `typecheck` PASS, Vitest **162/162 PASS**, FastAPI pytest **89/89 PASS**, Vite build & `check:secrets` PASS, Playwright E2E **104/104 PASS**(데스크톱·모바일, `V4-01~V4-12` 포함), 6종 뷰포트(`360~1920px`) × 6라우트 가로 넘침 `0px` 및 9종 화면 시각 QA 완료.
+- 자세한 명세와 3분 시연 가이드는 아래 문서를 참고하세요:
+  - [v4.0 PDF-First Personal AI Learning Studio 명세 및 RTX 5060 실측 보고](docs/18_V4_0_PDF_LEARNING_STUDIO.md)
+  - [v4.0 경진대회 3분 대표 시연 가이드 (실제 PDF 업로드 + 비상 Mock)](docs/17_COMPETITION_DEMO_GUIDE.md)
+
 ## v3.6 Competition Edition (UI·UX 전면 개편 & 안정화)
 
 2026 X+AI 융합 아이디어 창의경진대회 제출을 위해 기존 v3.5의 AI·RAG·데이터 신뢰성 엔진을 100% 보존하면서, 학생 중심의 **Focus & Growth(집중과 성장)** 디자인 시스템과 정보 구조로 UI·UX를 전면 개편하고 v3.5 잔여 P0/P1 결함을 선행 해결했습니다.
