@@ -537,3 +537,8 @@
 
 - Gemini-default learner navigation is Home, History and Settings. Materials are linked from Home; instructor analysis is linked separately from Settings. Learner Settings and roadmap no longer expose Ollama troubleshooting actions. Existing routes and legacy build remain.
 - PASS: Vite production build and four responsive navigation/consent browser tests. No external Gemini call in these browser fixtures.
+
+### Phase 3 checkpoint
+
+- The Gemini PDF session renders a single conversation, common input, grounded progress counts, hold messaging, collapsible evidence, and requested correction-only hints without changing the evaluation policy.
+- PASS: live synthetic PDF browser session rendered one composer, revealed a requested hint, and completed revision with the same rubric and transfer with a separate rubric. Build and all 166 unit tests passed after the per-session consent change. Screenshots and final overflow/timing QA remain.

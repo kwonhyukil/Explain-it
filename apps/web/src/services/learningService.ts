@@ -133,9 +133,17 @@ export function createLearningService(
         if (!step || !canSubmit(session) || !answer.trim()) {
           throw new Error("현재 답변을 제출할 수 없습니다.");
         }
-        if (geminiMaterial && !window.confirm(
-          "\uc774 \ub2f5\ubcc0\uacfc \ud604\uc7ac \uac15\uc758\uc790\ub8cc\uc758 \uad00\ub828 \ud14d\uc2a4\ud2b8\ub97c Google Gemini\uc5d0 \uc804\uc1a1\ud569\ub2c8\ub2e4. \uacc4\uc18d\ud560\uae4c\uc694?",
-        )) return session;
+        if (geminiMaterial) {
+          const consentKey = "explain-it-gemini-transfer:" + session.id;
+          let accepted = false;
+          try { accepted = sessionStorage.getItem(consentKey) === "1"; } catch { /* ask if unavailable */ }
+          if (!accepted) {
+            if (!window.confirm(
+              "이 학습 세션의 답변과 현재 강의자료의 관련 텍스트를 Google Gemini에 전송해요. 개인정보를 빼고 계속할까요?",
+            )) return session;
+            try { sessionStorage.setItem(consentKey, "1"); } catch { /* do not persist */ }
+          }
+        }
         const settings = readLocalAiSettings();
         const model = geminiMaterial ? GEMINI_MATERIAL_MODEL : settings.selectedChatModel;
         const consent = geminiMaterial ? true as const : undefined;
