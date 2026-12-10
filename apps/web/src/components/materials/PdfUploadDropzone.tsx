@@ -35,6 +35,7 @@ export function PdfUploadDropzone({
   const [dragging, setDragging] = useState(false);
   const [textTitle, setTextTitle] = useState("");
   const [textBody, setTextBody] = useState("");
+  const [scanFallback, setScanFallback] = useState(false);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<StudioPipelineProgress | null>(null);
   const [errorInfo, setErrorInfo] = useState<{
@@ -254,11 +255,16 @@ export function PdfUploadDropzone({
                 <Button
                   kind="secondary"
                   onClick={() => {
+                    if (errorInfo.lastSource?.kind === "pdf_file") {
+                      const name = errorInfo.lastSource.file.name.replace(/\.pdf$/i, "");
+                      setTextTitle((title) => title || name);
+                    }
+                    setScanFallback(true);
                     setInputMode("text");
                     setErrorInfo(null);
                   }}
                 >
-                  텍스트 붙여넣기로 전환
+                  필기나 요약으로 학습하기
                 </Button>
               )}
               {errorInfo.lastSource && errorInfo.code !== "IMAGE_SCAN_PDF" && (
@@ -313,8 +319,9 @@ export function PdfUploadDropzone({
           <div className="v4-dropzone-copy">
             <strong>수업 강의자료 PDF를 끌어다 놓거나 선택해 주세요</strong>
             <p>
-              PDF를 올리면 핵심 개념과 역설명 질문을 자동으로 구성합니다 · 최대
-              20MB · 외부 클라우드 전송 없음
+              최대 20MB · {aiMode === "live"
+                ? "원본 PDF를 보내지 않으며, 동의 후 추출한 텍스트만 Gemini에 전송합니다."
+                : "이 모드에서는 Gemini로 자료를 전송하지 않습니다."}
             </p>
           </div>
           <Button onClick={() => fileInputRef.current?.click()}>
@@ -323,6 +330,11 @@ export function PdfUploadDropzone({
         </div>
       ) : (
         <div className="v4-text-dropzone">
+          {scanFallback && (
+            <p className="v36-subcopy" role="status">
+              스캔 이미지는 전송하지 않아요. 아래에 입력한 필기나 요약만 학습 근거로 사용하며, 스캔 원문 인용으로 표시하지 않아요.
+            </p>
+          )}
           <label className="ws-field">
             <span>자료 제목 (선택)</span>
             <input
