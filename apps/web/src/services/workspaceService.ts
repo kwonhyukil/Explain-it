@@ -334,6 +334,76 @@ export function getSubjectById(
   return getAllSubjects(ws).find((s) => s.id === subjectId);
 }
 
+/**
+ * v4.0 PDF-First helper: returns ONLY user-created subjects (plus any built-in subject
+ * that actually owns a pre-existing user-uploaded material for backward compatibility).
+ * Built-in demo subjects with zero user materials are hidden from general student views.
+ */
+export function getUserSubjects(ws: WorkspaceState = readWorkspaceState()): Subject[] {
+  const materialSubjectIds = new Set(ws.materials.map((m) => m.subjectId));
+  const legacyOwnedBuiltIns = defaultSubjects
+    .filter((s) => materialSubjectIds.has(s.id))
+    .map((subj) => {
+      const override = ws.editedSubjectOverrides[subj.id];
+      return override
+        ? { ...subj, name: override.name, description: override.description }
+        : subj;
+    });
+  const seen = new Set(legacyOwnedBuiltIns.map((s) => s.id));
+  const custom = ws.customSubjects.filter((s) => !seen.has(s.id));
+  return [...custom, ...legacyOwnedBuiltIns];
+}
+
+/**
+ * v4.0 PDF-First helper: returns ONLY user/PDF-derived concepts (never the 32 built-in demo concepts).
+ */
+export function getUserConcepts(
+  ws: WorkspaceState = readWorkspaceState(),
+): LearningConcept[] {
+  const subjectsById = new Map(getAllSubjects(ws).map((s) => [s.id, s]));
+  const deletedSet = new Set(ws.deletedConceptIds);
+  const builtInIds = new Set([
+    ...dbConcepts.map((c) => c.id),
+    ...expandedConcepts.map((c) => c.id),
+  ]);
+  return ws.customConcepts
+    .filter((c) => !builtInIds.has(c.id) && !deletedSet.has(c.id))
+    .map((c) => {
+      const override = ws.editedConceptOverrides[c.id];
+      const subj = c.subjectId ? subjectsById.get(c.subjectId) : undefined;
+      return {
+        ...c,
+        ...(override ?? {}),
+        course: subj?.name ?? c.course,
+      };
+    });
+}
+
+/**
+ * Returns concepts linked to a specific uploaded material, ordered by recommended learning sequence.
+ */
+export function getMaterialConcepts(
+  materialId: string,
+  ws: WorkspaceState = readWorkspaceState(),
+): LearningConcept[] {
+  const mat = ws.materials.find((m) => m.id === materialId);
+  const linkedSet = new Set(mat?.linkedConceptIds ?? []);
+  return getUserConcepts(ws)
+    .filter(
+      (c) =>
+        linkedSet.has(c.id) || (c.linkedMaterialIds?.includes(materialId) ?? false),
+    )
+    .sort((a, b) => {
+      const oa = a.recommendedOrder ?? 999;
+      const ob = b.recommendedOrder ?? 999;
+      if (oa !== ob) return oa - ob;
+      const pa = a.sourcePages?.[0] ?? 999;
+      const pb = b.sourcePages?.[0] ?? 999;
+      if (pa !== pb) return pa - pb;
+      return (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+    });
+}
+
 export function getAllConcepts(
   ws: WorkspaceState = readWorkspaceState(),
 ): LearningConcept[] {
@@ -1201,5 +1271,207 @@ export const workspaceService = {
 
   async deleteStudyPlanLocked(planId: string): Promise<WorkspaceState> {
     return withWorkspaceLock(() => workspaceService.deleteStudyPlan(planId));
+  },
+
+  /**
+   * v4.0: Finds an existing user subject by normalized name or creates a brand-new user subject
+   * inside Web Locks (never colliding with or mutating built-in demo subjects).
+   */
+  async findOrCreateUserSubjectLocked(
+    rawName: string,
+    description?: string,
+  ): Promise<{ state: WorkspaceState; subject: Subject }> {
+    return withWorkspaceLock(() => {
+      const ws = readWorkspaceState();
+      const trimmed = rawName.trim() || "내 강의자료";
+      const key = trimmed.toLowerCase();
+      const existingUser = ws.customSubjects.find(
+        (s) => s.name.trim().toLowerCase() === key,
+      );
+      if (existingUser) {
+        return { state: ws, subject: existingUser };
+      }
+      const existingIds = new Set(getAllSubjects(ws).map((s) => s.id));
+      const now = new Date().toISOString();
+      const accents = ["violet", "teal", "blue", "amber"];
+      const accent = accents[ws.customSubjects.length % accents.length];
+      const subject: Subject = {
+        id: nextUniqueId("subj", existingIds),
+        name: trimmed,
+        description:
+          description?.trim() || `${trimmed} 강의자료 기반 개인 역설명 학습 공간`,
+        accent,
+        isBuiltIn: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next: WorkspaceState = {
+        ...ws,
+        customSubjects: [subject, ...ws.customSubjects],
+      };
+      writeWorkspaceState(next);
+      return { state: next, subject };
+    });
+  },
+
+  /**
+   * v4.0: Atomically applies Stage-1 Blueprint (or rule-based fallback) metadata & concepts
+   * to an uploaded material inside Web Locks. Existing historical sessions remain intact.
+   */
+  async applyMaterialBlueprintLocked(input: {
+    materialId: string;
+    subjectId: string;
+    subjectName: string;
+    documentTitle?: string;
+    inferredSubjectName?: string;
+    summaryOneLine?: string;
+    blueprintStatus: NonNullable<LearningMaterial["blueprintStatus"]>;
+    samplingStrategy?: LearningMaterial["samplingStrategy"];
+    lowTextSlideWarning?: string;
+    isSampleMaterial?: boolean;
+    sampleDisclaimer?: string;
+    replaceLinkedConcepts?: boolean;
+    concepts: {
+      order: number;
+      title: string;
+      learningGoal: string;
+      explainQuestion: string;
+      sourcePages: number[];
+      anchorChunkIds: string[];
+      originType: NonNullable<LearningConcept["originType"]>;
+    }[];
+  }): Promise<{
+    state: WorkspaceState;
+    material: LearningMaterial;
+    concepts: LearningConcept[];
+  }> {
+    return withWorkspaceLock(() => {
+      const ws = readWorkspaceState();
+      const mat = ws.materials.find((m) => m.id === input.materialId);
+      if (!mat) {
+        throw new Error("강의자료 정보를 찾을 수 없습니다.");
+      }
+      const subject =
+        getSubjectById(input.subjectId, ws) ??
+        ws.customSubjects.find((s) => s.id === input.subjectId);
+      const resolvedSubject: Subject = subject ?? {
+        id: input.subjectId,
+        name: input.subjectName || "내 강의자료",
+        description: "개인 강의자료 학습 과목",
+        accent: "violet",
+        isBuiltIn: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const existingIds = new Set(getAllConcepts(ws).map((c) => c.id));
+      const now = new Date().toISOString();
+      const newConcepts: LearningConcept[] = [];
+      const newQuestions: LearningQuestion[] = [];
+
+      let seq = ws.customConcepts.length + 1;
+      for (const item of input.concepts) {
+        const { concept, question } = buildUserConceptAndQuestion({
+          subject: resolvedSubject,
+          existingIds,
+          customSequenceNumber: seq++,
+          unit: input.documentTitle?.trim() || mat.title,
+          title: item.title,
+          description: item.learningGoal,
+          explainQuestion: item.explainQuestion,
+          linkedMaterialIds: [mat.id],
+          linkedChunkIds: item.anchorChunkIds,
+        });
+        existingIds.add(concept.id);
+        newConcepts.push({
+          ...concept,
+          learningGoal: item.learningGoal,
+          recommendedOrder: item.order,
+          sourcePages: item.sourcePages,
+          originType: item.originType,
+        });
+        newQuestions.push(question);
+      }
+
+      const oldLinkedSet = new Set(
+        input.replaceLinkedConcepts ? mat.linkedConceptIds : [],
+      );
+      const retainedConcepts = input.replaceLinkedConcepts
+        ? ws.customConcepts.filter((c) => !oldLinkedSet.has(c.id))
+        : ws.customConcepts;
+      const retainedQuestions = input.replaceLinkedConcepts
+        ? ws.customQuestions.filter((q) => !oldLinkedSet.has(q.conceptId))
+        : ws.customQuestions;
+
+      const nextLinkedIds = input.replaceLinkedConcepts
+        ? newConcepts.map((c) => c.id)
+        : [
+            ...new Set([
+              ...mat.linkedConceptIds,
+              ...newConcepts.map((c) => c.id),
+            ]),
+          ];
+
+      const updatedMaterial: LearningMaterial = {
+        ...mat,
+        subjectId: resolvedSubject.id,
+        title: input.documentTitle?.trim() || mat.title,
+        inferredSubjectName: input.inferredSubjectName ?? mat.inferredSubjectName,
+        summaryOneLine: input.summaryOneLine ?? mat.summaryOneLine,
+        blueprintStatus: input.blueprintStatus,
+        samplingStrategy: input.samplingStrategy ?? mat.samplingStrategy,
+        lowTextSlideWarning: input.lowTextSlideWarning ?? mat.lowTextSlideWarning,
+        isSampleMaterial: input.isSampleMaterial ?? mat.isSampleMaterial,
+        sampleDisclaimer: input.sampleDisclaimer ?? mat.sampleDisclaimer,
+        linkedConceptIds: nextLinkedIds,
+        updatedAt: now,
+      };
+
+      const next: WorkspaceState = {
+        ...ws,
+        materials: ws.materials.map((m) =>
+          m.id === mat.id ? updatedMaterial : m,
+        ),
+        customConcepts: [...retainedConcepts, ...newConcepts],
+        customQuestions: [...retainedQuestions, ...newQuestions],
+      };
+      writeWorkspaceState(next);
+      return { state: next, material: updatedMaterial, concepts: newConcepts };
+    });
+  },
+
+  async updateMaterialMetaLocked(
+    materialId: string,
+    patch: Partial<
+      Pick<LearningMaterial, "title" | "subjectId" | "inferredSubjectName" | "summaryOneLine">
+    >,
+  ): Promise<WorkspaceState> {
+    return withWorkspaceLock(() => {
+      const ws = readWorkspaceState();
+      const now = new Date().toISOString();
+      const targetSubject = patch.subjectId
+        ? getSubjectById(patch.subjectId, ws)
+        : undefined;
+      const next: WorkspaceState = {
+        ...ws,
+        materials: ws.materials.map((m) =>
+          m.id === materialId ? { ...m, ...patch, updatedAt: now } : m,
+        ),
+        customConcepts: patch.subjectId
+          ? ws.customConcepts.map((c) =>
+              c.linkedMaterialIds?.includes(materialId)
+                ? {
+                    ...c,
+                    subjectId: patch.subjectId,
+                    course: targetSubject?.name ?? c.course,
+                    updatedAt: now,
+                  }
+                : c,
+            )
+          : ws.customConcepts,
+      };
+      writeWorkspaceState(next);
+      return next;
+    });
   },
 };

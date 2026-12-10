@@ -2,9 +2,11 @@ import { resolveEvaluationContract } from "../data/evaluationContracts";
 import type { LiveRubric } from "../data/liveRubrics";
 import { generateStableId } from "../infrastructure/id";
 import type {
+  GroundingReport,
   LiveEvaluation,
   LocalContractCriterion,
   LocalEvaluationContract,
+  MaterialBlueprintResponse,
   MaterialChunk,
   MaterialIndexStatus,
   Phase,
@@ -389,6 +391,8 @@ export async function indexMaterialOnServer(
     isPastedText?: boolean;
     embeddingModel?: string;
     skipEmbeddings?: boolean;
+    unloadAfterEmbed?: boolean;
+    signal?: AbortSignal;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{
@@ -399,6 +403,7 @@ export async function indexMaterialOnServer(
   const res = await fetchImpl(`${API_BASE}/materials/index`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: input.signal,
     body: JSON.stringify({
       document_id: input.documentId,
       subject_id: input.subjectId,
@@ -407,6 +412,7 @@ export async function indexMaterialOnServer(
       content_hash: input.contentHash,
       embedding_model: input.embeddingModel || undefined,
       skip_embeddings: Boolean(input.skipEmbeddings),
+      unload_after_embed: Boolean(input.unloadAfterEmbed),
       chunks: input.chunks.map((c) => ({
         chunk_id: c.chunkId,
         page_number: input.isPastedText ? null : c.pageNumber,
@@ -520,6 +526,212 @@ export async function draftLocalContract(
   return body.draft as LocalContractDraftResponse;
 }
 
+export interface PrepareConceptResponse {
+  autoConfirmed: boolean;
+  contract?: LocalEvaluationContract | null;
+  draft?: LocalContractDraftResponse | null;
+  groundingReport: GroundingReport;
+}
+
+export interface WarmupModelResponse {
+  warmed: boolean;
+  modelName: string;
+  modelDigest?: string | null;
+  loadDurationMs: number;
+  totalDurationMs: number;
+  keepAlive: string;
+}
+
+const inflightBlueprintMap = new Map<string, Promise<MaterialBlueprintResponse>>();
+const inflightPrepareConceptMap = new Map<string, Promise<PrepareConceptResponse>>();
+
+/**
+ * Picks practical default Ollama chat & embedding models from `/local/status`
+ * when user settings are not yet chosen (prefers `qwen3:4b-instruct-2507-q4_K_M` & `qwen3-embedding:0.6b`).
+ */
+export function resolvePreferredLocalModels(
+  status: LocalStatusResponse,
+  current: LocalAiSettings = readLocalAiSettings(),
+): LocalAiSettings {
+  const installed = status.ollama.installed_models ?? [];
+  const isEmbedModel = (name: string) => /embed|bge-m3|nomic-embed|mxbai/i.test(name);
+  const chatModels = installed.filter((m) => !isEmbedModel(m.name));
+  const embedModels = installed.filter((m) => isEmbedModel(m.name));
+
+  let selectedChatModel = current.selectedChatModel;
+  if (
+    !selectedChatModel ||
+    (chatModels.length > 0 && !chatModels.some((m) => m.name === selectedChatModel))
+  ) {
+    const preferredChat =
+      (status.default_chat_model &&
+        chatModels.find((m) => m.name === status.default_chat_model)?.name) ||
+      chatModels.find((m) => /qwen3:4b/i.test(m.name))?.name ||
+      chatModels.find((m) => /qwen2\.5:7b/i.test(m.name))?.name ||
+      chatModels[0]?.name ||
+      selectedChatModel;
+    selectedChatModel = preferredChat ?? "";
+  }
+
+  let selectedEmbedModel = current.selectedEmbedModel;
+  if (
+    !selectedEmbedModel ||
+    (embedModels.length > 0 && !embedModels.some((m) => m.name === selectedEmbedModel))
+  ) {
+    const preferredEmbed =
+      (status.default_embed_model &&
+        embedModels.find((m) => m.name === status.default_embed_model)?.name) ||
+      embedModels.find((m) => /qwen3-embedding/i.test(m.name))?.name ||
+      embedModels.find((m) => /bge-m3/i.test(m.name))?.name ||
+      embedModels[0]?.name ||
+      selectedEmbedModel;
+    selectedEmbedModel = preferredEmbed ?? "";
+  }
+
+  return {
+    ...current,
+    selectedChatModel,
+    selectedEmbedModel,
+  };
+}
+
+export async function generateMaterialBlueprint(
+  input: {
+    documentId: string;
+    modelName: string;
+    titleHint?: string;
+    maxConcepts?: number;
+    signal?: AbortSignal;
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<MaterialBlueprintResponse> {
+  const dedupKey = `${input.documentId}|${input.modelName}|${input.maxConcepts ?? 5}`;
+  if (!input.signal) {
+    const existing = inflightBlueprintMap.get(dedupKey);
+    if (existing) return existing;
+  }
+
+  const settings = readLocalAiSettings();
+  const promise = (async () => {
+    const res = await fetchImpl(`${API_BASE}/materials/blueprint`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: input.signal,
+      body: JSON.stringify({
+        document_id: input.documentId,
+        model_name: input.modelName,
+        title_hint: input.titleHint,
+        max_concepts: input.maxConcepts ?? 5,
+        num_ctx: settings.numCtx,
+        max_output_tokens: settings.maxOutputTokens,
+      }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = extractApiError(body, "강의자료 핵심 개념 추출에 실패했습니다.");
+      throw new LocalAIError(err.code, err.message, res.status);
+    }
+    return body.blueprint as MaterialBlueprintResponse;
+  })();
+
+  if (!input.signal) {
+    inflightBlueprintMap.set(dedupKey, promise);
+    void promise.finally(() => {
+      if (inflightBlueprintMap.get(dedupKey) === promise) {
+        inflightBlueprintMap.delete(dedupKey);
+      }
+    });
+  }
+  return promise;
+}
+
+export async function prepareConceptContract(
+  input: {
+    modelName: string;
+    embeddingModel?: string;
+    conceptId: string;
+    conceptTitle: string;
+    subjectId: string;
+    documentIds: string[];
+    learningGoal?: string;
+    explainQuestion?: string;
+    sourcePages?: number[];
+    phase?: Phase;
+    rubricScope?: RubricScope;
+    autoConfirm?: boolean;
+    signal?: AbortSignal;
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<PrepareConceptResponse> {
+  const dedupKey = `${input.conceptId}|${[...input.documentIds].sort().join("+")}|${input.phase ?? "EXPLAIN"}|${input.rubricScope ?? "full_explanation"}`;
+  if (!input.signal) {
+    const existing = inflightPrepareConceptMap.get(dedupKey);
+    if (existing) return existing;
+  }
+
+  const settings = readLocalAiSettings();
+  const promise = (async () => {
+    const res = await fetchImpl(`${API_BASE}/materials/prepare-concept`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: input.signal,
+      body: JSON.stringify({
+        model_name: input.modelName,
+        embedding_model: input.embeddingModel || settings.selectedEmbedModel || undefined,
+        concept_id: input.conceptId,
+        concept_title: input.conceptTitle,
+        subject_id: input.subjectId,
+        document_ids: input.documentIds,
+        learning_goal: input.learningGoal ?? "",
+        explain_question: input.explainQuestion ?? "",
+        source_pages: input.sourcePages,
+        phase: input.phase ?? "EXPLAIN",
+        rubric_scope: input.rubricScope ?? "full_explanation",
+        auto_confirm: input.autoConfirm ?? true,
+        num_ctx: settings.numCtx,
+        max_output_tokens: settings.maxOutputTokens,
+      }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = extractApiError(body, "개념 평가 기준 준비에 실패했습니다.");
+      throw new LocalAIError(err.code, err.message, res.status);
+    }
+    return body as PrepareConceptResponse;
+  })();
+
+  if (!input.signal) {
+    inflightPrepareConceptMap.set(dedupKey, promise);
+    void promise.finally(() => {
+      if (inflightPrepareConceptMap.get(dedupKey) === promise) {
+        inflightPrepareConceptMap.delete(dedupKey);
+      }
+    });
+  }
+  return promise;
+}
+
+export async function warmupLocalModel(
+  modelName: string,
+  keepAlive = "10m",
+  fetchImpl: typeof fetch = fetch,
+): Promise<WarmupModelResponse> {
+  const res = await fetchImpl(`${API_BASE}/local/warmup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model_name: modelName,
+      keep_alive: keepAlive,
+    }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = extractApiError(body, "로컬 모델 워밍업에 실패했습니다.");
+    throw new LocalAIError(err.code, err.message, res.status);
+  }
+  return body as WarmupModelResponse;
+}
+
 export async function confirmLocalContract(
   input: {
     contractId?: string;
@@ -530,6 +742,9 @@ export async function confirmLocalContract(
     rubricScope?: RubricScope;
     criteria: LocalContractCriterion[];
     documentIds: string[];
+    learningGoal?: string;
+    possibleMisconceptions?: string[];
+    transferQuestion?: string;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<LocalEvaluationContract> {
@@ -545,6 +760,9 @@ export async function confirmLocalContract(
       rubric_scope: input.rubricScope ?? "full_explanation",
       criteria: input.criteria,
       document_ids: input.documentIds,
+      learning_goal: input.learningGoal ?? "",
+      possible_misconceptions: input.possibleMisconceptions ?? [],
+      transfer_question: input.transferQuestion ?? "",
     }),
   });
   const body = await res.json().catch(() => null);
@@ -628,7 +846,7 @@ export interface LocalEvaluateResult {
   runId: string;
   evaluation: LiveEvaluation;
   retrievalMode: RetrievalExecutionMode;
-  contractSource: "static_db" | "user_reviewed_material";
+  contractSource: "static_db" | "auto_verified_from_pdf" | "user_reviewed_material";
   contractId: string;
   contractVersion?: number;
   questionText?: string;
@@ -776,6 +994,14 @@ export async function evaluateWithLocalAI(input: {
     rubricItems,
   };
 
+  const resolvedContractSource: LocalEvaluateResult["contractSource"] =
+    body.contractSource === "auto_verified_from_pdf"
+      ? "auto_verified_from_pdf"
+      : body.contractSource === "user_reviewed_material"
+        ? "user_reviewed_material"
+        : "static_db";
+  const isPdfMaterialContract = resolvedContractSource !== "static_db";
+
   // Deterministic PolicyEngine calculates final score & PASS / RETRY / HOLD!
   const evaluation = evaluatePolicy({
     candidate,
@@ -784,6 +1010,10 @@ export async function evaluateWithLocalAI(input: {
     selfScore: input.selfScore,
     phase: input.phase,
     attemptCount: input.attemptCount,
+    evidenceSourceLabel: isPdfMaterialContract
+      ? "내 PDF 강의자료 원문"
+      : "시연용 개념 카드 fixture",
+    evidenceKind: isPdfMaterialContract ? "verified" : "fixture",
   });
 
   if (body.holdForcedReason && evaluation.passed === null) {
@@ -794,10 +1024,7 @@ export async function evaluateWithLocalAI(input: {
     runId: String(body.runId ?? runId),
     evaluation,
     retrievalMode: (body.retrievalMode as RetrievalExecutionMode) ?? "keyword_only",
-    contractSource:
-      body.contractSource === "user_reviewed_material"
-        ? "user_reviewed_material"
-        : "static_db",
+    contractSource: resolvedContractSource,
     contractId: String(body.contractId ?? ""),
     contractVersion:
       typeof body.contractVersion === "number" ? body.contractVersion : undefined,

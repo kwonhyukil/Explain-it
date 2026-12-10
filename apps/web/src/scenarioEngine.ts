@@ -109,6 +109,9 @@ export function createSession(
 }
 
 export function isSelfCheckSession(session: LearningSession): boolean {
+  if (session.sessionEvaluationMode === "live_ai") {
+    return false;
+  }
   return (
     session.sessionEvaluationMode === "self_check" ||
     !isDbDemoConcept(session.conceptId)
@@ -312,6 +315,7 @@ export interface SubmitProvenance {
   modelDigest?: string;
   contractId?: string;
   contractVersion?: number;
+  contractTrustLevel?: "static_db" | "auto_verified_from_pdf" | "user_reviewed_material";
   evaluatedQuestionText?: string;
   evaluatedQuestionId?: string;
   evidenceSnapshotId?: string;
@@ -540,6 +544,7 @@ export function submit(
     modelDigest: provenance?.modelDigest,
     contractId: provenance?.contractId,
     contractVersion: provenance?.contractVersion,
+    contractTrustLevel: provenance?.contractTrustLevel,
     evidenceSnapshotId: provenance?.evidenceSnapshotId,
     policyVersion: isLive ? (provenance?.policyVersion ?? "policy-v3.5") : undefined,
     retrievalMode: provenance?.retrievalMode,
@@ -592,6 +597,46 @@ export interface NextTransition {
  */
 export function effectiveScenarioSteps(session: LearningSession): ScenarioStep[] {
   const scenario = getScenario(session.scenarioId);
+  const isStaticDbConcept = dbCatalogConcepts.some(
+    (c) => c.id === session.conceptId,
+  );
+
+  // User-uploaded PDF / custom concept evaluated with Local AI uses a clean 2-step
+  // Reverse-Explanation + Self-Correction cycle (`EXPLAIN -> REVISE -> COMPLETED`).
+  const isUserPdfLocalAi =
+    !isStaticDbConcept &&
+    (session.sessionEvaluationMode === "live_ai" ||
+      session.attempts.some((a) => getAttemptSource(a) === "local_ai_user"));
+  if (isUserPdfLocalAi) {
+    const explainQ =
+      session.customQuestionText?.trim() ||
+      `'${session.conceptTitleSnapshot ?? session.conceptId}'의 핵심 원리를 자신의 언어로 설명해 주세요.`;
+    return [
+      {
+        questionId: `${session.conceptId}-pdf-explain`,
+        rubricId: `${session.conceptId}-pdf-rubric`,
+        rubricScope: "full_explanation",
+        targetCriterionIds: [],
+        phase: "EXPLAIN",
+        question: explainQ,
+        sampleAnswer: "",
+        evaluationKey: "misconception",
+        nextPhase: "REVISE",
+      },
+      {
+        questionId: `${session.conceptId}-pdf-revise`,
+        rubricId: `${session.conceptId}-pdf-rubric`,
+        rubricScope: "full_explanation",
+        targetCriterionIds: [],
+        phase: "REVISE",
+        question:
+          "앞선 AI 진단과 원문 근거를 바탕으로, 다르게 이해했거나 빠뜨린 핵심 개념을 보완해 다시 설명해 주세요.",
+        sampleAnswer: "",
+        evaluationKey: "revise_pass",
+      },
+    ];
+  }
+
   const isIsolationLiveJourney =
     session.conceptId === "isolation" &&
     session.scenarioId === "hold" &&
@@ -791,6 +836,12 @@ export function resolveNextTransition(
           nextPhase: steps[transferIndex].phase,
         };
       }
+      // Passed EXPLAIN and no TRANSFER step follows -> complete cleanly to Before/After Result!
+      return {
+        kind: "COMPLETE",
+        nextStepIndex: steps.length,
+        nextPhase: null,
+      };
     }
   }
 

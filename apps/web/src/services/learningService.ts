@@ -25,10 +25,12 @@ import {
   isDocumentPendingServerDelete,
   listLocalContracts,
   LocalAIError,
+  prepareConceptContract,
   readLocalAiSettings,
   resolveMatchingLocalContract,
 } from "./LocalAIService";
 import { mockService } from "./mockService";
+import { readWorkspaceState, resolveConcept } from "./workspaceService";
 
 export type AiMode = "mock" | "local_ai" | "live";
 
@@ -158,16 +160,70 @@ export function createLearningService(
             conceptId: session.conceptId,
           });
           // P0-01: Strictly resolve matching contract (NEVER fall back to contracts[0]!)
-          const matched = resolveMatchingLocalContract(contracts, {
+          let matched = resolveMatchingLocalContract(contracts, {
             conceptId: session.conceptId,
             phase: step.phase,
             rubricScope: targetScope,
             questionId: step.questionId,
           });
+
+          // v4.0 Stage 2 On-Demand: If this is a PDF-backed concept and no contract exists yet,
+          // prepare & ground-verify the contract automatically (sharing any in-flight prefetch)!
+          if (!matched && settings.selectedChatModel.trim()) {
+            const ws = readWorkspaceState();
+            const conceptObj = resolveConcept(session.conceptId, ws, {
+              title: session.conceptTitleSnapshot,
+              course: session.subjectTitleSnapshot,
+              subjectId: session.subjectId,
+            });
+            const docIds = [
+              ...(session.materialId ? [session.materialId] : []),
+              ...(conceptObj.linkedMaterialIds ?? []),
+            ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
+
+            if (docIds.length > 0 && (session.subjectId || conceptObj.subjectId)) {
+              const deletedRef = docIds.find((docId) =>
+                isDocumentPendingServerDelete(docId),
+              );
+              if (deletedRef) {
+                throw new LocalAIError(
+                  "DELETED_MATERIAL_PENDING_SYNC",
+                  "삭제된 학습자료의 서버 색인 동기화가 완료되지 않아 로컬 AI 평가를 실행할 수 없습니다. '내 강의실'에서 삭제 동기화를 완료해 주세요.",
+                );
+              }
+              const prepRes = await prepareConceptContract({
+                modelName: settings.selectedChatModel,
+                embeddingModel: settings.selectedEmbedModel || undefined,
+                conceptId: session.conceptId,
+                conceptTitle: conceptObj.title,
+                subjectId: session.subjectId ?? conceptObj.subjectId ?? "db",
+                documentIds: docIds,
+                learningGoal: conceptObj.learningGoal ?? conceptObj.description,
+                explainQuestion:
+                  session.customQuestionText ?? conceptObj.explainQuestion ?? step.question,
+                sourcePages: conceptObj.sourcePages,
+                phase: step.phase === "REVISE" ? "EXPLAIN" : step.phase,
+                rubricScope: targetScope,
+                autoConfirm: true,
+              });
+              if (prepRes.autoConfirmed && prepRes.contract) {
+                matched = prepRes.contract;
+              } else {
+                const reason =
+                  prepRes.groundingReport.failureReasons[0] ??
+                  "원문 근거 인용 또는 질문 일치를 자동으로 확인하지 못했습니다.";
+                throw new LocalAIError(
+                  "CONTRACT_GROUNDING_FAILED",
+                  `PDF 원문 기반 AI 평가 기준 자동 검증을 통과하지 못해 임의 평가를 중단했습니다 (${reason}). 강의자료 상세 화면에서 기준을 검토하거나 자기점검으로 학습해 주세요.`,
+                );
+              }
+            }
+          }
+
           if (!matched) {
             throw new LocalAIError(
               "NO_MATCHING_CONTRACT",
-              "현재 학습 단계와 질문에 일치하는 확정된 평가 계약이 없습니다. '내 학습자료'에서 이 단계의 평가 기준을 구성하거나 자기점검으로 학습해 주세요.",
+              "현재 학습 단계와 질문에 일치하는 확정된 평가 계약이 없습니다. '내 강의실'에서 자료를 준비하거나 자기점검으로 학습해 주세요.",
             );
           }
           const deletedRef = matched.documentVersions.find((ref) =>
@@ -280,6 +336,7 @@ export function createLearningService(
               modelDigest: localRes.modelDigest,
               contractId: localRes.contractId,
               contractVersion: localRes.contractVersion,
+              contractTrustLevel: localRes.contractSource,
               evaluatedQuestionText:
                 localRes.questionText ?? confirmedContract?.questionText,
               evaluatedQuestionId: confirmedContract?.questionId ?? step.questionId,

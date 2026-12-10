@@ -29,6 +29,8 @@ export interface PolicyInput {
   selfScore: number | null;
   phase: Phase;
   attemptCount?: number;
+  evidenceSourceLabel?: string;
+  evidenceKind?: "fixture" | "verified";
 }
 
 export function classifyMetacognitiveGap(gap: number): MetacognitiveRisk {
@@ -44,6 +46,8 @@ export function evaluatePolicy({
   selfScore,
   phase,
   attemptCount = 1,
+  evidenceSourceLabel = "시연용 개념 카드 fixture",
+  evidenceKind = "fixture",
 }: PolicyInput): LiveEvaluation {
   if (
     !rubric ||
@@ -114,10 +118,10 @@ export function evaluatePolicy({
       ? [
           {
             id: source.id,
-            source: "시연용 개념 카드 fixture",
+            source: evidenceSourceLabel,
             locator: source.page,
             quote: source.text,
-            kind: "fixture" as const,
+            kind: evidenceKind,
           },
         ]
       : [];

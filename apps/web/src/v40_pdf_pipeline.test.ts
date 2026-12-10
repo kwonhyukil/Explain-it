@@ -1,0 +1,287 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  __setMockPersistentBackendForTest,
+  clearAllMaterialChunks,
+  createInMemoryPersistentBackendForTest,
+} from "./infrastructure/materialStore";
+import {
+  clearPendingIndexDelete,
+  writeLocalAiSettings,
+} from "./services/LocalAIService";
+import { clearMaterialOperations } from "./services/materialOperationService";
+import { runPdfStudioUploadPipeline } from "./services/pdfStudioPipeline";
+import { evaluatePolicy } from "./services/PolicyEngine";
+import {
+  clearWorkspaceState,
+  getMaterialConcepts,
+  getUserConcepts,
+  getUserSubjects,
+  readWorkspaceState,
+} from "./services/workspaceService";
+import { createSession, effectiveScenarioSteps, resolveNextTransition, submit } from "./scenarioEngine";
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return [...store.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
+describe("Explain-It v4.0 PDF Studio Pipeline & User Workspace Isolation", () => {
+  beforeEach(async () => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    vi.stubGlobal("sessionStorage", createMemoryStorage());
+    __setMockPersistentBackendForTest(createInMemoryPersistentBackendForTest());
+    clearWorkspaceState();
+    clearMaterialOperations();
+    clearPendingIndexDelete("any");
+    await clearAllMaterialChunks();
+    writeLocalAiSettings({
+      selectedChatModel: "qwen3:4b-instruct-2507-q4_K_M",
+      selectedEmbedModel: "qwen3-embedding:0.6b",
+      useReranker: false,
+      numCtx: 4096,
+      maxOutputTokens: 1024,
+    });
+  });
+
+  it("초기 상태에서는 사전 등록된 32개 기본 개념과 4과목을 일반 사용자 뷰(getUserSubjects/getUserConcepts)에 노출하지 않는다", () => {
+    const ws = readWorkspaceState();
+    expect(getUserSubjects(ws)).toHaveLength(0);
+    expect(getUserConcepts(ws)).toHaveLength(0);
+  });
+
+  it("로컬 AI 정상 시 텍스트/PDF 업로드가 추출 → 색인 → Blueprint → 개념 생성 및 1번 개념 프리페치까지 원스텝으로 완료된다", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith("/local/status")) {
+        return new Response(
+          JSON.stringify({
+            ollama: {
+              available: true,
+              base_url: "http://127.0.0.1:11434",
+              ollama_no_cloud_configured: true,
+              installed_models: [
+                { name: "qwen3:4b-instruct-2507-q4_K_M", model: "qwen3:4b-instruct-2507-q4_K_M" },
+                { name: "qwen3-embedding:0.6b", model: "qwen3-embedding:0.6b" },
+              ],
+              running_models: [],
+            },
+            reranker: { enabled: false, available: false, model_name: "", device: "cpu", local_files_only: true },
+            indexed_documents: 0,
+            total_documents: 0,
+            concurrency_limit: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/materials/index")) {
+        return new Response(
+          JSON.stringify({
+            status: { document_id: "doc-1", index_status: "READY", total_chunks: 1, indexed_chunks: 1 },
+            chunk_ids: ["c1"],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/materials/blueprint")) {
+        return new Response(
+          JSON.stringify({
+            blueprint: {
+              documentId: "doc-1",
+              inferredSubjectName: "운영체제",
+              documentTitle: "교착 상태 핵심 노트",
+              summaryOneLine: "교착 상태의 4가지 필요조건과 해결 기법을 정리합니다.",
+              samplingStrategy: "full_document",
+              includedChunkCount: 1,
+              totalChunkCount: 1,
+              totalPages: 1,
+              modelName: "qwen3:4b-instruct-2507-q4_K_M",
+              durationMs: 320,
+              concepts: [
+                {
+                  order: 1,
+                  title: "교착 상태의 4가지 필요조건",
+                  learningGoal: "상호 배제, 점유와 대기, 비선점, 순환 대기를 설명할 수 있다.",
+                  explainQuestion: "교착 상태가 발생하기 위한 4가지 필요조건을 설명해 보세요.",
+                  sourcePages: [1],
+                  anchorChunkIds: ["c1"],
+                },
+                {
+                  order: 2,
+                  title: "은행원 알고리즘과 안전 상태",
+                  learningGoal: "안전 순서열 존재 여부를 시뮬레이션하는 원리를 설명할 수 있다.",
+                  explainQuestion: "은행원 알고리즘이 안전 상태를 판별하는 방식을 설명해 보세요.",
+                  sourcePages: [1],
+                  anchorChunkIds: ["c1"],
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/materials/prepare-concept")) {
+        return new Response(
+          JSON.stringify({
+            autoConfirmed: true,
+            contract: null,
+            groundingReport: {
+              passed: true,
+              questionAligned: true,
+              requiredCriteriaPreserved: true,
+              verifiedCriterionCount: 2,
+              totalCriterionCount: 2,
+              quoteCoverageThreshold: 0.55,
+              lexicalSupportThreshold: 0.25,
+              items: [],
+              failureReasons: [],
+              disclaimer: "ok",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const stages: string[] = [];
+    const res = await runPdfStudioUploadPipeline({
+      source: {
+        kind: "text_paste",
+        title: "운영체제 데드락 노트",
+        text: "교착 상태는 상호 배제, 점유와 대기, 비선점, 순환 대기 네 조건이 동시에 성립할 때 발생합니다. 은행원 알고리즘은 안전 순서열을 확인해 회피합니다.",
+      },
+      onProgress: (p) => stages.push(p.stage),
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(res.usedLocalAi).toBe(true);
+    expect(res.reusedExisting).toBe(false);
+    expect(res.material.blueprintStatus).toBe("ready");
+    expect(res.concepts).toHaveLength(2);
+    expect(res.concepts[0].recommendedOrder).toBe(1);
+    expect(stages).toEqual(["extract", "save_and_index", "blueprint", "ready"]);
+    expect(calls.some((u) => u.endsWith("/materials/blueprint"))).toBe(true);
+    // Non-blocking background prefetch fired for Concept #1
+    await Promise.resolve();
+    expect(calls.some((u) => u.endsWith("/materials/prepare-concept"))).toBe(true);
+
+    const ws = readWorkspaceState();
+    expect(getUserSubjects(ws).map((s) => s.name)).toContain("운영체제");
+    expect(getMaterialConcepts(res.material.id, ws)).toHaveLength(2);
+
+    // Uploading identical text again reuses existing material cleanly
+    const dupRes = await runPdfStudioUploadPipeline({
+      source: {
+        kind: "text_paste",
+        title: "운영체제 데드락 노트",
+        text: "교착 상태는 상호 배제, 점유와 대기, 비선점, 순환 대기 네 조건이 동시에 성립할 때 발생합니다. 은행원 알고리즘은 안전 순서열을 확인해 회피합니다.",
+      },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(dupRes.reusedExisting).toBe(true);
+    expect(dupRes.material.id).toBe(res.material.id);
+  });
+
+  it("로컬 AI 오프라인 시 AI 분석을 사칭하지 않고 규칙 기반 후보(fallback_rule)와 안내 메시지로 안전 전환한다", async () => {
+    const offlineFetch = vi.fn(async () => {
+      throw new Error("ECONNREFUSED");
+    });
+
+    const res = await runPdfStudioUploadPipeline({
+      source: {
+        kind: "text_paste",
+        title: "네트워크 TCP 노트",
+        text: "## 1. TCP 3-Way Handshake\nTCP는 SYN, SYN-ACK, ACK 세 단계로 연결을 수립합니다.\n\n## 2. 혼잡 제어\n슬로우 스타트와 혼잡 회피로 패킷 손실을 제어합니다.",
+      },
+      fetchImpl: offlineFetch as unknown as typeof fetch,
+    });
+
+    expect(res.usedLocalAi).toBe(false);
+    expect(res.material.blueprintStatus).toBe("fallback_rule");
+    expect(res.fallbackNotice).toContain("규칙 기반");
+    expect(res.concepts.length).toBeGreaterThanOrEqual(1);
+    expect(res.concepts[0].originType).toBe("pdf_rule_fallback");
+  });
+
+  it("사용자 PDF 개념의 로컬 AI 세션은 EXPLAIN -> REVISE -> COMPLETED 2단계 흐름으로 자연 완결되며 PDF 원문 라벨을 보존한다", () => {
+    const session = createSession("misconception", "concept-pdf-dl1", "free", "deep", undefined, undefined, {
+      subjectId: "subj-os",
+      subjectTitleSnapshot: "운영체제",
+      conceptTitleSnapshot: "교착 상태의 4가지 필요조건",
+      materialId: "doc-os-1",
+      materialTitleSnapshot: "운영체제 데드락 강의노트",
+      customQuestionText: "교착 상태의 4가지 필요조건을 설명해 보세요.",
+      sessionEvaluationMode: "live_ai",
+    });
+
+    const steps = effectiveScenarioSteps(session);
+    expect(steps.map((s) => s.phase)).toEqual(["EXPLAIN", "REVISE"]);
+
+    const pdfEval = evaluatePolicy({
+      candidate: {
+        rubricResults: [
+          { rubricId: "C1", status: "MATCHED", evidenceId: "chunk-1", detail: "충족" },
+          { rubricId: "C2", status: "MATCHED", evidenceId: "chunk-1", detail: "충족" },
+        ],
+        hasUnsupportedClaim: false,
+        evidenceConflict: false,
+        hintForNextStep: "",
+      },
+      rubric: {
+        rubricId: "pdf-r1",
+        scope: "full_explanation",
+        version: "PDF-AI-V1",
+        approvedSources: [{ id: "chunk-1", page: "p.1", text: "상호 배제, 점유와 대기, 비선점, 순환 대기" }],
+        rubricItems: [
+          { id: "C1", keyword: "상호 배제", weight: 50, required: true, evidenceIds: ["chunk-1"] },
+          { id: "C2", keyword: "순환 대기", weight: 50, required: true, evidenceIds: ["chunk-1"] },
+        ],
+      },
+      answerLength: 45,
+      selfScore: 80,
+      phase: "EXPLAIN",
+      evidenceSourceLabel: "내 PDF 강의자료 원문",
+      evidenceKind: "verified",
+    });
+
+    expect(pdfEval.judgments[0].evidence[0].source).toBe("내 PDF 강의자료 원문");
+    expect(pdfEval.judgments[0].evidence[0].kind).toBe("verified");
+
+    const afterPass = submit(
+      session,
+      "상호 배제, 점유와 대기, 비선점, 순환 대기 4가지 조건이 동시에 성립해야 데드락이 발생합니다.",
+      80,
+      pdfEval,
+      {
+        evaluationSource: "local_ai_user",
+        provider: "ollama",
+        contractId: "local-contract-1",
+        contractVersion: 1,
+        contractTrustLevel: "auto_verified_from_pdf",
+      },
+    );
+    const transition = resolveNextTransition(afterPass);
+    expect(transition.kind).toBe("COMPLETE");
+  });
+});
