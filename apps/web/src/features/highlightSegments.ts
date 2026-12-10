@@ -36,7 +36,16 @@ export function buildHighlightSegments(
   const spans: NormalizedSpan[] = [];
 
   for (const j of judgments) {
-    const range = j.highlightRange;
+    let range = j.highlightRange;
+    if (!range && j.highlight && j.verdict !== "MISSING") {
+      const quote = j.highlight.trim();
+      if (quote.length >= 2) {
+        const idx = text.indexOf(quote);
+        if (idx >= 0) {
+          range = { start: idx, end: idx + quote.length };
+        }
+      }
+    }
     if (!range) continue;
     if (!Number.isFinite(range.start) || !Number.isFinite(range.end)) continue;
     if (range.start >= range.end) continue;

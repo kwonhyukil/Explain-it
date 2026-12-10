@@ -175,6 +175,12 @@ export interface WorkflowEvent {
   summary?: string;
 }
 
+export type EvidenceGroundingKind =
+  | "verbatim_quote"
+  | "ai_summary"
+  | "related_excerpt"
+  | "unverified";
+
 export interface LocalContractCriterion {
   id: string;
   keyword: string;
@@ -183,6 +189,7 @@ export interface LocalContractCriterion {
   required: boolean;
   evidenceIds: string[];
   sourceQuote?: string;
+  groundingKind?: EvidenceGroundingKind;
 }
 
 export interface CriterionGroundingItem {
@@ -190,6 +197,8 @@ export interface CriterionGroundingItem {
   required: boolean;
   evidenceIdsValid: boolean;
   quoteVerified: boolean;
+  exactSubstringMatch?: boolean;
+  groundingKind?: EvidenceGroundingKind;
   quoteCoverage: number;
   lexicalSupport: number;
   remappedEvidenceIds: string[];
@@ -426,6 +435,7 @@ export interface Evidence {
   sourceUrl?: string;
   kind?: "fixture" | "verified";
   evidenceType?: EvidenceSourceType;
+  groundingKind?: EvidenceGroundingKind;
   documentId?: string;
   pageNumber?: number | null;
   chunkId?: string;

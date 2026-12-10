@@ -13,6 +13,7 @@ export interface CandidateItem {
   status: "MATCHED" | "MISCONCEPTION" | "MISSING";
   evidenceId: string | null;
   detail: string;
+  studentQuote?: string | null;
 }
 
 export interface Candidate {
@@ -122,10 +123,15 @@ export function evaluatePolicy({
             locator: source.page,
             quote: source.text,
             kind: evidenceKind,
+            groundingKind: item.groundingKind,
           },
         ]
       : [];
     const itemMaxScore = Number((item.weight / 10).toFixed(1));
+    const trimmedStudentQuote =
+      typeof found.studentQuote === "string" && found.studentQuote.trim().length > 0
+        ? found.studentQuote.trim()
+        : undefined;
     return {
       code: item.id,
       criterionId: item.id,
@@ -144,6 +150,7 @@ export function evaluatePolicy({
       weight: item.weight,
       reason: found.detail,
       evidence,
+      highlight: trimmedStudentQuote,
     };
   });
 

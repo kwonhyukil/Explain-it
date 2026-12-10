@@ -9,7 +9,12 @@ import {
   writeLocalAiSettings,
 } from "./services/LocalAIService";
 import { clearMaterialOperations } from "./services/materialOperationService";
-import { runPdfStudioUploadPipeline } from "./services/pdfStudioPipeline";
+import {
+  prepareConceptContractWithAutoIndex,
+  runPdfStudioUploadPipeline,
+} from "./services/pdfStudioPipeline";
+import { areAttemptsScoreComparable } from "./features/evaluationSource";
+import { prepareConceptContract } from "./services/LocalAIService";
 import { evaluatePolicy } from "./services/PolicyEngine";
 import {
   clearWorkspaceState,
@@ -283,5 +288,280 @@ describe("Explain-It v4.0 PDF Studio Pipeline & User Workspace Isolation", () =>
     );
     const transition = resolveNextTransition(afterPass);
     expect(transition.kind).toBe("COMPLETE");
+  });
+
+  it("P0-02 & P0-03: PolicyEngine은 원문 인용 유형(groundingKind)·studentQuote를 전달하고, v1↔v2 계약 버전 간 점수 비교를 차단한다", () => {
+    const evalV1 = evaluatePolicy({
+      candidate: {
+        rubricResults: [
+          {
+            rubricId: "C1",
+            status: "MATCHED",
+            evidenceId: "chunk-1",
+            detail: "충족",
+            studentQuote: "상호 배제와 순환 대기가 필요합니다",
+          },
+          {
+            rubricId: "C2",
+            status: "MATCHED",
+            evidenceId: "chunk-1",
+            detail: "충족",
+          },
+        ],
+        hasUnsupportedClaim: false,
+        evidenceConflict: false,
+        hintForNextStep: "",
+      },
+      rubric: {
+        rubricId: "pdf-r1",
+        scope: "full_explanation",
+        version: "LOCAL-V1",
+        approvedSources: [
+          {
+            id: "chunk-1",
+            page: "1쪽",
+            text: "상호 배제, 점유와 대기, 비선점, 순환 대기",
+          },
+        ],
+        rubricItems: [
+          {
+            id: "C1",
+            keyword: "4가지 조건",
+            weight: 50,
+            required: true,
+            evidenceIds: ["chunk-1"],
+            groundingKind: "verbatim_quote",
+          },
+          {
+            id: "C2",
+            keyword: "동시 성립",
+            weight: 50,
+            required: false,
+            evidenceIds: ["chunk-1"],
+            groundingKind: "ai_summary",
+          },
+        ],
+      },
+      answerLength: 40,
+      selfScore: 60,
+      phase: "EXPLAIN",
+      evidenceSourceLabel: "내 PDF 강의자료 원문",
+      evidenceKind: "verified",
+    });
+
+    expect(evalV1.judgments[0].evidence[0].groundingKind).toBe("verbatim_quote");
+    expect(evalV1.judgments[1].evidence[0].groundingKind).toBe("ai_summary");
+    expect(evalV1.judgments[0].highlight).toBe("상호 배제와 순환 대기가 필요합니다");
+
+    const baseAttempt = {
+      id: "att-1",
+      conceptId: "concept-dl-1",
+      stepIndex: 0,
+      phase: "EXPLAIN" as const,
+      rubricScope: "full_explanation" as const,
+      question: "교착 상태 설명",
+      answer: "원본 설명",
+      selfScore: 60,
+      evaluatedAnswer: "원본 설명",
+      isSampleAnswer: false,
+      evaluationSource: "local_ai_user" as const,
+      verificationStatus: "verified_local_ai" as const,
+      provider: "ollama" as const,
+      modelName: "qwen3:4b-instruct-2507-q4_K_M",
+      modelDigest: "sha256:abc",
+      contractId: "local-contract-dl-1",
+      contractVersion: 1,
+      policyVersion: "v1",
+      assisted: false,
+      submittedAt: "2026-12-10T01:00:00.000Z",
+      evaluation: evalV1,
+      userEvaluation: null,
+    };
+
+    const revisedSameV1 = { ...baseAttempt, id: "att-2", phase: "REVISE" as const, contractVersion: 1 };
+    const revisedNewV2 = { ...baseAttempt, id: "att-3", phase: "REVISE" as const, contractVersion: 2 };
+
+    expect(areAttemptsScoreComparable(baseAttempt, revisedSameV1, "concept-dl-1", "concept-dl-1")).toBe(true);
+    expect(areAttemptsScoreComparable(baseAttempt, revisedNewV2, "concept-dl-1", "concept-dl-1")).toBe(false);
+  });
+
+  it("P0-04: prepareConceptContract는 AbortSignal 유무가 다른 동시 호출도 단일 요청으로 중복 제거한다", async () => {
+    let networkCalls = 0;
+    let releaseFetch!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+
+    const slowFetch = vi.fn(async () => {
+      networkCalls += 1;
+      await gate;
+      return new Response(
+        JSON.stringify({
+          autoConfirmed: true,
+          contract: {
+            contractId: "local-contract-dedup",
+            version: 1,
+            conceptId: "concept-dedup-1",
+            subjectId: "subj-os",
+            questionId: "q-1",
+            questionText: "질문",
+            phase: "EXPLAIN",
+            rubricId: "r-1",
+            rubricVersion: "LOCAL-V1",
+            rubricScope: "full_explanation",
+            criteria: [],
+            evidenceSnapshotIds: [],
+            documentVersions: [],
+            trustLevel: "auto_verified_from_pdf",
+            contentHash: "h1",
+            createdAt: "2026-12-10T01:00:00.000Z",
+          },
+          groundingReport: {
+            passed: true,
+            questionAligned: true,
+            requiredCriteriaPreserved: true,
+            verifiedCriterionCount: 2,
+            totalCriterionCount: 2,
+            quoteCoverageThreshold: 0.65,
+            lexicalSupportThreshold: 0.25,
+            items: [],
+            failureReasons: [],
+            disclaimer: "",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const controller = new AbortController();
+    const sharedInput = {
+      modelName: "qwen3:4b-instruct-2507-q4_K_M",
+      conceptId: "concept-dedup-1",
+      conceptTitle: "교착 상태",
+      subjectId: "subj-os",
+      documentIds: ["doc-dedup-1"],
+    };
+
+    const pPrefetch = prepareConceptContract(
+      sharedInput,
+      slowFetch as unknown as typeof fetch,
+    );
+    const pSession = prepareConceptContract(
+      { ...sharedInput, signal: controller.signal },
+      slowFetch as unknown as typeof fetch,
+    );
+
+    // Abort only the navigated-away caller; prefetch must still complete cleanly
+    controller.abort();
+    await expect(pSession).rejects.toThrow();
+
+    releaseFetch();
+    const res = await pPrefetch;
+    expect(res.autoConfirmed).toBe(true);
+    expect(networkCalls).toBe(1);
+  });
+
+  it("Auto-Heal: 로컬 SQLite에 미색인된 자료로 CONTRACT_DOCUMENT_NOT_READY 발생 시 브라우저 IndexedDB 청크를 자동 색인 후 Stage 2를 재시도해 복구한다", async () => {
+    // 1. Offline upload -> saved in browser LocalStorage + IndexedDB, NOT on server yet
+    const offlineFetch = vi.fn(async () => new Response("offline", { status: 503 }));
+    const uploaded = await runPdfStudioUploadPipeline({
+      source: {
+        kind: "text_paste",
+        title: "운영체제 교착 상태 오프라인 등록 노트",
+        text: "## 1. 교착 상태의 정의\n둘 이상의 프로세스가 서로 상대방 자원을 기다리며 무한 대기하는 상태입니다.",
+      },
+      fetchImpl: offlineFetch as unknown as typeof fetch,
+    });
+    expect(uploaded.usedLocalAi).toBe(false);
+
+    // 2. Later, Local AI server is online (fresh SQLite DB without that doc yet!)
+    let prepAttempts = 0;
+    let indexCalls = 0;
+    const healingFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/materials/prepare-concept")) {
+        prepAttempts += 1;
+        if (prepAttempts === 1) {
+          return new Response(
+            JSON.stringify({
+              detail: {
+                code: "CONTRACT_DOCUMENT_NOT_READY",
+                message: `자료 '${uploaded.material.id}'의 로컬 색인이 완료되지 않아 초안을 생성할 수 없습니다.`,
+              },
+            }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            autoConfirmed: true,
+            contract: {
+              contractId: "local-contract-healed",
+              version: 1,
+              conceptId: uploaded.concepts[0].id,
+              subjectId: uploaded.material.subjectId,
+              questionId: "q-healed",
+              questionText: "교착 상태의 정의를 설명해 주세요.",
+              phase: "EXPLAIN",
+              rubricId: "r-healed",
+              rubricVersion: "LOCAL-V1",
+              rubricScope: "full_explanation",
+              criteria: [],
+              evidenceSnapshotIds: [],
+              documentVersions: [],
+              trustLevel: "auto_verified_from_pdf",
+              contentHash: "h-healed",
+              createdAt: "2026-12-10T06:45:00.000Z",
+            },
+            groundingReport: {
+              passed: true,
+              questionAligned: true,
+              requiredCriteriaPreserved: true,
+              verifiedCriterionCount: 1,
+              totalCriterionCount: 1,
+              quoteCoverageThreshold: 0.65,
+              lexicalSupportThreshold: 0.25,
+              items: [],
+              failureReasons: [],
+              disclaimer: "",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/materials/index")) {
+        indexCalls += 1;
+        return new Response(
+          JSON.stringify({
+            status: {
+              document_id: uploaded.material.id,
+              index_status: "READY",
+              total_chunks: 1,
+              indexed_chunks: 1,
+            },
+            chunk_ids: ["c1"],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ detail: "unexpected" }), { status: 404 });
+    });
+
+    const healed = await prepareConceptContractWithAutoIndex(
+      {
+        modelName: "qwen3:4b-instruct-2507-q4_K_M",
+        embeddingModel: "qwen3-embedding:0.6b",
+        conceptId: uploaded.concepts[0].id,
+        conceptTitle: uploaded.concepts[0].title,
+        subjectId: uploaded.material.subjectId,
+        documentIds: [uploaded.material.id],
+      },
+      healingFetch as unknown as typeof fetch,
+    );
+
+    expect(indexCalls).toBe(1);
+    expect(prepAttempts).toBe(2);
+    expect(healed.autoConfirmed).toBe(true);
+    expect(healed.contract?.contractId).toBe("local-contract-healed");
   });
 });

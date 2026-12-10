@@ -25,11 +25,11 @@ import {
   isDocumentPendingServerDelete,
   listLocalContracts,
   LocalAIError,
-  prepareConceptContract,
   readLocalAiSettings,
   resolveMatchingLocalContract,
 } from "./LocalAIService";
 import { mockService } from "./mockService";
+import { prepareConceptContractWithAutoIndex } from "./pdfStudioPipeline";
 import { readWorkspaceState, resolveConcept } from "./workspaceService";
 
 export type AiMode = "mock" | "local_ai" | "live";
@@ -191,7 +191,7 @@ export function createLearningService(
                   "삭제된 학습자료의 서버 색인 동기화가 완료되지 않아 로컬 AI 평가를 실행할 수 없습니다. '내 강의실'에서 삭제 동기화를 완료해 주세요.",
                 );
               }
-              const prepRes = await prepareConceptContract({
+              const prepRes = await prepareConceptContractWithAutoIndex({
                 modelName: settings.selectedChatModel,
                 embeddingModel: settings.selectedEmbedModel || undefined,
                 conceptId: session.conceptId,

@@ -6,7 +6,13 @@ import {
   transferRubrics,
 } from "./rubrics";
 import "./reviewQuestions";
-import type { Criterion, Phase, RubricDefinition, RubricScope } from "../types";
+import type {
+  Criterion,
+  EvidenceGroundingKind,
+  Phase,
+  RubricDefinition,
+  RubricScope,
+} from "../types";
 
 export interface LiveRubric {
   rubricId: string;
@@ -19,6 +25,7 @@ export interface LiveRubric {
     weight: number;
     required: boolean;
     evidenceIds: string[];
+    groundingKind?: EvidenceGroundingKind;
   }[];
 }
 

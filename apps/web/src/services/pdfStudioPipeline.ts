@@ -16,10 +16,12 @@ import {
   generateMaterialBlueprint,
   getLocalStatus,
   indexMaterialOnServer,
+  LocalAIError,
   prepareConceptContract,
   readLocalAiSettings,
   resolvePreferredLocalModels,
   writeLocalAiSettings,
+  type PrepareConceptResponse,
 } from "./LocalAIService";
 import { importMaterialTransaction } from "./materialOperationService";
 import {
@@ -80,6 +82,138 @@ function checkAborted(signal?: AbortSignal): void {
   }
 }
 
+function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("요청을 취소했습니다.", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("요청을 취소했습니다.", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Re-indexes one or more browser-persisted materials (IndexedDB chunks) into the
+ * currently running FastAPI local SQLite RAG store. Heals mismatches caused by
+ * offline uploads, worktree/DB switches, or SQLite resets.
+ */
+export async function syncMaterialsToLocalServer(
+  documentIds: string[],
+  subjectIdOverride?: string,
+  options?: {
+    embeddingModel?: string;
+    signal?: AbortSignal;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<number> {
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const ws = readWorkspaceState();
+  let embedModel =
+    options?.embeddingModel?.trim() ||
+    readLocalAiSettings().selectedEmbedModel.trim();
+
+  if (!embedModel) {
+    try {
+      const st = await getLocalStatus(fetchFn);
+      if (st.ollama.available) {
+        const resolved = resolvePreferredLocalModels(st, readLocalAiSettings());
+        writeLocalAiSettings(resolved);
+        embedModel = resolved.selectedEmbedModel.trim();
+      }
+    } catch {
+      // Best-effort embedding model lookup; skipEmbeddings fallback still indexes BM25 cleanly
+    }
+  }
+
+  let synced = 0;
+  for (const docId of [...new Set(documentIds)]) {
+    const mat = ws.materials.find((m) => m.id === docId);
+    if (!mat) continue;
+    const lookup = await getMaterialChunksDetailed(docId);
+    if (lookup.status !== "found" || lookup.chunks.length === 0) {
+      throw new LocalAIError(
+        "LOCAL_CHUNKS_MISSING",
+        `‘${mat.title}’ 자료의 원문 데이터가 이 브라우저에 남아 있지 않습니다. '내 강의실'에서 해당 PDF를 다시 등록해 주세요.`,
+      );
+    }
+    await indexMaterialOnServer(
+      {
+        documentId: mat.id,
+        subjectId: subjectIdOverride || mat.subjectId,
+        title: mat.title,
+        documentVersion: mat.version,
+        contentHash: mat.contentHash,
+        chunks: lookup.chunks,
+        isPastedText: mat.sourceType === "text_paste",
+        embeddingModel: embedModel || undefined,
+        skipEmbeddings: !embedModel,
+        signal: options?.signal,
+      },
+      fetchFn,
+    );
+    synced += 1;
+  }
+  return synced;
+}
+
+/**
+ * Wraps `prepareConceptContract` with automatic self-healing:
+ * 1) If FastAPI reports `CONTRACT_DOCUMENT_NOT_READY` or `CONTRACT_SUBJECT_MISMATCH`
+ *    (e.g., PDF was uploaded while offline or under a different SQLite DB), automatically
+ *    re-indexes the browser's IndexedDB chunks into the local server and retries once.
+ * 2) If FastAPI reports `LOCAL_AI_BUSY` (429 from single-GPU prefetch slot), waits briefly
+ *    and retries once cleanly.
+ */
+export async function prepareConceptContractWithAutoIndex(
+  input: Parameters<typeof prepareConceptContract>[0],
+  fetchImpl: typeof fetch = fetch,
+): Promise<PrepareConceptResponse> {
+  try {
+    return await prepareConceptContract(input, fetchImpl);
+  } catch (err) {
+    const isIndexMismatch =
+      err instanceof LocalAIError &&
+      (err.code === "CONTRACT_DOCUMENT_NOT_READY" ||
+        err.code === "CONTRACT_SUBJECT_MISMATCH" ||
+        /로컬 색인이 완료되지 않아|소속이 아닙니다/.test(err.message));
+
+    if (isIndexMismatch && input.documentIds.length > 0) {
+      const synced = await syncMaterialsToLocalServer(
+        input.documentIds,
+        input.subjectId,
+        {
+          embeddingModel: input.embeddingModel,
+          signal: input.signal,
+          fetchImpl,
+        },
+      );
+      if (synced > 0) {
+        return await prepareConceptContract(input, fetchImpl);
+      }
+    }
+
+    const isBusy =
+      err instanceof LocalAIError &&
+      (err.code === "LOCAL_AI_BUSY" || err.httpStatus === 429);
+    if (isBusy) {
+      await waitAbortable(1800, input.signal);
+      return await prepareConceptContract(input, fetchImpl);
+    }
+
+    throw err;
+  }
+}
+
 /**
  * Triggers Stage 2 background prefetch for a single concept (e.g. Concept #1)
  * without blocking UI transition. Uses LocalAIService in-flight deduplication.
@@ -91,7 +225,7 @@ export function prefetchConceptContractInBackground(input: {
 }): void {
   const settings = readLocalAiSettings();
   if (!settings.selectedChatModel.trim()) return;
-  void prepareConceptContract(
+  void prepareConceptContractWithAutoIndex(
     {
       modelName: settings.selectedChatModel,
       embeddingModel: settings.selectedEmbedModel || undefined,
@@ -204,7 +338,69 @@ export async function runPdfStudioUploadPipeline(input: {
     (m) => m.contentHash === extraction.contentHash,
   );
   if (existingDup && !input.allowDuplicate) {
-    const existingConcepts = getMaterialConcepts(existingDup.id, latestWs);
+    // If local AI is now online and this previously saved material is either missing
+    // from the local SQLite index or only had a rule-based roadmap, heal it cleanly.
+    try {
+      const status = await getLocalStatus(fetchFn);
+      if (
+        status.ollama.available &&
+        (status.ollama.installed_models?.length ?? 0) > 0
+      ) {
+        if (existingDup.blueprintStatus !== "ready") {
+          completed.push("extract");
+          report(
+            "blueprint",
+            "로컬 AI로 기존 자료를 다시 분석하고 있어요",
+            `‘${existingDup.title}’ 자료를 로컬 서버에 색인하고 핵심 개념을 갱신 중입니다.`,
+            {
+              pageCount: existingDup.pageCount,
+              charCount: existingDup.charCount,
+              chunkCount: existingDup.chunkCount,
+            },
+          );
+          const upgraded = await reanalyzeMaterialWithLocalAi(existingDup.id, {
+            signal: input.signal,
+            fetchImpl: fetchFn,
+          });
+          completed.push("save_and_index", "blueprint", "ready");
+          return {
+            material: upgraded.material,
+            concepts: upgraded.concepts,
+            blueprint: upgraded.blueprint,
+            usedLocalAi: true,
+            reusedExisting: true,
+            lowTextSlideWarning: upgraded.material.lowTextSlideWarning,
+          };
+        }
+
+        // Blueprint already ready: ensure the local SQLite server also holds this document's index
+        const idxRes = await fetchFn(
+          `/api/v1/materials/${encodeURIComponent(existingDup.id)}/index-status`,
+          { signal: input.signal },
+        ).catch(() => null);
+        if (idxRes && idxRes.ok) {
+          const idxBody = (await idxRes.json().catch(() => null)) as
+            | { index_status?: string; subject_id?: string }
+            | null;
+          if (
+            idxBody &&
+            (idxBody.index_status !== "READY" ||
+              (idxBody.subject_id && idxBody.subject_id !== existingDup.subjectId))
+          ) {
+            await syncMaterialsToLocalServer(
+              [existingDup.id],
+              existingDup.subjectId,
+              { signal: input.signal, fetchImpl: fetchFn },
+            );
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      // Offline or transient failure: continue safely with existing browser-saved material
+    }
+
+    const existingConcepts = getMaterialConcepts(existingDup.id, readWorkspaceState());
     completed.push("extract", "save_and_index", "blueprint", "ready");
     report(
       "ready",

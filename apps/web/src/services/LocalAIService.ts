@@ -595,6 +595,32 @@ export function resolvePreferredLocalModels(
   };
 }
 
+function raceWithAbortSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("요청이 취소되었습니다.", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new DOMException("요청이 취소되었습니다.", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function generateMaterialBlueprint(
   input: {
     documentId: string;
@@ -606,9 +632,9 @@ export async function generateMaterialBlueprint(
   fetchImpl: typeof fetch = fetch,
 ): Promise<MaterialBlueprintResponse> {
   const dedupKey = `${input.documentId}|${input.modelName}|${input.maxConcepts ?? 5}`;
-  if (!input.signal) {
-    const existing = inflightBlueprintMap.get(dedupKey);
-    if (existing) return existing;
+  const existing = inflightBlueprintMap.get(dedupKey);
+  if (existing) {
+    return raceWithAbortSignal(existing, input.signal);
   }
 
   const settings = readLocalAiSettings();
@@ -634,15 +660,14 @@ export async function generateMaterialBlueprint(
     return body.blueprint as MaterialBlueprintResponse;
   })();
 
-  if (!input.signal) {
-    inflightBlueprintMap.set(dedupKey, promise);
-    void promise.finally(() => {
-      if (inflightBlueprintMap.get(dedupKey) === promise) {
-        inflightBlueprintMap.delete(dedupKey);
-      }
-    });
-  }
-  return promise;
+  inflightBlueprintMap.set(dedupKey, promise);
+  const cleanupBlueprint = () => {
+    if (inflightBlueprintMap.get(dedupKey) === promise) {
+      inflightBlueprintMap.delete(dedupKey);
+    }
+  };
+  void promise.then(cleanupBlueprint, cleanupBlueprint);
+  return raceWithAbortSignal(promise, input.signal);
 }
 
 export async function prepareConceptContract(
@@ -664,9 +689,10 @@ export async function prepareConceptContract(
   fetchImpl: typeof fetch = fetch,
 ): Promise<PrepareConceptResponse> {
   const dedupKey = `${input.conceptId}|${[...input.documentIds].sort().join("+")}|${input.phase ?? "EXPLAIN"}|${input.rubricScope ?? "full_explanation"}`;
-  if (!input.signal) {
-    const existing = inflightPrepareConceptMap.get(dedupKey);
-    if (existing) return existing;
+  const existing = inflightPrepareConceptMap.get(dedupKey);
+  if (existing) {
+    // P0-04: Share in-flight prefetch even when a caller provides an AbortSignal
+    return raceWithAbortSignal(existing, input.signal);
   }
 
   const settings = readLocalAiSettings();
@@ -674,7 +700,6 @@ export async function prepareConceptContract(
     const res = await fetchImpl(`${API_BASE}/materials/prepare-concept`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: input.signal,
       body: JSON.stringify({
         model_name: input.modelName,
         embedding_model: input.embeddingModel || settings.selectedEmbedModel || undefined,
@@ -700,15 +725,14 @@ export async function prepareConceptContract(
     return body as PrepareConceptResponse;
   })();
 
-  if (!input.signal) {
-    inflightPrepareConceptMap.set(dedupKey, promise);
-    void promise.finally(() => {
-      if (inflightPrepareConceptMap.get(dedupKey) === promise) {
-        inflightPrepareConceptMap.delete(dedupKey);
-      }
-    });
-  }
-  return promise;
+  inflightPrepareConceptMap.set(dedupKey, promise);
+  const cleanupPrep = () => {
+    if (inflightPrepareConceptMap.get(dedupKey) === promise) {
+      inflightPrepareConceptMap.delete(dedupKey);
+    }
+  };
+  void promise.then(cleanupPrep, cleanupPrep);
+  return raceWithAbortSignal(promise, input.signal);
 }
 
 export async function warmupLocalModel(
