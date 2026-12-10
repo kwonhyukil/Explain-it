@@ -16,8 +16,8 @@
   --color-text-primary: #1e293b;
   --color-text-secondary: #52607a; /* WCAG AA >= 6.0:1 on #F7F8FC and #FFFFFF */
   --color-text-muted: #64748b; /* WCAG AA 4.58:1 on #FFFFFF */
-  --color-border: #e2e8f0;
-  --color-border-strong: #cbd5e1;
+  --color-border: #d8e0ec;
+  --color-border-strong: #b8c5d9;
 
   /* Semantic Status (always paired with icon + text) */
   --color-success: #15803d;

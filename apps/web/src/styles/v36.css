@@ -1525,6 +1525,14 @@ summary:focus-visible {
   text-align: center;
 }
 
+.v36-result-hero .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  padding: 10px 18px;
+  line-height: 1.35;
+}
+
 .v36-result-hero h1 {
   margin: 12px 0 8px;
   font-size: var(--text-page-title);
@@ -1846,13 +1854,21 @@ summary:focus-visible {
 }
 
 .v36-readiness-item {
+  min-width: 0;
   padding: 14px;
   border-radius: 12px;
   background: var(--color-surface-subtle);
   border: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+}
+
+.v36-readiness-item .badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .v36-readiness-item span {
