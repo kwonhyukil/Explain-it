@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useParams } from "react-router";
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
+import { GROUNDING_KIND_META } from "../components/learning/EvidenceDisclosure";
 import {
   Badge,
   Button,
@@ -15,11 +16,11 @@ import { getMaterialChunksDetailed } from "../infrastructure/materialStore";
 import { useAppNavigate } from "../navigation";
 import {
   listLocalContracts,
-  prepareConceptContract,
   readLocalAiSettings,
 } from "../services/LocalAIService";
 import {
   prefetchConceptContractInBackground,
+  prepareConceptContractWithAutoIndex,
   reanalyzeMaterialWithLocalAi,
 } from "../services/pdfStudioPipeline";
 import {
@@ -200,7 +201,7 @@ export default function MaterialDetailPage() {
     setPreparingConceptId(concept.id);
     setPrepFeedback("");
     try {
-      const res = await prepareConceptContract({
+      const res = await prepareConceptContractWithAutoIndex({
         modelName: settings.selectedChatModel,
         embeddingModel: settings.selectedEmbedModel || undefined,
         conceptId: concept.id,
@@ -350,8 +351,25 @@ export default function MaterialDetailPage() {
       ? sourceChunks
       : sourceChunks.filter((c) => c.pageNumber === selectedSourcePage);
 
+  const masteredCount = concepts.filter((c) =>
+    mastery.masteredConceptIds.includes(c.id),
+  ).length;
+  const progressPct =
+    concepts.length > 0 ? Math.round((masteredCount / concepts.length) * 100) : 0;
+  const recommendedConcept =
+    concepts.find((c) =>
+      reviews.some(
+        (r) =>
+          r.conceptId === c.id &&
+          (r.reasonKind === "MISCONCEPTION" || r.reasonKind === "MISSING_CORE"),
+      ),
+    ) ??
+    concepts.find((c) => !mastery.masteredConceptIds.includes(c.id)) ??
+    concepts[0] ??
+    null;
+
   return (
-    <div className="v36-page-stack">
+    <div className="v36-page-stack v41-enter">
       {/* Top Breadcrumb & Material Header */}
       <div className="v4-detail-topbar">
         <button
@@ -366,14 +384,39 @@ export default function MaterialDetailPage() {
             <Icon name="fileText" size={15} />
             {showSource ? "PDF 원문 닫기" : "PDF 원문 보기"}
           </Button>
-          <Button
-            kind="ghost"
-            disabled={reanalyzing}
-            onClick={() => void handleReanalyze()}
-          >
-            <Icon name="refresh" size={15} />
-            {reanalyzing ? "AI 재분석 중..." : "AI로 다시 분석"}
-          </Button>
+          <details className="v41-manage-details">
+            <summary>
+              <Icon name="settings" size={14} /> 자료 관리
+            </summary>
+            <div className="v41-manage-menu">
+              <Button
+                kind="secondary"
+                onClick={() => {
+                  setEditMatTitle(material.title);
+                  setEditSubjName(
+                    subject?.name ?? material.inferredSubjectName ?? "",
+                  );
+                  setEditingMeta(true);
+                }}
+              >
+                <Icon name="edit" size={14} /> 제목·과목 수정
+              </Button>
+              <Button
+                kind="secondary"
+                onClick={() => setShowAddConcept((v) => !v)}
+              >
+                <Icon name="plus" size={14} /> 개념 추가
+              </Button>
+              <Button
+                kind="secondary"
+                disabled={reanalyzing}
+                onClick={() => void handleReanalyze()}
+              >
+                <Icon name="refresh" size={14} />
+                {reanalyzing ? "AI 재분석 중..." : "AI로 다시 분석"}
+              </Button>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -474,7 +517,57 @@ export default function MaterialDetailPage() {
             <ErrorState title="AI 재분석 실패" detail={reanalyzeError} />
           </div>
         )}
+
+        {concepts.length > 0 && (
+          <div className="v41-progress-summary" aria-label="강의자료 학습 진행 상태">
+            <div className="v41-progress-label-row">
+              <span>
+                전체 핵심 개념 <strong>{concepts.length}개</strong> 중{" "}
+                <strong>{masteredCount}개</strong> 이해 확인
+              </span>
+              <strong>{progressPct}%</strong>
+            </div>
+            <div className="v41-progress-track" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+              <div
+                className="v41-progress-fill"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </div>
+        )}
       </section>
+
+      {/* Recommended Next Concept Spotlight */}
+      {recommendedConcept && (
+        <section className="v41-next-spotlight" aria-label="다음 추천 개념">
+          <div className="v41-next-spotlight-copy">
+            <div className="v36-inline-actions">
+              <Badge tone="violet" icon="spark">
+                {masteredCount === concepts.length
+                  ? "복습 추천 개념"
+                  : "다음에 설명할 추천 개념"}
+              </Badge>
+              {recommendedConcept.sourcePages &&
+                recommendedConcept.sourcePages.length > 0 && (
+                  <Badge tone="slate">
+                    원문{" "}
+                    {recommendedConcept.sourcePages
+                      .map((p) => `${p}쪽`)
+                      .join("·")}
+                  </Badge>
+                )}
+            </div>
+            <h2>{recommendedConcept.title}</h2>
+            <p>
+              {recommendedConcept.learningGoal ??
+                recommendedConcept.description}
+            </p>
+          </div>
+          <Button onClick={() => handleStartConcept(recommendedConcept)}>
+            바로 설명 시작 <Icon name="arrow" size={16} />
+          </Button>
+        </section>
+      )}
 
       {/* Optional Expandable PDF Source Text Viewer */}
       {showSource && (
@@ -594,7 +687,7 @@ export default function MaterialDetailPage() {
         )}
 
         {concepts.length > 0 ? (
-          <ol className="v4-roadmap-list">
+          <ol className="v41-roadmap-timeline">
             {concepts.map((concept, idx) => {
               const isMastered = mastery.masteredConceptIds.includes(
                 concept.id,
@@ -605,18 +698,33 @@ export default function MaterialDetailPage() {
                   (r.reasonKind === "MISCONCEPTION" ||
                     r.reasonKind === "MISSING_CORE"),
               );
+              const isRecommended = recommendedConcept?.id === concept.id;
               const contract = contractsByConcept[concept.id];
               const isEditing = editingConceptId === concept.id;
+              const orderLabel = String(
+                concept.recommendedOrder ?? idx + 1,
+              ).padStart(2, "0");
 
               return (
-                <li key={concept.id} className="v4-roadmap-card">
-                  <div className="v4-roadmap-card-main">
-                    <span className="v4-roadmap-order" aria-hidden="true">
-                      {String(concept.recommendedOrder ?? idx + 1).padStart(
-                        2,
-                        "0",
-                      )}
+                <li
+                  key={concept.id}
+                  className={`v41-roadmap-node ${
+                    isMastered
+                      ? "completed"
+                      : isRecommended
+                        ? "recommended"
+                        : "upcoming"
+                  }`}
+                >
+                  <div className="v41-roadmap-rail" aria-hidden="true">
+                    <span className="v41-roadmap-step-badge">
+                      {isMastered ? <Icon name="check" size={16} /> : orderLabel}
                     </span>
+                    <span className="v41-roadmap-connector" />
+                  </div>
+
+                  <div className="v4-roadmap-card">
+                  <div className="v4-roadmap-card-main">
                     <div className="v4-roadmap-body">
                       <div className="v4-roadmap-badges">
                         {concept.sourcePages &&
@@ -633,6 +741,13 @@ export default function MaterialDetailPage() {
                                 ? "amber"
                                 : "slate"
                           }
+                          icon={
+                            isMastered
+                              ? "check"
+                              : needsReview
+                                ? "alert"
+                                : undefined
+                          }
                         >
                           {isMastered
                             ? "학습 완료"
@@ -640,6 +755,9 @@ export default function MaterialDetailPage() {
                               ? "복습 필요"
                               : "학습 전"}
                         </Badge>
+                        {isRecommended && !isMastered && (
+                          <Badge tone="violet">추천 순서</Badge>
+                        )}
                         {aiMode === "local_ai" ? (
                           <Badge tone={contract ? "teal" : "slate"}>
                             {contract
@@ -734,7 +852,12 @@ export default function MaterialDetailPage() {
                                         </span>
                                         {cr.sourceQuote && (
                                           <small>
-                                            원문 인용: “{cr.sourceQuote}”
+                                            {cr.groundingKind
+                                              ? `${GROUNDING_KIND_META[cr.groundingKind].label}: `
+                                              : "관련 근거: "}
+                                            {cr.groundingKind === "ai_summary"
+                                              ? cr.sourceQuote
+                                              : `“${cr.sourceQuote}”`}
                                           </small>
                                         )}
                                       </li>
@@ -778,9 +901,13 @@ export default function MaterialDetailPage() {
                   </div>
 
                   <div className="v4-roadmap-cta">
-                    <Button onClick={() => handleStartConcept(concept)}>
+                    <Button
+                      kind={isRecommended && !isMastered ? "primary" : "secondary"}
+                      onClick={() => handleStartConcept(concept)}
+                    >
                       설명 시작 <Icon name="arrow" size={15} />
                     </Button>
+                  </div>
                   </div>
                 </li>
               );

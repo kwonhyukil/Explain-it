@@ -13,9 +13,9 @@ import { Icon } from "../Icon";
 import { Badge, Button, ErrorState } from "../UiPrimitives";
 
 const STAGE_ORDER: { key: StudioPipelineStage; label: string }[] = [
-  { key: "extract", label: "문서 원문 추출" },
-  { key: "save_and_index", label: "검색 색인 준비" },
-  { key: "blueprint", label: "핵심 개념 · 질문 생성" },
+  { key: "extract", label: "강의자료 읽기" },
+  { key: "save_and_index", label: "핵심 내용 및 검색 근거 준비" },
+  { key: "blueprint", label: "AI 학습 콘텐츠 생성" },
   { key: "ready", label: "학습 로드맵 준비 완료" },
 ];
 
@@ -192,10 +192,15 @@ export function PdfUploadDropzone({
                 key={st.key}
                 className={`v4-stage-item ${done ? "done" : active ? "active" : "pending"}`}
               >
-                <span className="v4-stage-dot" aria-hidden="true">
-                  {done ? <Icon name="check" size={13} /> : idx + 1}
-                </span>
-                <span>{st.label}</span>
+                <div className="v4-stage-item-top">
+                  <span className="v4-stage-dot" aria-hidden="true">
+                    {done ? <Icon name="check" size={13} /> : idx + 1}
+                  </span>
+                  <span className="v4-stage-state-tag">
+                    {done ? "완료" : active ? "진행 중" : "대기"}
+                  </span>
+                </div>
+                <span className="v4-stage-label">{st.label}</span>
               </li>
             );
           })}

@@ -48,11 +48,11 @@ import {
   confirmLocalContract,
   isDocumentPendingServerDelete,
   listLocalContracts,
-  prepareConceptContract,
   readLocalAiSettings,
   resolveMatchingLocalContract,
 } from "../services/LocalAIService";
 import { mockService } from "../services/mockService";
+import { prepareConceptContractWithAutoIndex } from "../services/pdfStudioPipeline";
 import {
   getAllConcepts,
   getMaterialConcepts,
@@ -100,6 +100,10 @@ export default function SessionPage() {
     "idle" | "preparing" | "ready" | "failed"
   >("idle");
   const [autoPrepError, setAutoPrepError] = useState<string>("");
+  const [autoPrepFailKind, setAutoPrepFailKind] = useState<
+    "grounding" | "server"
+  >("grounding");
+  const [autoPrepRetryTick, setAutoPrepRetryTick] = useState(0);
   // P1: Post-diagnosis immutable v(N+1) rubric editor state
   const [showRubricEditor, setShowRubricEditor] = useState(false);
   const [editRubricQ, setEditRubricQ] = useState("");
@@ -117,6 +121,7 @@ export default function SessionPage() {
   const [interimVoice, setInterimVoice] = useState("");
   const [voiceError, setVoiceError] = useState("");
   const voiceRef = useRef<VoiceSession | null>(null);
+  const submittingRef = useRef(false);
   const draftRef = useRef(draft);
   const scoreRef = useRef(score);
 
@@ -191,7 +196,7 @@ export default function SessionPage() {
         localSettings.selectedChatModel.trim()
       ) {
         setAutoPrepStatus("preparing");
-        void prepareConceptContract({
+        void prepareConceptContractWithAutoIndex({
           modelName: localSettings.selectedChatModel,
           embeddingModel: localSettings.selectedEmbedModel || undefined,
           conceptId: session.conceptId,
@@ -221,6 +226,7 @@ export default function SessionPage() {
               ]);
               setAutoPrepStatus("ready");
             } else {
+              setAutoPrepFailKind("grounding");
               setAutoPrepStatus("failed");
               setAutoPrepError(
                 res.groundingReport.failureReasons[0] ??
@@ -230,6 +236,7 @@ export default function SessionPage() {
           })
           .catch((err) => {
             if (!active) return;
+            setAutoPrepFailKind("server");
             setAutoPrepStatus("failed");
             setAutoPrepError(
               err instanceof Error
@@ -242,7 +249,13 @@ export default function SessionPage() {
     return () => {
       active = false;
     };
-  }, [aiMode, session?.conceptId, session?.materialId, session?.attempts.length]);
+  }, [
+    aiMode,
+    session?.conceptId,
+    session?.materialId,
+    session?.attempts.length,
+    autoPrepRetryTick,
+  ]);
 
   if (!session) {
     return (
@@ -508,14 +521,30 @@ export default function SessionPage() {
   };
 
   const handleSubmit = () => {
+    if (submittingRef.current || busy || !draft.trim() || submitBlockedByLocalContract) {
+      return;
+    }
+    submittingRef.current = true;
     stopMedia();
-    void action(session.id, "submit", draft, score);
+    void Promise.resolve(action(session.id, "submit", draft, score)).finally(
+      () => {
+        submittingRef.current = false;
+      },
+    );
   };
 
   const handleSubmitSelfCheck = () => {
+    if (submittingRef.current || busy || !draft.trim()) {
+      return;
+    }
+    submittingRef.current = true;
     stopMedia();
     clearError();
-    void action(session.id, "submit_self_check", draft, score);
+    void Promise.resolve(
+      action(session.id, "submit_self_check", draft, score),
+    ).finally(() => {
+      submittingRef.current = false;
+    });
   };
 
   const handleOpenRubricEditor = () => {
@@ -813,7 +842,249 @@ export default function SessionPage() {
                 }
               />
 
-              {/* Step 3 Socratic Correction Question (REVISE only) */}
+              {step.phase === "REVISE" && revisionCoach ? (
+                <div className="v41-revise-split">
+                  {/* Left Sticky Column (Desktop): Previous Explanation & AI Findings */}
+                  <aside
+                    className="v41-revise-left"
+                    aria-label="이전 설명 및 AI 진단 요약"
+                  >
+                    <section className="v41-prev-card">
+                      <div>
+                        <span className="eyebrow">이전 설명 참고</span>
+                        <h3>내가 먼저 작성한 설명과 보완할 부분</h3>
+                      </div>
+
+                      {previousAttempt?.answer && (
+                        <details className="user-answer-details" open>
+                          <summary
+                            style={{
+                              cursor: "pointer",
+                              fontWeight: 600,
+                              fontSize: "13.5px",
+                              color: "var(--color-text-secondary)",
+                              marginBottom: "8px",
+                            }}
+                          >
+                            이전 답변 확인하기
+                          </summary>
+                          <div className="v41-prev-answer-box">
+                            {previousAttempt.answer}
+                          </div>
+                        </details>
+                      )}
+
+                      {(revisionCoach.misconceptions.length > 0 ||
+                        revisionCoach.missing.length > 0) && (
+                        <ul className="v41-finding-list">
+                          {revisionCoach.misconceptions.map((item) => {
+                            const prevJudgment =
+                              previousAttempt?.evaluation?.judgments.find(
+                                (j) => j.code === item.code,
+                              );
+                            const ev = prevJudgment?.evidence?.[0];
+                            return (
+                              <li
+                                className="v41-finding-item misconception"
+                                key={item.code}
+                              >
+                                <strong>
+                                  <Icon name="xCircle" size={15} />
+                                  다르게 이해한 개념 · {item.title}
+                                </strong>
+                                <p>{item.reason}</p>
+                                {ev && (
+                                  <small className="citation-badge">
+                                    근거: {ev.source} ({ev.locator})
+                                  </small>
+                                )}
+                              </li>
+                            );
+                          })}
+                          {revisionCoach.missing.map((item) => (
+                            <li
+                              className="v41-finding-item missing"
+                              key={item.code}
+                            >
+                              <strong>
+                                <Icon name="alert" size={15} />
+                                설명에 빠진 개념 · {item.title}
+                              </strong>
+                              <p>{item.reason}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  </aside>
+
+                  {/* Right Main Column (Desktop): Correction Question, Hint & Revision Editor */}
+                  <div className="v41-revise-right">
+                    <CorrectionQuestion
+                      coach={revisionCoach}
+                      canSpeak={canSpeak}
+                      onSpeakQuestion={(text) => toggleReadQuestion(text)}
+                    />
+
+                    {/* Progressive Optional Hints — STRICTLY REVISE ONLY */}
+                    <HintDisclosure
+                      conceptId={session.conceptId}
+                      hintLevel={session.hintLevel}
+                      busy={busy}
+                      onRequestHint={() => void action(session.id, "hint")}
+                    />
+
+                    {error && (
+                      <ErrorState
+                        title="AI 진단을 완료하지 못했어요"
+                        detail={`${error} 작성한 설명(${draft.trim().length}자)은 안전하게 보관되어 있어요.`}
+                        actions={
+                          <>
+                            <Button
+                              kind="secondary"
+                              disabled={busy || !draft.trim()}
+                              onClick={handleSubmit}
+                            >
+                              다시 시도하기
+                            </Button>
+                            {aiMode === "local_ai" && (
+                              <Button
+                                kind="secondary"
+                                disabled={busy || !draft.trim()}
+                                onClick={handleSubmitSelfCheck}
+                              >
+                                자기점검으로 진행
+                              </Button>
+                            )}
+                            {aiMode !== "mock" && (
+                              <Button
+                                kind="secondary"
+                                onClick={() => {
+                                  setAiMode("mock");
+                                  clearError();
+                                }}
+                              >
+                                체험 모드로 전환
+                              </Button>
+                            )}
+                            <Button
+                              kind="ghost"
+                              onClick={() => void handleSaveAndExit()}
+                            >
+                              저장하고 나가기
+                            </Button>
+                          </>
+                        }
+                      />
+                    )}
+
+                    <ExplanationEditor
+                      draft={draft}
+                      onChange={(val) => {
+                        setDraft(val);
+                        persistDraft(val, score, false);
+                      }}
+                      onSubmitShortcut={() => {
+                        if (!submitBlockedByLocalContract) handleSubmit();
+                      }}
+                      onSaveDraft={() => persistDraft(draft, score, true)}
+                      canListen={canListen}
+                      listening={listening}
+                      interimVoice={interimVoice}
+                      voiceError={voiceError}
+                      onToggleVoice={toggleVoiceInput}
+                      autoSaved={autoSaved}
+                      savedNotice={savedNotice}
+                      aiMode={aiMode}
+                      busy={busy}
+                      showSampleFill={
+                        !selfCheckMode &&
+                        session.mode !== "free" &&
+                        aiMode === "mock" &&
+                        Boolean(step.sampleAnswer)
+                      }
+                      onFillSample={() => {
+                        const sample = step.sampleAnswer ?? "";
+                        setDraft(sample);
+                        setDraftUsedSample(true);
+                        persistDraft(sample, score, false, {
+                          usedSampleAnswer: true,
+                        });
+                      }}
+                      draftUsedSample={draftUsedSample}
+                      onClearSampleDraft={() => {
+                        setDraft("");
+                        setDraftUsedSample(false);
+                        persistDraft("", score, false, {
+                          usedSampleAnswer: false,
+                        });
+                      }}
+                      helperNote={
+                        localAiSupportedForStep
+                          ? "왼쪽의 보완 포인트를 참고해 내 말로 다시 설명해 보세요."
+                          : selfCheckMode
+                            ? "제출 후 자료 근거와 자기점검 체크리스트를 확인할 수 있어요."
+                            : undefined
+                      }
+                    />
+
+                    <ConfidenceSelector
+                      score={score}
+                      onChange={(next) => {
+                        setScore(next);
+                        persistDraft(draft, next, false);
+                      }}
+                    />
+
+                    <div className="v36-submit-footer">
+                      <span
+                        style={{
+                          fontSize: "13.5px",
+                          color: "var(--color-text-secondary)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "7px",
+                        }}
+                      >
+                        <Icon name="shield" size={15} />
+                        {!draft.trim()
+                          ? "수정 설명을 한 줄 이상 적으면 제출할 수 있어요."
+                          : aiMode === "local_ai"
+                            ? localAiSupportedForStep
+                              ? `로컬 AI (${localSettings.selectedChatModel || "모델 확인 필요"}) 재진단`
+                              : "확정 평가 기준이 없어 자기점검으로 진행해 주세요."
+                            : selfCheckMode
+                              ? "제출 후 자기점검 체크리스트로 이해도를 확인해요."
+                              : aiMode === "live"
+                                ? "실제 AI 재진단"
+                                : "체험 모드 시연 재진단"}
+                      </span>
+                      <div className="v36-inline-actions">
+                        {submitBlockedByLocalContract && (
+                          <Button
+                            kind="secondary"
+                            disabled={busy || !draft.trim()}
+                            onClick={handleSubmitSelfCheck}
+                          >
+                            자기점검으로 제출
+                          </Button>
+                        )}
+                        <Button
+                          disabled={
+                            busy || !draft.trim() || submitBlockedByLocalContract
+                          }
+                          onClick={handleSubmit}
+                        >
+                          {busy ? "재진단 준비 중..." : "설명 제출하기"}{" "}
+                          <Icon name="arrow" size={16} />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+              {/* Step 3 Socratic Correction Question (fallback if non-REVISE) */}
               {revisionCoach && (
                 <CorrectionQuestion
                   coach={revisionCoach}
@@ -845,7 +1116,9 @@ export default function SessionPage() {
                         : localAiMissingModel
                           ? "로컬 AI 모델이 아직 선택되지 않았어요"
                           : autoPrepStatus === "failed"
-                            ? "PDF 원문 기반 평가 기준 자동 검증을 통과하지 못했어요"
+                            ? autoPrepFailKind === "server"
+                              ? "로컬 자료 색인 또는 AI 기준 준비를 완료하지 못했어요"
+                              : "PDF 원문 기반 평가 기준 자동 검증을 통과하지 못했어요"
                             : "이 질문에 일치하는 확정 평가 기준이 없어요"
                     }
                     detail={
@@ -854,11 +1127,19 @@ export default function SessionPage() {
                         : localAiMissingModel
                           ? "설정 > AI 설정에서 로컬 AI 모델을 선택하거나, 아래 버튼으로 자기점검·체험 모드를 이용할 수 있어요."
                           : autoPrepStatus === "failed"
-                            ? `${autoPrepError || "원문 인용 또는 질문 일치를 자동으로 확인하지 못해 임의 평가를 중단했어요."} 강의자료 상세에서 기준을 확인하거나 자기점검으로 학습할 수 있어요.`
+                            ? `${autoPrepError || "원문 인용 또는 질문 일치를 자동으로 확인하지 못해 임의 평가를 중단했어요."} 다시 시도하거나 강의자료 상세에서 확인·자기점검으로 학습할 수 있어요.`
                             : "이 개념의 현재 단계 질문과 일치하는 평가 기준이 아직 없어요. 내 강의실에서 자료를 준비하거나 자기점검으로 학습할 수 있어요."
                     }
                     actions={
                       <>
+                        {autoPrepStatus === "failed" && !pendingDeleteDoc && !localAiMissingModel && (
+                          <Button
+                            kind="secondary"
+                            onClick={() => setAutoPrepRetryTick((n) => n + 1)}
+                          >
+                            다시 시도하기
+                          </Button>
+                        )}
                         {localAiMissingModel && (
                           <Button
                             kind="secondary"
@@ -1068,6 +1349,8 @@ export default function SessionPage() {
                   </Button>
                 </div>
               </div>
+                </>
+              )}
             </>
           )}
 

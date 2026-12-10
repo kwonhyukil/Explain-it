@@ -314,6 +314,9 @@ export function EvaluationView({
                 <small>/{maxTotal}</small>
               </strong>
               <span>진단 점수</span>
+              <p className="v41-score-caveat">
+                항목 충족 요약 · 이해 전체 단정 아님
+              </p>
             </>
           )}
         </div>

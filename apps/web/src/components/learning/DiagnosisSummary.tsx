@@ -16,6 +16,39 @@ export interface DiagnosisSummaryProps {
  * Block C: 설명에 빠진 개념 (Amber Warning)
  * Separate neutral callout for any HOLD items so HOLD is never conflated with pass or fail.
  */
+function DiagnosisItemCard({
+  j,
+  onSelect,
+}: {
+  j: Judgment;
+  onSelect: (code: string) => void;
+}) {
+  const firstEvidence = j.evidence[0];
+  return (
+    <li className="v36-diag-item" key={j.code}>
+      <button
+        type="button"
+        className="breakdown-jump"
+        style={{ textAlign: "left", width: "100%" }}
+        onClick={() => onSelect(j.code)}
+      >
+        <strong>{j.title}</strong>
+      </button>
+      {j.highlight && (
+        <div className="v41-student-quote-chip">
+          <strong>내 문장</strong>“{j.highlight}”
+        </div>
+      )}
+      <p>{j.reason}</p>
+      {firstEvidence && (
+        <small className="citation-badge">
+          근거 · {firstEvidence.locator}
+        </small>
+      )}
+    </li>
+  );
+}
+
 export function DiagnosisSummary({
   matchedItems,
   misconceptionItems,
@@ -26,8 +59,8 @@ export function DiagnosisSummary({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <div
-        className="v36-diagnosis-3grid"
-        aria-label="이해한 개념, 다르게 이해한 개념, 빠진 개념 요약"
+        className={holdItems.length > 0 ? "v36-diagnosis-3grid v41-diagnosis-4grid" : "v36-diagnosis-3grid"}
+        aria-label="이해한 개념, 다르게 이해한 개념, 빠진 개념, 판정 보류 요약"
       >
         <section className="v36-diag-col match">
           <div className="v36-diag-col-head">
@@ -37,17 +70,11 @@ export function DiagnosisSummary({
           {matchedItems.length > 0 ? (
             <ul className="v36-diag-list">
               {matchedItems.map((j) => (
-                <li className="v36-diag-item" key={j.code}>
-                  <button
-                    type="button"
-                    className="breakdown-jump"
-                    style={{ textAlign: "left", width: "100%" }}
-                    onClick={() => onSelectCriterion(j.code)}
-                  >
-                    <strong>{j.title}</strong>
-                  </button>
-                  <p>{j.reason}</p>
-                </li>
+                <DiagnosisItemCard
+                  key={j.code}
+                  j={j}
+                  onSelect={onSelectCriterion}
+                />
               ))}
             </ul>
           ) : (
@@ -65,17 +92,11 @@ export function DiagnosisSummary({
           {misconceptionItems.length > 0 ? (
             <ul className="v36-diag-list">
               {misconceptionItems.map((j) => (
-                <li className="v36-diag-item" key={j.code}>
-                  <button
-                    type="button"
-                    className="breakdown-jump"
-                    style={{ textAlign: "left", width: "100%" }}
-                    onClick={() => onSelectCriterion(j.code)}
-                  >
-                    <strong>{j.title}</strong>
-                  </button>
-                  <p>{j.reason}</p>
-                </li>
+                <DiagnosisItemCard
+                  key={j.code}
+                  j={j}
+                  onSelect={onSelectCriterion}
+                />
               ))}
             </ul>
           ) : (
@@ -93,17 +114,11 @@ export function DiagnosisSummary({
           {missingItems.length > 0 ? (
             <ul className="v36-diag-list">
               {missingItems.map((j) => (
-                <li className="v36-diag-item" key={j.code}>
-                  <button
-                    type="button"
-                    className="breakdown-jump"
-                    style={{ textAlign: "left", width: "100%" }}
-                    onClick={() => onSelectCriterion(j.code)}
-                  >
-                    <strong>{j.title}</strong>
-                  </button>
-                  <p>{j.reason}</p>
-                </li>
+                <DiagnosisItemCard
+                  key={j.code}
+                  j={j}
+                  onSelect={onSelectCriterion}
+                />
               ))}
             </ul>
           ) : (
@@ -112,40 +127,29 @@ export function DiagnosisSummary({
             </p>
           )}
         </section>
-      </div>
 
-      {holdItems.length > 0 && (
-        <section
-          className="v36-card"
-          role="status"
-          aria-label="판정 보류 항목"
-          style={{
-            padding: "16px 20px",
-            background: "var(--color-neutral-bg)",
-            borderColor: "var(--color-neutral-border)",
-          }}
-        >
-          <div className="v36-inline-actions" style={{ marginBottom: "8px" }}>
-            <Icon name="info" size={16} />
-            <strong>확인이 더 필요한 항목 · 판정 보류 ({holdItems.length})</strong>
-          </div>
-          <ul className="v36-diag-list">
-            {holdItems.map((j) => (
-              <li className="v36-diag-item" key={j.code}>
-                <button
-                  type="button"
-                  className="breakdown-jump"
-                  style={{ textAlign: "left", width: "100%" }}
-                  onClick={() => onSelectCriterion(j.code)}
-                >
-                  <strong>{j.title}</strong>
-                </button>
-                <p>{j.reason}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+        {holdItems.length > 0 && (
+          <section
+            className="v36-diag-col v41-diagnosis-card-hold"
+            role="status"
+            aria-label="판정 보류 항목"
+          >
+            <div className="v36-diag-col-head">
+              <Icon name="info" size={16} />
+              <span>판정 보류 ({holdItems.length})</span>
+            </div>
+            <ul className="v36-diag-list">
+              {holdItems.map((j) => (
+                <DiagnosisItemCard
+                  key={j.code}
+                  j={j}
+                  onSelect={onSelectCriterion}
+                />
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
     </div>
   );
 }

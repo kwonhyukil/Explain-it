@@ -5,6 +5,7 @@ import { PdfUploadDropzone } from "../components/materials/PdfUploadDropzone";
 import {
   Badge,
   Button,
+  Empty,
   ErrorState,
   formatDate,
   Heading,
@@ -43,6 +44,7 @@ export default function MaterialsLibraryPage() {
   const mastery = masterySummary(state.sessions, userConcepts);
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [showUploader, setShowUploader] = useState(
     workspace.materials.length === 0,
   );
@@ -85,11 +87,25 @@ export default function MaterialsLibraryPage() {
     };
   }, [matSig, aiMode]);
 
-  const filteredMaterials = [...workspace.materials]
-    .filter(
-      (m) => selectedSubjectId === "all" || m.subjectId === selectedSubjectId,
-    )
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const sortedMaterials = [...workspace.materials].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  const mostRecentId = sortedMaterials[0]?.id ?? null;
+
+  const filteredMaterials = sortedMaterials.filter((m) => {
+    if (selectedSubjectId !== "all" && m.subjectId !== selectedSubjectId) {
+      return false;
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const subjName =
+      getSubjectById(m.subjectId, workspace)?.name ??
+      m.inferredSubjectName ??
+      "";
+    return `${m.title} ${subjName} ${m.summaryOneLine ?? ""}`
+      .toLowerCase()
+      .includes(q);
+  });
 
   const handleDelete = async (materialId: string) => {
     setDeleteError(null);
@@ -180,137 +196,186 @@ export default function MaterialsLibraryPage() {
 
       {workspace.materials.length > 0 ? (
         <>
-          {userSubjects.length > 1 && (
-            <div className="v4-filter-pills" role="tablist" aria-label="과목 필터">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedSubjectId === "all"}
-                className={`v4-filter-pill ${selectedSubjectId === "all" ? "active" : ""}`}
-                onClick={() => setSelectedSubjectId("all")}
-              >
-                전체 <b>{workspace.materials.length}</b>
-              </button>
-              {userSubjects.map((subj) => {
-                const count = workspace.materials.filter(
-                  (m) => m.subjectId === subj.id,
+          <div className="v41-library-toolbar">
+            <div className="v41-search-box">
+              <span className="v41-search-icon" aria-hidden="true">
+                <Icon name="search" size={16} />
+              </span>
+              <input
+                type="search"
+                aria-label="강의자료 검색"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="강의자료 제목이나 과목명으로 검색..."
+              />
+            </div>
+
+            {userSubjects.length > 1 && (
+              <div className="v4-filter-pills" role="tablist" aria-label="과목 필터">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedSubjectId === "all"}
+                  className={`v4-filter-pill ${selectedSubjectId === "all" ? "active" : ""}`}
+                  onClick={() => setSelectedSubjectId("all")}
+                >
+                  전체 <b>{workspace.materials.length}</b>
+                </button>
+                {userSubjects.map((subj) => {
+                  const count = workspace.materials.filter(
+                    (m) => m.subjectId === subj.id,
+                  ).length;
+                  if (count === 0) return null;
+                  return (
+                    <button
+                      key={subj.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedSubjectId === subj.id}
+                      className={`v4-filter-pill ${selectedSubjectId === subj.id ? "active" : ""}`}
+                      onClick={() => setSelectedSubjectId(subj.id)}
+                    >
+                      {subj.name} <b>{count}</b>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {filteredMaterials.length === 0 ? (
+            <Empty
+              title="검색 조건에 맞는 강의자료가 없어요"
+              detail="다른 검색어나 과목 필터로 다시 확인해 보세요."
+              action={
+                <Button
+                  kind="secondary"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSelectedSubjectId("all");
+                  }}
+                >
+                  필터 초기화
+                </Button>
+              }
+            />
+          ) : (
+            <div className="v4-material-grid">
+              {filteredMaterials.map((mat) => {
+                const subj = getSubjectById(mat.subjectId, workspace);
+                const concepts = getMaterialConcepts(mat.id, workspace);
+                const masteredCount = concepts.filter((c) =>
+                  mastery.masteredConceptIds.includes(c.id),
                 ).length;
-                if (count === 0) return null;
+                const pct =
+                  concepts.length > 0
+                    ? Math.round((masteredCount / concepts.length) * 100)
+                    : 0;
+                const serverSt = indexMap[mat.id];
+                const isStale = serverSt?.index_status === "STALE";
+                const isMostRecent =
+                  mostRecentId === mat.id && workspace.materials.length > 1;
+
                 return (
-                  <button
-                    key={subj.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedSubjectId === subj.id}
-                    className={`v4-filter-pill ${selectedSubjectId === subj.id ? "active" : ""}`}
-                    onClick={() => setSelectedSubjectId(subj.id)}
-                  >
-                    {subj.name} <b>{count}</b>
-                  </button>
+                  <article key={mat.id} className="v4-material-card library">
+                    <div className="v4-material-card-badges">
+                      <Badge tone="violet">
+                        {subj?.name ?? mat.inferredSubjectName ?? "내 강의자료"}
+                      </Badge>
+                      {isMostRecent && <Badge tone="teal">최근 학습</Badge>}
+                      {mat.isSampleMaterial && (
+                        <Badge tone="amber">
+                          {mat.sampleDisclaimer ?? "체험용 제작 자료"}
+                        </Badge>
+                      )}
+                      {isStale && <Badge tone="amber">재준비 필요</Badge>}
+                    </div>
+
+                    <h3>{mat.title}</h3>
+                    <p className="v4-material-summary">
+                      {mat.summaryOneLine ??
+                        `${mat.pageCount}쪽 강의자료에서 ${concepts.length}개 개념을 구성했습니다.`}
+                    </p>
+
+                    <div className="v41-card-progress">
+                      <div className="v41-card-progress-head">
+                        <span>
+                          {mat.pageCount}쪽 · 핵심 개념 {concepts.length}개
+                        </span>
+                        <strong>
+                          완료 {masteredCount}/{concepts.length} ({pct}%)
+                        </strong>
+                      </div>
+                      <div className="v41-progress-track">
+                        <div
+                          className="v41-progress-fill"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="v4-material-card-foot">
+                      <small>{formatDate(mat.updatedAt)}</small>
+                      <div className="v4-material-card-actions">
+                        {deleteConfirmId === mat.id ? (
+                          <>
+                            <Button
+                              kind="danger"
+                              onClick={() => void handleDelete(mat.id)}
+                            >
+                              삭제 확인
+                            </Button>
+                            <Button
+                              kind="ghost"
+                              onClick={() => setDeleteConfirmId(null)}
+                            >
+                              취소
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            <details className="v41-card-menu">
+                              <summary aria-label={`${mat.title} 관리 메뉴`}>
+                                관리
+                              </summary>
+                              <div className="v41-card-menu-popover">
+                                <Button
+                                  kind="ghost"
+                                  onClick={() =>
+                                    navigate(
+                                      `/materials/${encodeURIComponent(mat.id)}`,
+                                    )
+                                  }
+                                >
+                                  <Icon name="fileText" size={14} /> 로드맵·원문 보기
+                                </Button>
+                                <Button
+                                  kind="ghost"
+                                  ariaLabel={`${mat.title} 삭제`}
+                                  onClick={() => setDeleteConfirmId(mat.id)}
+                                >
+                                  <Icon name="trash" size={14} /> 자료 삭제
+                                </Button>
+                              </div>
+                            </details>
+                            <Button
+                              onClick={() =>
+                                navigate(
+                                  `/materials/${encodeURIComponent(mat.id)}`,
+                                )
+                              }
+                            >
+                              학습 시작 <Icon name="arrow" size={15} />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </article>
                 );
               })}
             </div>
           )}
-
-          <div className="v4-material-grid">
-            {filteredMaterials.map((mat) => {
-              const subj = getSubjectById(mat.subjectId, workspace);
-              const concepts = getMaterialConcepts(mat.id, workspace);
-              const masteredCount = concepts.filter((c) =>
-                mastery.masteredConceptIds.includes(c.id),
-              ).length;
-              const serverSt = indexMap[mat.id];
-              const isStale = serverSt?.index_status === "STALE";
-
-              return (
-                <article key={mat.id} className="v4-material-card library">
-                  <div className="v4-material-card-badges">
-                    <Badge tone="violet">
-                      {subj?.name ?? mat.inferredSubjectName ?? "내 강의자료"}
-                    </Badge>
-                    {mat.isSampleMaterial && (
-                      <Badge tone="amber">
-                        {mat.sampleDisclaimer ?? "체험용 제작 자료"}
-                      </Badge>
-                    )}
-                    <Badge
-                      tone={
-                        isStale
-                          ? "amber"
-                          : mat.blueprintStatus === "ready"
-                            ? "green"
-                            : "slate"
-                      }
-                    >
-                      {isStale
-                        ? "재준비 필요"
-                        : mat.blueprintStatus === "ready"
-                          ? "AI 학습 준비됨"
-                          : "규칙 기반 로드맵"}
-                    </Badge>
-                  </div>
-
-                  <h3>{mat.title}</h3>
-                  <p className="v4-material-summary">
-                    {mat.summaryOneLine ??
-                      `${mat.pageCount}쪽 강의자료에서 ${concepts.length}개 개념을 구성했습니다.`}
-                  </p>
-
-                  <div className="v4-material-meta-row">
-                    <span>
-                      <Icon name="fileText" size={14} /> {mat.pageCount}쪽
-                    </span>
-                    <span>
-                      <Icon name="layers" size={14} /> 개념 {concepts.length}개
-                    </span>
-                    <span>
-                      <Icon name="check" size={14} /> 완료 {masteredCount}/
-                      {concepts.length}
-                    </span>
-                  </div>
-
-                  <div className="v4-material-card-foot">
-                    <small>{formatDate(mat.updatedAt)}</small>
-                    <div className="v4-material-card-actions">
-                      {deleteConfirmId === mat.id ? (
-                        <>
-                          <Button
-                            kind="danger"
-                            onClick={() => void handleDelete(mat.id)}
-                          >
-                            삭제 확인
-                          </Button>
-                          <Button
-                            kind="ghost"
-                            onClick={() => setDeleteConfirmId(null)}
-                          >
-                            취소
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button
-                            kind="ghost"
-                            ariaLabel={`${mat.title} 삭제`}
-                            onClick={() => setDeleteConfirmId(mat.id)}
-                          >
-                            <Icon name="trash" size={14} />
-                          </Button>
-                          <Button
-                            onClick={() =>
-                              navigate(`/materials/${encodeURIComponent(mat.id)}`)
-                            }
-                          >
-                            학습 시작 <Icon name="arrow" size={15} />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
         </>
       ) : (
         <div className="v4-demo-escape-strip">

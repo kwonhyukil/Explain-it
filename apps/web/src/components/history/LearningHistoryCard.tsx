@@ -1,5 +1,6 @@
 import { isLiveAttempt, isUngradedFreeAttempt } from "../../features/analytics";
 import {
+  areAttemptsScoreComparable,
   attemptMatchesFilter,
   attemptSourceLabel,
   getAttemptSource,
@@ -86,6 +87,37 @@ export function LearningHistoryCard({
             ? "slate"
             : "violet";
 
+  const explainAttempt = s.attempts.find((a) => a.phase === "EXPLAIN");
+  const latestReviseAttempt = [...s.attempts]
+    .reverse()
+    .find((a) => a.phase === "REVISE");
+  const explainEv = explainAttempt
+    ? getEffectiveEvaluation(explainAttempt)
+    : null;
+  const reviseEv = latestReviseAttempt
+    ? getEffectiveEvaluation(latestReviseAttempt)
+    : null;
+  const comparableChange =
+    explainAttempt &&
+    latestReviseAttempt &&
+    explainEv?.total !== null &&
+    explainEv?.total !== undefined &&
+    reviseEv?.total !== null &&
+    reviseEv?.total !== undefined &&
+    areAttemptsScoreComparable(
+      explainAttempt,
+      latestReviseAttempt,
+      s.conceptId,
+      s.conceptId,
+    )
+      ? {
+          before: explainEv.total,
+          after: reviseEv.total,
+          max: reviseEv.maxScore ?? 10,
+          delta: Number((reviseEv.total - explainEv.total).toFixed(1)),
+        }
+      : null;
+
   return (
     <article className="v36-card" style={{ padding: "20px" }}>
       <div
@@ -107,9 +139,19 @@ export function LearningHistoryCard({
             >
               {statusName[s.status]}
             </Badge>
+            {comparableChange && (
+              <Badge tone={comparableChange.delta > 0 ? "green" : "slate"}>
+                {comparableChange.before} → {comparableChange.after}/
+                {comparableChange.max}
+                {comparableChange.delta !== 0
+                  ? ` (${comparableChange.delta > 0 ? "+" : ""}${comparableChange.delta}점)`
+                  : ""}
+              </Badge>
+            )}
           </div>
           <h3 style={{ fontSize: "17px", margin: 0 }}>{conceptObj.title}</h3>
           <p className="v36-subcopy" style={{ marginTop: "4px" }}>
+            {s.materialTitleSnapshot ? `${s.materialTitleSnapshot} · ` : ""}
             {MODE_BADGE[s.learningMode ?? "deep"]} ·{" "}
             {verificationStatusLabel(s.learningVerificationStatus)} ·{" "}
             {formatDate(s.updatedAt)}
@@ -136,7 +178,7 @@ export function LearningHistoryCard({
                   : `${ev.total}/${ev.maxScore ?? 10}`;
             const sourceShort =
               getAttemptSource(a) === "local_ai_user"
-                ? `로컬 AI${a.modelName ? ` · ${a.modelName}` : ""}`
+                ? "로컬 AI"
                 : isLive
                   ? "실제 AI"
                   : attemptSourceLabel(getAttemptSource(a));
@@ -150,7 +192,7 @@ export function LearningHistoryCard({
                   onSelectAttempt(selectedAttemptId === a.id ? null : a.id)
                 }
               >
-                {i + 1}. {phaseName[a.phase]} · {chipScore} ({sourceShort})
+                {i + 1}. {phaseName[a.phase]} · {chipScore} · {sourceShort}
                 {a.assisted ? " · 힌트" : ""}
               </button>
             );

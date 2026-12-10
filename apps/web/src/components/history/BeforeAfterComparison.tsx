@@ -19,18 +19,78 @@ const highlightMarker: Record<Verdict, string> = {
   HOLD: "? ",
 };
 
+function splitKoreanSentences(text: string): string[] {
+  const raw = text
+    .split(/(?<=[.!?。\n])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return raw.length > 0 ? raw : text.trim() ? [text.trim()] : [];
+}
+
+function sentenceNormKey(s: string): string {
+  return s.toLowerCase().replace(/[\s.,!?'"`·•\-—()[\]{}]+/g, "");
+}
+
 function HighlightedText({
   text,
   evaluation,
+  otherText,
+  diffMode,
 }: {
   text: string;
   evaluation: Evaluation;
+  otherText?: string;
+  diffMode?: "before" | "after";
 }) {
   const segments = buildHighlightSegments(text, evaluation.judgments);
+  const hasVerdictHighlights = segments.some(
+    (seg) => seg.judgments.length > 0 && seg.primaryVerdict,
+  );
+
+  if (!hasVerdictHighlights && otherText && diffMode) {
+    const mySentences = splitKoreanSentences(text);
+    const otherKeys = new Set(
+      splitKoreanSentences(otherText).map(sentenceNormKey),
+    );
+    return (
+      <p>
+        {mySentences.map((sentence, idx) => {
+          const isUnique = !otherKeys.has(sentenceNormKey(sentence));
+          const cls =
+            isUnique && diffMode === "after"
+              ? "v41-diff-sentence-added"
+              : isUnique && diffMode === "before"
+                ? "v41-diff-sentence-changed"
+                : undefined;
+          return (
+            <span key={`sent-${idx}`} className={cls}>
+              {sentence}
+              {idx < mySentences.length - 1 ? " " : ""}
+            </span>
+          );
+        })}
+      </p>
+    );
+  }
+
   return (
     <p>
       {segments.map((seg) => {
         if (seg.judgments.length === 0 || !seg.primaryVerdict) {
+          if (otherText && diffMode === "after" && seg.text.trim().length >= 8) {
+            const otherNorm = sentenceNormKey(otherText);
+            const segNorm = sentenceNormKey(seg.text);
+            if (segNorm.length >= 8 && !otherNorm.includes(segNorm)) {
+              return (
+                <span
+                  key={`added-${seg.start}-${seg.end}`}
+                  className="v41-diff-sentence-added"
+                >
+                  {seg.text}
+                </span>
+              );
+            }
+          }
           return <span key={`plain-${seg.start}-${seg.end}`}>{seg.text}</span>;
         }
         return (
@@ -152,6 +212,22 @@ export function BeforeAfterComparison({
     ? after.evaluatedAnswer || after.answer
     : after.demoSampleAnswer || after.evaluatedAnswer || after.answer;
 
+  const missingResolvedCount = beforeEval.judgments.filter(
+    (b) =>
+      b.verdict === "MISSING" &&
+      afterEval.judgments.some(
+        (a) =>
+          (a.criterionId || a.code) === (b.criterionId || b.code) &&
+          a.verdict === "MATCH",
+      ),
+  ).length;
+  const remainingWeakItems = afterEval.judgments.filter(
+    (j) =>
+      j.verdict === "MISCONCEPTION" ||
+      j.verdict === "MISSING" ||
+      j.verdict === "HOLD",
+  );
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
       {/* 1. Score Before/After Visual Card */}
@@ -173,6 +249,11 @@ export function BeforeAfterComparison({
                   오개념 교정 확인
                 </Badge>
               )}
+            {missingResolvedCount > 0 && (
+              <Badge tone="teal" icon="check">
+                누락 {missingResolvedCount}건 보완
+              </Badge>
+            )}
             <Badge tone="slate">
               {after.assisted ? "힌트 참고 수정" : "독립 수정"}
             </Badge>
@@ -307,24 +388,52 @@ export function BeforeAfterComparison({
         comparable={comparable}
       />
 
-      {/* 3. Side-by-Side (Desktop) / Stacked (Mobile) Answer Comparison */}
+      {/* 3. Side-by-Side (Desktop) / Stacked (Mobile) Answer Comparison with Sentence Change Highlights */}
       <section className="v36-card" aria-label="처음 설명과 다시 쓴 설명 문장 비교">
         <div className="v36-card-head" style={{ marginBottom: "14px" }}>
           <div>
             <span className="eyebrow">설명 문장 비교</span>
             <h3>내 설명이 이렇게 달라졌어요</h3>
           </div>
+          <div className="v41-diff-legend">
+            <span>
+              <span className="v41-diff-sentence-added">보완·추가된 문장</span>
+            </span>
+            <span>✓ 정확히 이해 · ✕ 교정 대상</span>
+          </div>
         </div>
         <div className="v36-answer-compare-grid">
           <div className="v36-answer-box">
             <h3>처음 쓴 설명 (Before)</h3>
-            <HighlightedText text={beforeText} evaluation={beforeEval} />
+            <HighlightedText
+              text={beforeText}
+              evaluation={beforeEval}
+              otherText={afterText}
+              diffMode="before"
+            />
           </div>
           <div className="v36-answer-box after">
             <h3>다시 쓴 설명 (After)</h3>
-            <HighlightedText text={afterText} evaluation={afterEval} />
+            <HighlightedText
+              text={afterText}
+              evaluation={afterEval}
+              otherText={beforeText}
+              diffMode="after"
+            />
           </div>
         </div>
+        {remainingWeakItems.length > 0 && (
+          <div className="pre-submit-warning" role="status" style={{ marginTop: "14px" }}>
+            <Icon name="alert" size={16} />
+            <span>
+              남은 취약·확인 필요 개념:{" "}
+              <strong>
+                {remainingWeakItems.map((item) => item.title).join(", ")}
+              </strong>{" "}
+              — 학습 기록에서 다시 복습할 수 있어요.
+            </span>
+          </div>
+        )}
       </section>
     </div>
   );

@@ -82,6 +82,9 @@ export function LearningResult({
     if (growth.sameRubricCompared && growth.delta !== null && growth.delta > 0) {
       return "이해한 부분이 늘었어요. 변화 과정을 확인해 보세요.";
     }
+    if (growth.sameRubricCompared && growth.delta !== null && growth.delta < 0) {
+      return "다시 정리한 설명을 기록했어요. 이전과 달라진 부분을 확인해 보세요.";
+    }
     if (growth.remainingMisconceptions > 0) {
       return "이해한 부분이 늘었어요. 남은 개념도 다시 확인해 보세요.";
     }
@@ -107,9 +110,9 @@ export function LearningResult({
   const sourceSummary = getSessionSourceSummary(session);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-      {/* 1. Calm Celebratory & Honest Result Hero */}
-      <section className="v36-result-hero" aria-label="학습 결과 요약">
+    <div style={{ display: "flex", flexDirection: "column", gap: "18px" }} className="v41-enter">
+      {/* 1. Compact Honest Result Header (keeps Before/After comparison above the fold!) */}
+      <section className="v36-result-hero v41-compact-hero" aria-label="학습 결과 요약">
         <div
           className="v36-inline-actions"
           style={{ justifyContent: "center", marginBottom: "8px" }}
