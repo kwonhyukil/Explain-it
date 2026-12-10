@@ -78,15 +78,18 @@ class GeminiProvider:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         headers = {"x-goog-api-key": self.api_key}
         started = time.perf_counter()
-        async def request_once(client: httpx.AsyncClient) -> tuple[int, bytes]:
-            return await read_bounded_stream_response(
+        async def request_once(client: httpx.AsyncClient) -> tuple[int, bytes, str]:
+            response_headers: dict[str, str] = {}
+            code, raw = await read_bounded_stream_response(
                 client, "POST", endpoint, max_response_bytes, headers=headers, json_body=body,
+                response_headers=response_headers,
             )
+            return code, raw, response_headers.get("retry-after", "")
 
         async def bounded_request(client: httpx.AsyncClient) -> tuple[int, bytes]:
             for attempt in range(3):
                 try:
-                    code, raw = await request_once(client)
+                    code, raw, retry_after = await request_once(client)
                 except httpx.TimeoutException:
                     if attempt == 2:
                         raise ProviderError("GEMINI_TIMEOUT", "Gemini request timed out.", 504) from None
@@ -98,6 +101,16 @@ class GeminiProvider:
                 except HTTPException:
                     raise ProviderError("GEMINI_RESPONSE_LIMIT", "Gemini response exceeded the budget.", 502) from None
                 else:
+                    if code == 429:
+                        # Only a short, explicit retry window indicates a transient limit.
+                        # Never repeatedly probe an exhausted daily quota or an unknown limit.
+                        daily = any(marker in raw.lower() for marker in (b"perday", b"per_day", b"daily"))
+                        if daily:
+                            raise ProviderError("GEMINI_DAILY_QUOTA", "Gemini daily quota is exhausted.", 429)
+                        if attempt < 2 and retry_after.strip() in {"0", "1", "2", "3", "4", "5"}:
+                            await asyncio.sleep(max(0.5 * (2 ** attempt), int(retry_after)))
+                            continue
+                        return code, raw
                     if code not in (500, 502, 503, 504) or attempt == 2:
                         return code, raw
                 await asyncio.sleep(0.5 * (2 ** attempt))

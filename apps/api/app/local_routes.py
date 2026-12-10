@@ -22,6 +22,7 @@ from app.evaluation.local_contracts import (
 from app.evaluation.pdf_blueprint import (
     BlueprintGenerationError,
     generate_material_blueprint,
+    MaterialBlueprintResponse,
 )
 from app.monitoring.gpu import build_system_telemetry_payload, query_nvidia_gpu
 from app.monitoring.metrics import SystemMetricsTracker
@@ -180,8 +181,9 @@ class LocalServicesContainer:
             max_concurrent=int(os.environ.get("LOCAL_AI_MAX_CONCURRENT", "1"))
         )
         self._ollama_http_client: Any = None
-        # In-flight deduplication for Stage-1 blueprint & Stage-2 concept prep
         self._inflight_prep: dict[str, asyncio.Task[Any]] = {}
+        self._inflight_blueprint: dict[tuple[Any, ...], asyncio.Task[MaterialBlueprintResponse]] = {}
+        self._blueprint_cache: dict[tuple[Any, ...], MaterialBlueprintResponse] = {}
 
     def get_ollama_provider(self) -> OllamaProvider:
         timeout = float(os.environ.get("LOCAL_AI_TIMEOUT_SECONDS", "90"))
@@ -407,6 +409,9 @@ def create_local_router(
     ) -> dict[str, Any]:
         _guard_local(request)
         deleted = services.doc_store.delete_document(document_id)
+        for key in tuple(services._blueprint_cache):
+            if key[0] == document_id:
+                services._blueprint_cache.pop(key, None)
         return {"document_id": document_id, "deleted": deleted}
 
     @router.post("/retrieval/search")
@@ -485,28 +490,61 @@ def create_local_router(
     ) -> dict[str, Any]:
         _guard_local(request)
         provider, model = _material_generation_provider(request, payload, payload.model_name)
-        if not await services.local_concurrency.try_acquire():
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "code": "LOCAL_AI_BUSY",
-                    "message": "로컬 AI가 다른 분석 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.",
-                },
-            )
-        services.metrics_tracker.on_request_started()
+        document = services.doc_store.get_document_status(payload.document_id)
+        key = (
+            payload.document_id, document.content_hash, document.document_version,
+            document.preprocessing_version, model, "blueprint-prompt-v1", "blueprint-schema-v1",
+            payload.title_hint, payload.max_concepts, payload.num_ctx, payload.max_output_tokens,
+        ) if payload.ai_engine == "gemini" and document is not None else None
+        if key is not None and key in services._blueprint_cache:
+            return {"blueprint": services._blueprint_cache[key].model_dump()}
+
+        async def run() -> MaterialBlueprintResponse:
+            if not await services.local_concurrency.try_acquire():
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "code": "LOCAL_AI_BUSY",
+                        "message": "로컬 AI가 다른 분석 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                    },
+                )
+            services.metrics_tracker.on_request_started()
+            try:
+                return await generate_material_blueprint(
+                    provider=provider,
+                    doc_store=services.doc_store,
+                    document_id=payload.document_id,
+                    model_name=model,
+                    title_hint=payload.title_hint,
+                    max_concepts=payload.max_concepts,
+                    num_ctx=payload.num_ctx,
+                    max_output_tokens=payload.max_output_tokens,
+                    keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
+                )
+            finally:
+                services.metrics_tracker.on_request_finished()
+                await services.local_concurrency.release()
+
         try:
-            bp = await generate_material_blueprint(
-                provider=provider,
-                doc_store=services.doc_store,
-                document_id=payload.document_id,
-                model_name=model,
-                title_hint=payload.title_hint,
-                max_concepts=payload.max_concepts,
-                num_ctx=payload.num_ctx,
-                max_output_tokens=payload.max_output_tokens,
-                keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
-            )
-            return {"blueprint": bp.model_dump()}
+            if key is None:
+                blueprint = await run()
+            else:
+                existing = services._inflight_blueprint.get(key)
+                if existing is None:
+                    existing = asyncio.create_task(run())
+                    services._inflight_blueprint[key] = existing
+                    def clear(completed: asyncio.Task[MaterialBlueprintResponse]) -> None:
+                        services._inflight_blueprint.pop(key, None)
+                        if not completed.cancelled():
+                            completed.exception()  # Retrieve failures even when all callers disconnect.
+                    existing.add_done_callback(clear)
+                blueprint = await asyncio.shield(existing)
+                current = services.doc_store.get_document_status(payload.document_id)
+                if current is not None and (current.content_hash, current.document_version) == (key[1], key[2]):
+                    if len(services._blueprint_cache) >= 24:
+                        services._blueprint_cache.pop(next(iter(services._blueprint_cache)))
+                    services._blueprint_cache[key] = blueprint
+            return {"blueprint": blueprint.model_dump()}
         except BlueprintGenerationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -518,9 +556,6 @@ def create_local_router(
                 status_code=exc.http_status,
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
-        finally:
-            services.metrics_tracker.on_request_finished()
-            await services.local_concurrency.release()
 
     @router.post("/materials/prepare-concept")
     async def prepare_concept(

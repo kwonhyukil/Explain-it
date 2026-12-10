@@ -100,3 +100,23 @@ Explain-It v4.1은 로컬 AI 서버가 켜져 있으면 최초 접속 시 자동
    - **A.** Stage 1은 짧은 문서(`<=12 chunks`)는 전체 원문(`full_document`), 긴 문서는 전체 목차·소제목과 초·중·후반 균등 샘플(`toc_and_stratified`)을 사용합니다. 실제 8쪽(16청크) AI Agent/LangGraph 테스트 문서에서 5~8쪽 후반 개념 추출과 Hybrid RAG Stage 2 확정, 3쪽 일본어 강의노트에서 3/3 원문 인용 검증을 모두 로컬 Ollama로 실측 확인했습니다.
 3. **Q. 현장 노트북/GPU 장애 시 어떻게 대응하나요?**
    - **A.** 로컬 AI 오류 시 작성한 초안을 100% 보존하며, 유료 외부 API나 Mock으로 몰래 바꾸지 않습니다. 발표자가 `설정 > 시연 설정 > B. 비상용 Mock 시연`을 명시적으로 선택해 오프라인 시연으로 즉시 전환할 수 있고, UI 상단과 기록에 `시연 체험` 출처가 명확히 분리 표시됩니다.
+
+## v4.2 — Gemini 또는 명시적 체험 모드
+
+### 경로 A: 실제 Gemini
+
+1. 홈에서 자체 제작 PDF를 선택하고 외부 처리 안내에 동의합니다.
+2. 로드맵에서 개념 하나를 열고, 일부 오개념을 포함한 첫 설명을 제출합니다.
+3. 필요할 때만 힌트를 열고 같은 기준으로 재설명합니다.
+4. 새로운 상황의 응용 문제에 답하고 결과에서 BEFORE / AFTER / TRANSFER를 확인합니다.
+5. 설정 → 교수자 리포트에서 실제 기록과 예시 목록을 따로 보여줍니다.
+
+무료 등급이 확인된 프로젝트의 현재 키로만 실모델을 검증했습니다. 브라우저 자동 조작 기준 합성 PDF 선택부터 결과까지 **21.4초**(최초 페이지 진입·이동 포함). 사람의 발표·답변 작성 시간은 별도입니다. Ollama 상태 요청은 0건이었고, 앱에서 확인한 흐름은 로드맵 1회·기준 준비 2회·평가 3회입니다. upstream 재시도 수·세션 전체 토큰·최종 청구액은 계측하지 않았습니다.
+
+### 경로 B: API 없는 체험
+
+`/demo`에서 **B. 비상용 Mock 시연 (DB ACID)**을 선택합니다. 예시 답변 자동 입력 → 설명 제출을 반복해 결과 카드까지 진행합니다. 실제 평가처럼 설명하지 마세요. 네트워크 장애 시 사용자가 명시적으로 선택하는 경로이며 자동 전환은 하지 않습니다.
+
+Tested with automated clicks: 4.983 seconds on desktop and 4.869 seconds on mobile. No browser API requests or external requests. If the generated Gemini rubric cannot be grounded in the PDF, keep the hold result and use this explicitly labeled demo route.
+
+Final code recheck: live synthetic Atomicity session also completed in 29.9 s with zero Ollama status requests, one composer, an available evidence disclosure, verified separate transfer rubric, and three result cards. The three evaluation responses reported 3,569 input tokens and 815 output tokens in total; this excludes roadmap/contract generation and any upstream retries.

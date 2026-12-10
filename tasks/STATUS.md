@@ -549,3 +549,18 @@
 - Remaining explanation criteria and review recommendations link back to learning. Non-Mock review actions retain the selected live engine.
 - The instructor report lists real independent Gemini attempts separately from bundled sample examples, excludes mock/no-score attempts, and never reports a synthetic student headcount.
 - Web production build and 167 web unit tests passed.
+
+### Phase 5 checkpoint and final QA (10.6)
+
+- Implemented: default demo no longer queries Ollama or local readiness endpoints; the Gemini CTA returns to the PDF-first home. Fixed home action wrapping at 360px. Results keep their next-concept action and evidence disclosures clearly say when no textbook quotation is available.
+- Reused: existing PDF extraction and indexing, policy/contract validators, session history, demo fixtures and Playwright infrastructure. The Gemini roadmap now shares in-flight work, caches only completed results keyed by document/pipeline version, and removes cached results when the index is deleted. Temporary quota retries honor short explicit retry hints; confirmed daily exhaustion stops without retry.
+- Proposal alignment: independent first explanation, guided re-explanation, uncued transfer and separately labeled instructor evidence remain intact. No extra database/authentication or new execution engine.
+- PASS: `npm run typecheck`, `npm test` (167), `npm run build`, `npm run check:contracts` (53 contracts), `npm run check:secrets`, API venv `python -B -m pytest -p no:cacheprovider` (107), v4.2 Playwright desktop/mobile (8); 360/390/768/1024/1440/1920px checked in a browser, including all six widths on the live result screen.
+- PASS (observed): real Gemini browser path A, synthetic PDF to verified before/after/transfer, 21.4 s and zero Ollama status requests; persisted provenance verified after reload. The four independent input categories were previously verified against real Gemini using synthetic inputs. The displayed judgments are not measured educational outcomes.
+- PASS: explicit Mock path B, synthetic sample run 4.983 s desktop / 4.869 s mobile, no browser API or external requests. Times are automated, not a timed human talk. Instructor samples and browser's actual records rendered in separate sections.
+- PASS (scope): scanned the exact configured key value against tracked paths, generated web build and all Git objects reachable from the tested branch head. No value printed. NOT RUN: exhaustive production log, browser storage/response and historical screenshot audit.
+- Observed limitation: a subsequent real run did not auto-confirm the generated criterion set; the app correctly did not issue an unverified evaluation. Don't promise every PDF will evaluate. The representative successful run made six application-level analysis/preparation/evaluation requests; Stage 2 transfer reuse (five-call target), end-to-end token/retry accounting and final billing ledger verification remain open. Verified at the configured free project; no billing changes. See `tasks/BACKLOG.md`.
+- Screenshot: after-state exists for the successful synthetic browser run. Matching baseline image and timed human rehearsal NOT RUN. Optional Phase 6 (OCR/sparse-text fallback) deferred.
+- Git: local `v42_gemini_conversational_learning` from baseline `91fc4c1`; phases 1–4 `505c96b`, `ea3cc02`, `b9f36ec`, `9d729ea`. No push or merge.
+
+Final code recheck: live synthetic Atomicity session also completed in 29.9 s with zero Ollama status requests, one composer, an available evidence disclosure, verified separate transfer rubric, and three result cards. The three evaluation responses reported 3,569 input tokens and 815 output tokens in total; this excludes roadmap/contract generation and any upstream retries.

@@ -113,3 +113,52 @@ def test_transient_upstream_errors_stop_after_three_attempts(monkeypatch):
         generate(handler)
     assert error.value.code == "GEMINI_UPSTREAM"
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize(("detail", "expected", "count"), [
+    ("requests per minute", "GEMINI_RATE_LIMIT", 3),
+    ("generateRequestsPerDay", "GEMINI_DAILY_QUOTA", 1),
+])
+def test_rate_limit_respects_short_retry_window_and_daily_exhaustion(monkeypatch, detail, expected, count):
+    monkeypatch.setenv("GEMINI_PROJECT_CONFIRMED", "true")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429, headers={"Retry-After": "0"}, json={"error": {"general": detail}})
+
+    with pytest.raises(ProviderError) as error:
+        generate(handler)
+    assert error.value.code == expected
+    assert len(calls) == count
+
+
+def test_blueprint_cache_is_versioned_and_respects_consent(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from app.main import app, local_services
+    from app import local_routes
+
+    monkeypatch.setenv("GEMINI_PROJECT_CONFIRMED", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.delenv("LOCAL_API_TOKEN", raising=False)
+    monkeypatch.setattr(local_services, "_blueprint_cache", {})
+    document = SimpleNamespace(content_hash="synthetic-hash", document_version=1, preprocessing_version="v1")
+    monkeypatch.setattr(local_services.doc_store, "get_document_status", lambda _: document)
+    calls = []
+
+    async def fake_blueprint(**_kwargs):
+        calls.append(document.document_version)
+        return SimpleNamespace(model_dump=lambda: {"version": calls[-1]})
+
+    monkeypatch.setattr(local_routes, "generate_material_blueprint", fake_blueprint)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+        path = "/api/v1/materials/blueprint"
+        payload = {"model_name": DEFAULT_GEMINI_MODEL, "ai_engine": "gemini",
+                   "document_id": "stage1-cache-synthetic", "external_processing_confirmed": True}
+        assert client.post(path, json=payload).json() == {"blueprint": {"version": 1}}
+        assert client.post(path, json=payload).json() == {"blueprint": {"version": 1}}
+        assert client.post(path, json={**payload, "external_processing_confirmed": False}).status_code == 403
+        document.document_version += 1
+        assert client.post(path, json=payload).json() == {"blueprint": {"version": 2}}
+    assert calls == [1, 2]

@@ -165,6 +165,9 @@ export function LearningResult({
           {nextReview && <p>{nextReview.reasonText}</p>}
           <div className="v36-inline-actions">
             {nextReview && onStartNextReview && <Button onClick={onStartNextReview}>복습하기</Button>}
+            {nextConcept && nextConcept.id !== session.conceptId && onStartNextConcept && (
+              <Button kind="secondary" onClick={onStartNextConcept}>다음 개념: {nextConcept.title}</Button>
+            )}
             <Button kind="secondary" onClick={onOpenHistory}>학습 기록 보기</Button>
             <Button kind="ghost" onClick={onOpenLearn}>다른 개념 학습하기</Button>
           </div>

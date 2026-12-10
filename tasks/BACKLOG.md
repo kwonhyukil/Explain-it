@@ -205,3 +205,11 @@
 | V41-P5 | 5 | P0 | `docs/19_V4_1_COMPETITION_FINAL.md`, `docs/17_COMPETITION_DEMO_GUIDE.md`, `README`/`STATUS`/`BACKLOG` 및 최종 보고서 아티팩트 | DONE | 최종 제출 준비 완료 |
 | V41-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test | BLOCKED | 무비용 원칙 · 외부 키 미사용 |
 | V41-PILOT | - | P3 | 실제 대학생 사용성 파일럿 및 외부 대학 배포 PDF 실전 테스트 | SKIP | 경진대회 이후 과제 |
+
+## v4.2 release follow-ups
+
+- [ ] Optional Phase 6: scan/OCR and sparse-PDF fallback; defer until after competition QA.
+- [ ] Reuse a confirmed transfer contract when appropriate to approach five upstream operations per full session; do not skip validation.
+- [ ] Meter quota/usage across simultaneous sessions and log aggregate token/cost diagnostics without prompts or secrets.
+- [ ] Capture before/after UI at matching viewports and run a timed human rehearsal on the presentation computer.
+- [ ] Extend screenshot, browser-storage, and live response secret audit coverage, and automate timeout/429 recovery through the browser.

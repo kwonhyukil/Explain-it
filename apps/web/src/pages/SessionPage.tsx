@@ -697,9 +697,10 @@ export default function SessionPage() {
               </div>
             );
           })}
-          {distinctEvidence.length > 0 && (
+          {evaluation && (
             <details className="v42-chat-ai surface">
               <summary>교재 근거 보기</summary>
+              {!distinctEvidence.length && <p>이 답변에서 확인된 교재 인용이 아직 없어요.</p>}
               {distinctEvidence.slice(0, 4).map((item) => (
                 <blockquote key={item.id}>
                   <small>{item.groundingKind === "verbatim_quote" ? "PDF 원문 인용" : item.groundingKind === "ai_summary" ? "AI 요약" : "참고 근거"}</small>

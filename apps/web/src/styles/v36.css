@@ -2140,3 +2140,7 @@ summary:focus-visible {
 .v42-stage { min-width: 0; padding: 18px; overflow-wrap: anywhere; }
 .v42-stage blockquote { margin: 10px 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--border, #cbd5e1); white-space: pre-wrap; }
 @media (max-width: 767px) { .v42-stage-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  .v4-home-hero-actions { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+  .v4-home-hero-actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}

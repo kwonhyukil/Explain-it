@@ -192,3 +192,11 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [v4.1 Competition Final Edition 최종 개선·실측 보고서](docs/19_V4_1_COMPETITION_FINAL.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.
+
+### v4.2 경진대회 시연
+
+- 기본 경로는 홈 → PDF 업로드 → 개념 선택 → 첫 설명·힌트·재설명·응용 → 학습 결과입니다. 기본 경로는 Ollama 없이 Gemini를 사용합니다.
+- 실제 평가에는 서버의 `GEMINI_API_KEY`와 무료 프로젝트 확인이 필요합니다. 학생의 자료와 답변은 안내에 동의한 때만 Gemini로 전송됩니다. 키는 프런트엔드에 넣지 마세요.
+- 키가 없거나 시연 네트워크가 불안하면 `/demo`에서 **B. 비상용 Mock 시연**을 직접 선택하세요. 체험 결과는 실제 평가에 포함되지 않으며, Ollama를 요구하지 않습니다.
+- 설정의 교수자 리포트는 현재 브라우저 기록만 표시합니다. 학급 관리나 다중 사용자 인증 기능이 아닙니다.
+- [3분 시연 안내](docs/17_COMPETITION_DEMO_GUIDE.md)
