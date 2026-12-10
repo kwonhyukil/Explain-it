@@ -564,11 +564,3 @@
 - Git: local `v42_gemini_conversational_learning` from baseline `91fc4c1`; phases 1–4 `505c96b`, `ea3cc02`, `b9f36ec`, `9d729ea`. No push or merge.
 
 Final code recheck: live synthetic Atomicity session also completed in 29.9 s with zero Ollama status requests, one composer, an available evidence disclosure, verified separate transfer rubric, and three result cards. The three evaluation responses reported 3,569 input tokens and 815 output tokens in total; this excludes roadmap/contract generation and any upstream retries.
-
-
-### Follow-up: paired Gemini evaluation prep and scanned PDF recovery
-
-- A single Gemini preparation can now produce independent explanation and transfer rubrics. Both must pass the existing grounding gates and have separate immutable contract IDs; the browser reuses a transfer rubric only when it matches the actual transfer question. If the paired rubric cannot be verified, prepare it separately instead of skipping validation.
-- A real synthetic browser run passed in 13.9 s, with no Ollama calls and zero separate transfer preparation requests. Five logical generation/evaluation calls; six actual HTTP calls including one retry. Another run correctly stopped because its explanation rubric was not verified.
-- Scanned PDFs without extractable text can switch to typed or pasted notes without sending the scanned PDF. Notes are labeled as notes, not a quotation from the scan. No OCR was added.
-- PASS: 109 backend tests, 167 web tests, 4 focused desktop/mobile browser tests, TypeScript checks. No push or merge.

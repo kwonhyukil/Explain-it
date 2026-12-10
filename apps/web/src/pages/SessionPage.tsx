@@ -656,10 +656,6 @@ export default function SessionPage() {
       focus ? focus + "이 답변의 어느 부분과 연결되는지 생각해 보세요." : "원문에서 관련 원리를 찾아 보세요.",
       "한 가지 예를 들고, 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.",
     ];
-    const materialSource = workspace.materials.find((material) => material.id === session.materialId)?.sourceType;
-    const verbatimLabel = materialSource === "pdf_upload" ? "PDF 원문 인용"
-      : materialSource === "text_paste" || materialSource === "manual_note" ? "입력한 필기 인용"
-        : "자료 원문 인용";
     const evidence = evaluation?.origin === "live"
       ? evaluation.judgments.flatMap((judgment) => judgment.evidence || []) : [];
     const distinctEvidence = evidence.filter((item, i) => evidence.findIndex((other) => other.id === item.id) === i);
@@ -707,7 +703,7 @@ export default function SessionPage() {
               {!distinctEvidence.length && <p>이 답변에서 확인된 교재 인용이 아직 없어요.</p>}
               {distinctEvidence.slice(0, 4).map((item) => (
                 <blockquote key={item.id}>
-                  <small>{item.groundingKind === "verbatim_quote" ? verbatimLabel : item.groundingKind === "ai_summary" ? "AI 요약" : "참고 근거"}</small>
+                  <small>{item.groundingKind === "verbatim_quote" ? "PDF 원문 인용" : item.groundingKind === "ai_summary" ? "AI 요약" : "참고 근거"}</small>
                   <p>{item.quote}</p><small>{item.locator}</small>
                 </blockquote>
               ))}

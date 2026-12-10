@@ -178,11 +178,7 @@ export function createLearningService(
           });
           // P0-01: Strictly resolve matching contract (NEVER fall back to contracts[0]!)
           const eligible = geminiMaterial
-            ? contracts.filter((contract) =>
-                contract.documentVersions.length > 0 &&
-                contract.documentVersions.every((ref) => ref.documentId === session.materialId) &&
-                (step.phase !== "TRANSFER" ||
-                  contract.questionText.trim() === step.question.trim()))
+            ? contracts.filter((contract) => contract.documentVersions.every((ref) => ref.documentId === session.materialId))
             : contracts;
           let matched = resolveMatchingLocalContract(eligible, {
             conceptId: session.conceptId,
