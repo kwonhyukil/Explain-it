@@ -232,10 +232,20 @@ export default function HistoryPage() {
             subjectId: targetConcept.subjectId,
             subjectTitleSnapshot: targetConcept.course,
             conceptTitleSnapshot: targetConcept.title,
+            materialId: workspace.materials.find(
+              (m) =>
+                targetConcept.linkedMaterialIds?.includes(m.id) ||
+                m.linkedConceptIds.includes(targetConcept.id),
+            )?.id,
+            materialTitleSnapshot: workspace.materials.find(
+              (m) =>
+                targetConcept.linkedMaterialIds?.includes(m.id) ||
+                m.linkedConceptIds.includes(targetConcept.id),
+            )?.title,
             customQuestionText: targetConcept.explainQuestion,
             customTransferQuestionText: targetConcept.transferQuestion,
             sessionEvaluationMode:
-              aiMode === "local_ai" ? undefined : "self_check",
+              aiMode === "local_ai" ? "live_ai" : "self_check",
           },
     );
   };
@@ -243,6 +253,11 @@ export default function HistoryPage() {
   const launchTodayRec = (rec: TodayRecommendation) => {
     const targetConcept = resolveConcept(rec.conceptId, workspace);
     const isDb = isDbDemoConcept(targetConcept.id);
+    const linkedMat = workspace.materials.find(
+      (m) =>
+        targetConcept.linkedMaterialIds?.includes(m.id) ||
+        m.linkedConceptIds.includes(targetConcept.id),
+    );
     void start(
       isDb ? defaultScenarioForConcept(targetConcept.id) : "misconception",
       targetConcept.id,
@@ -256,10 +271,12 @@ export default function HistoryPage() {
             subjectId: targetConcept.subjectId,
             subjectTitleSnapshot: targetConcept.course,
             conceptTitleSnapshot: targetConcept.title,
+            materialId: linkedMat?.id,
+            materialTitleSnapshot: linkedMat?.title,
             customQuestionText: targetConcept.explainQuestion,
             customTransferQuestionText: targetConcept.transferQuestion,
             sessionEvaluationMode:
-              aiMode === "local_ai" ? undefined : "self_check",
+              aiMode === "local_ai" ? "live_ai" : "self_check",
           },
     );
   };
@@ -271,7 +288,11 @@ export default function HistoryPage() {
         title="나의 학습 기록"
         detail="어떤 개념을 이해했고, 어떤 부분을 다시 확인해야 하는지 살펴보세요."
         action={
-          <Button onClick={() => navigate("/learn")}>
+          <Button
+            onClick={() =>
+              navigate(workspace.materials.length > 0 ? "/materials" : "/")
+            }
+          >
             새 개념 학습하기 <Icon name="arrow" size={16} />
           </Button>
         }
@@ -281,10 +302,14 @@ export default function HistoryPage() {
         <Empty
           icon="history"
           title="아직 학습 기록이 없어요"
-          detail="첫 번째 설명을 시작해 보세요. 설명한 내용과 교정 변화가 이곳에 차곡차곡 기록돼요."
+          detail="홈에서 강의자료 PDF를 올리고 첫 번째 설명을 시작해 보세요. 설명한 내용과 교정 변화가 이곳에 차곡차곡 기록돼요."
           action={
-            <Button onClick={() => navigate("/learn")}>
-              학습 시작하기 <Icon name="arrow" size={16} />
+            <Button
+              onClick={() =>
+                navigate(workspace.materials.length > 0 ? "/materials" : "/")
+              }
+            >
+              강의자료로 학습 시작하기 <Icon name="arrow" size={16} />
             </Button>
           }
         />

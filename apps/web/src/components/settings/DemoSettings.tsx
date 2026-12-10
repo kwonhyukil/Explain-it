@@ -7,6 +7,7 @@ import {
   listIndexedMaterials,
   listLocalContracts,
   readLocalAiSettings,
+  warmupLocalModel,
   type LocalStatusResponse,
 } from "../../services/LocalAIService";
 import { Icon } from "../Icon";
@@ -24,7 +25,28 @@ export function DemoSettings() {
   const [indexedCount, setIndexedCount] = useState(0);
   const [contractCount, setContractCount] = useState(0);
   const [readinessChecked, setReadinessChecked] = useState(false);
+  const [warmingUp, setWarmingUp] = useState(false);
+  const [warmupNote, setWarmupNote] = useState("");
   const localSettings = readLocalAiSettings();
+
+  const handleWarmup = async () => {
+    if (warmingUp || !localSettings.selectedChatModel.trim()) return;
+    setWarmingUp(true);
+    setWarmupNote("");
+    try {
+      const res = await warmupLocalModel(localSettings.selectedChatModel);
+      setWarmupNote(
+        `모델 '${res.modelName}' 워밍업 완료 (${Math.round(res.loadDurationMs)}ms · keep_alive ${res.keepAlive})`,
+      );
+      await checkReadiness();
+    } catch (err) {
+      setWarmupNote(
+        err instanceof Error ? err.message : "모델 워밍업에 실패했습니다.",
+      );
+    } finally {
+      setWarmingUp(false);
+    }
+  };
 
   const checkReadiness = async () => {
     setReadinessLoading(true);
@@ -141,10 +163,18 @@ export function DemoSettings() {
           <Button
             onClick={() => {
               setAiMode("local_ai");
-              void start("misconception", "acid", "free", "deep");
+              navigate("/");
             }}
           >
-            <Icon name="spark" size={16} /> A. 실제 Local AI 대표 시연 (ACID)
+            <Icon name="upload" size={16} /> A. PDF 실시간 업로드 시연 (홈)
+          </Button>
+          <Button
+            kind="secondary"
+            disabled={!modelReady || warmingUp}
+            onClick={() => void handleWarmup()}
+          >
+            <Icon name="spark" size={15} />{" "}
+            {warmingUp ? "모델 워밍업 중..." : "로컬 모델 사전 워밍업"}
           </Button>
           <Button
             kind="secondary"
@@ -153,7 +183,16 @@ export function DemoSettings() {
               void start("misconception", "acid", "guided", "deep");
             }}
           >
-            <Icon name="play" size={15} /> B. 비상용 Mock 대표 시연 (ACID)
+            <Icon name="play" size={15} /> B. 비상용 Mock 시연 (DB ACID)
+          </Button>
+          <Button
+            kind="ghost"
+            onClick={() => {
+              setAiMode("mock");
+              void start("misconception", "acid", "guided", "quick_check");
+            }}
+          >
+            빠른 확인 체험 (ACID)
           </Button>
           <Button
             kind="ghost"
@@ -168,6 +207,11 @@ export function DemoSettings() {
             전체 화면 전환
           </Button>
         </div>
+        {warmupNote && (
+          <p className="topic-feedback" role="status" style={{ marginTop: "10px" }}>
+            {warmupNote}
+          </p>
+        )}
       </section>
 
       <section className="surface v36-card" aria-label="기존 8개 시연 시나리오">

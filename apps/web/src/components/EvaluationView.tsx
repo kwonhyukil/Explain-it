@@ -42,9 +42,11 @@ export function EvaluationView({
   const source = getAttemptSource(attempt);
   const isLocalAi = source === "local_ai_user";
   const live = source === "live_user" || isLocalAi;
-  const isUserMaterialContract = Boolean(
-    attempt.contractId?.startsWith("local-contract-"),
-  );
+  const isAutoPdfContract =
+    attempt.contractTrustLevel === "auto_verified_from_pdf";
+  const isUserMaterialContract =
+    attempt.contractTrustLevel === "user_reviewed_material" ||
+    Boolean(attempt.contractId?.startsWith("local-contract-"));
   const isUngradedFreeInput = isUngradedAttempt(attempt);
   const effectiveEval = getEffectiveEvaluation(attempt);
   const referenceEval = getDemoReferenceEvaluation(attempt);
@@ -172,9 +174,11 @@ export function EvaluationView({
     : attempt.demoSampleAnswer || attempt.evaluatedAnswer || attempt.answer;
 
   const provenanceText = isLocalAi
-    ? isUserMaterialContract
-      ? "로컬 AI 진단 · 내가 검토한 자료 기준 (공식/교수자 승인 아님)"
-      : "로컬 AI 진단 · 로컬 승인 근거 기준"
+    ? isAutoPdfContract
+      ? "로컬 AI 진단 · PDF 원문 기반 AI 생성 기준 (구조·인용 확인 · 공식 승인 아님)"
+      : isUserMaterialContract
+        ? "로컬 AI 진단 · 내가 검토한 자료 기준 (공식/교수자 승인 아님)"
+        : "로컬 AI 진단 · 로컬 승인 근거 기준"
     : live
       ? "실제 AI 진단 · 승인 개념 근거 기준"
       : isUngradedFreeInput
@@ -216,6 +220,18 @@ export function EvaluationView({
             {isLocalAi && (
               <Badge tone="teal">
                 로컬 AI{attempt.modelName ? ` · ${attempt.modelName}` : ""}
+              </Badge>
+            )}
+            {isLocalAi && isAutoPdfContract && (
+              <Badge tone="violet">
+                PDF 원문 기반 AI 기준
+                {attempt.contractVersion ? ` · v${attempt.contractVersion}` : ""}
+              </Badge>
+            )}
+            {isLocalAi && !isAutoPdfContract && isUserMaterialContract && (
+              <Badge tone="green">
+                내가 검토한 기준
+                {attempt.contractVersion ? ` · v${attempt.contractVersion}` : ""}
               </Badge>
             )}
             <small style={{ fontSize: "12.5px", color: "var(--color-text-secondary)" }}>
