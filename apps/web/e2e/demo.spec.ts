@@ -16,10 +16,9 @@ test("오개념 → 근거 확인 → 힌트 → 교정 → 도움 없는 응용
     }
   });
 
-  await page.goto("/");
-  await page.getByRole("button", { name: /나의 이해도 확인하기/ }).click();
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".ws-concept-row")
     .filter({ hasText: "ACID 트랜잭션" })
     .getByRole("button", { name: /학습 시작/ })
     .click();
@@ -106,7 +105,7 @@ test("중단·새로고침·재개와 데이터 초기화", async ({ page }) => 
 
 test("모바일 화면에서 가로 넘침이 없다", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
-  for (const path of ["/", "/learn", "/workspace", "/history", "/analytics", "/demo", "/settings"]) {
+  for (const path of ["/", "/materials", "/learn", "/workspace", "/history", "/analytics", "/demo", "/settings"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     const overflow = await page.evaluate(
@@ -147,9 +146,9 @@ for (const [title, steps] of [
 }
 
 test("개념 선택 시 관련 시나리오와 질문이 연결된다", async ({ page }) => {
-  await page.goto("/learn");
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".ws-concept-row")
     .filter({ hasText: "데이터베이스 인덱스" })
     .getByRole("button", { name: /학습 시작/ })
     .click();
@@ -172,47 +171,36 @@ test("초기화 대화상자는 키보드로 닫고 포커스를 복원한다", 
   await expect(trigger).toBeFocused();
 });
 
-test("샘플 강의자료 선택과 개념 추출로 학습을 시작한다", async ({ page }) => {
-  await page.goto("/learn?tab=document");
-  await page.getByRole("button", { name: /데이터베이스_07주차.pdf/ }).click();
-  await expect(
-    page.getByAltText(/데이터베이스_07주차.pdf 시연용 미리보기/),
-  ).toBeVisible();
-  await page.getByRole("textbox", { name: "학습 주제 입력" }).fill("ACID");
-  await page.getByRole("button", { name: "샘플 개념 추출 시뮬레이션" }).click();
-  await expect(
-    page.getByText(/Transaction · Atomicity · Consistency/),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "이 개념으로 학습 미션 시작" }).click();
-  await expect(page.locator(".v36-question-card")).toContainText("지속성");
-  await page.getByRole("button", { name: "예시 답변 자동 입력" }).click();
-  await expect(page.getByRole("textbox", { name: "나의 설명" })).toHaveValue(
-    /격리성은 실패한 이체/,
-  );
+test("샘플 PDF 체험용 제작 자료가 실제 PDF 추출 파이프라인으로 학습 로드맵을 생성한다", async ({ page }) => {
+  await page.goto("/");
+  await page
+    .locator(".v4-sample-btn")
+    .filter({ hasText: "데이터베이스 — 트랜잭션과 ACID" })
+    .click();
+  await expect(page).toHaveURL(/\/materials\/.+/);
+  await expect(page.getByText("체험용 제작 자료").first()).toBeVisible();
+  await expect(page.locator(".v4-roadmap-card").first()).toBeVisible();
+  await page.locator(".v4-roadmap-card").first().getByRole("button", { name: /설명 시작/ }).click();
+  await expect(page).toHaveURL(/\/learn\/session\/.+/);
+  await expect(page.locator(".v36-question-card")).toBeVisible();
 });
 
-test("임의 PDF에는 가상 분석 결과를 생성하지 않는다", async ({ page }) => {
-  await page.goto("/learn?tab=document");
-  await page.getByRole("button", { name: "샘플 개념 추출 시뮬레이션" }).click();
-  await expect(page.getByText("사전 등록된 핵심 개념")).toBeVisible();
+test("손상된 임의 PDF에는 가상 분석 결과를 생성하지 않는다", async ({ page }) => {
+  await page.goto("/");
   await page.locator('input[type="file"]').setInputFiles({
     name: "unknown.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from("demo"),
   });
-  await expect(
-    page.getByText(/등록된 샘플 강의자료만 분석 결과/),
-  ).toBeVisible();
-  await expect(page.getByText("사전 등록된 핵심 개념")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText(
+    /올바른 PDF 헤더를 찾을 수 없습니다/,
+  );
+  await expect(page).toHaveURL("/");
 });
 
 test("자유 입력은 보존하고 샘플 진단 대상과 구분한다", async ({ page }) => {
-  await page.goto("/learn");
-  await page
-    .locator(".v36-concept-card")
-    .filter({ hasText: "ACID 트랜잭션" })
-    .getByRole("button", { name: /학습 시작/ })
-    .click();
+  await page.goto("/demo");
+  await page.getByRole("button", { name: /B\. 비상용 Mock 시연/ }).click();
   await page
     .getByRole("textbox", { name: "나의 설명" })
     .fill("내가 직접 쓴 자유 답변입니다.");
@@ -269,9 +257,8 @@ test("외부 네트워크를 차단해도 샘플 학습 흐름이 동작한다",
     blocked += 1;
     return route.abort();
   });
-  await page.goto("/learn?tab=document");
-  await page.getByRole("button", { name: "샘플 개념 추출 시뮬레이션" }).click();
-  await page.getByRole("button", { name: "이 개념으로 학습 미션 시작" }).click();
+  await page.goto("/demo");
+  await page.getByRole("button", { name: /B\. 비상용 Mock 시연/ }).click();
   await page.getByRole("button", { name: "예시 답변 자동 입력" }).click();
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(page.getByText(/시연 예시 답변 진단/).first()).toBeVisible();
@@ -285,9 +272,8 @@ test("초보자 온보딩, 빠른 자기평가, 맞춤형 꼬리 질문, 교정 
   await expect(
     page.getByRole("heading", { name: "읽었다고, 이해한 것은 아닙니다." }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: /ACID 트랜잭션으로 바로 체험하기/ })
-    .click();
+  await page.goto("/demo");
+  await page.getByRole("button", { name: /B\. 비상용 Mock 시연/ }).click();
 
   await page.getByRole("button", { name: /어느 정도 이해했어요/ }).click();
   await expect(page.getByText("60%", { exact: true })).toBeVisible();
@@ -329,7 +315,7 @@ test("큰 글씨 모드가 유지되고 360px 모바일에서도 가로 넘침�
   await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
-  for (const path of ["/", "/workspace", "/learn", "/history", "/analytics", "/settings"]) {
+  for (const path of ["/", "/materials", "/workspace", "/learn", "/history", "/analytics", "/settings"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     const overflow = await page.evaluate(
@@ -343,12 +329,8 @@ test("빠른 이해도 확인 전용 루브릭, 미검증 자유 입력 복습 �
   page,
 }) => {
   // 1. 빠른 확인 자유 입력은 미검증으로 구분되고 복습 추천을 생성하지 않는다
-  await page.goto("/learn?mode=quick_check");
-  await page
-    .locator(".v36-concept-card")
-    .filter({ hasText: "ACID 트랜잭션" })
-    .getByRole("button", { name: /학습 시작/ })
-    .click();
+  await page.goto("/demo");
+  await page.getByRole("button", { name: "빠른 확인 체험 (ACID)" }).click();
   await expect(page.locator(".v36-question-card")).toContainText("출금은 성공했지만");
   await page
     .getByRole("textbox", { name: "나의 설명" })
@@ -365,23 +347,19 @@ test("빠른 이해도 확인 전용 루브릭, 미검증 자유 입력 복습 �
   await expect(page.locator(".v36-result-hero")).toBeVisible();
 
   await page.goto("/");
-  await expect(page.getByText("오늘 다시 확인할 개념")).toHaveCount(0);
+  await expect(page.getByText("다시 확인하면 좋을 개념")).toHaveCount(0);
 
   // 2. 예시 답변으로 빠른 확인 진행 시 체험용 복습이 생성되고 맞춤형 복습 질문으로 진입한다
-  await page.goto("/learn?mode=quick_check");
-  await page
-    .locator(".v36-concept-card")
-    .filter({ hasText: "ACID 트랜잭션" })
-    .getByRole("button", { name: /학습 시작/ })
-    .click();
+  await page.goto("/demo");
+  await page.getByRole("button", { name: "빠른 확인 체험 (ACID)" }).click();
   await page.getByRole("button", { name: "예시 답변 자동 입력" }).click();
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await page.getByRole("button", { name: /결과 확인하기/ }).click();
 
   await page.goto("/");
-  await expect(page.getByText("오늘 다시 확인할 개념")).toBeVisible();
+  await expect(page.getByText("다시 확인하면 좋을 개념")).toBeVisible();
   await expect(page.getByText("체험용", { exact: true }).first()).toBeVisible();
-  await page.getByRole("button", { name: /다시 설명하기/ }).first().click();
+  await page.getByRole("button", { name: /다시 설명해 보기/ }).first().click();
   await expect(page.getByText("취약 개념 복습")).toBeVisible();
   await page.getByRole("button", { name: "예시 답변 자동 입력" }).click();
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
@@ -406,6 +384,7 @@ test("주요 반응형 폭(360·390·768·1024·1440·1920px)에서 가로 넘�
     await page.setViewportSize({ width, height: 820 });
     for (const path of [
       "/",
+      "/materials",
       "/workspace",
       "/learn",
       "/history",

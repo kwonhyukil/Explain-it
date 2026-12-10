@@ -572,9 +572,9 @@ test("v3.5 E2E: Ollama 연결 실패 시 초안 보존·외부 API 미호출·�
   await page.getByRole("tab", { name: /AI 설정/ }).click();
   await page.getByRole("radio", { name: /로컬 AI \(Ollama\)/ }).click();
 
-  await page.goto("/learn");
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".ws-concept-row")
     .filter({ hasText: "ACID 트랜잭션" })
     .getByRole("button", { name: /학습 시작/ })
     .click();

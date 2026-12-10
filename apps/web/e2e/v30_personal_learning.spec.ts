@@ -176,10 +176,13 @@ test("Persona C: 큰 글씨 모드, 음성 미지원 폴백, 손상·이미지 �
 test("Persona D: AI Agent 학습자가 LangGraph Fan-out을 학습하고 공식 근거 확인 및 자기점검을 완료한다", async ({
   page,
 }) => {
-  await page.goto("/learn");
-  await page.getByRole("tab", { name: /AI Agent 및 LangGraph/ }).click();
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".v36-subject-card")
+    .filter({ hasText: "AI Agent 및 LangGraph" })
+    .click();
+  await page
+    .locator(".ws-concept-row")
     .filter({ hasText: "Fan-out" })
     .first()
     .getByRole("button", { name: /학습 시작/ })
@@ -250,9 +253,9 @@ test("Persona E: API Key와 외부 네트워크 없이 실제 PDF 텍스트 추�
   // FIX-01 브라우저 검증: Live AI 모드 전환 시 예시 답변 자동 입력 버튼이 제한된다
   await page.goto("/settings?tab=ai");
   await page.getByRole("radio", { name: /외부 AI/ }).click();
-  await page.goto("/learn");
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".ws-concept-row")
     .filter({ hasText: "ACID 트랜잭션" })
     .getByRole("button", { name: /학습 시작/ })
     .click();

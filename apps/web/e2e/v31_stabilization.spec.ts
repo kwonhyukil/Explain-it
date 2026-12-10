@@ -1,16 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-test("UI-01 & UI-02: /learn의 '내 자료로 학습하기' CTA가 /workspace?tab=materials로 직접 진입하고 과목을 유지한다", async ({
+test("UI-01 & UI-02: /learn은 /materials로 안전 이동하며 /workspace?tab=materials&subject=ai-agent가 과목을 유지한다", async ({
   page,
 }) => {
   await page.goto("/learn");
-  await page.getByRole("tab", { name: /AI Agent 및 LangGraph/ }).click();
-  await page
-    .getByRole("button", { name: /내 자료로 학습하기/ })
-    .first()
-    .click();
+  await expect(page).toHaveURL(/\/materials/);
 
-  await expect(page).toHaveURL(/\/workspace\?tab=materials&subject=ai-agent/);
+  await page.goto("/workspace?tab=materials&subject=ai-agent");
   await expect(page.getByRole("tab", { name: /내 강의자료/ })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -34,10 +30,13 @@ test("UI-03, UI-09 & Task 13: DB 4개 개념 Live AI 지원 표시, 자기점검
     page.locator(".analytics-kpi").filter({ hasText: "실제 AI 응용 검증" }),
   ).toContainText("0/4");
 
-  await page.goto("/learn");
-  await page.getByRole("tab", { name: /AI Agent 및 LangGraph/ }).click();
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".v36-subject-card")
+    .filter({ hasText: "AI Agent 및 LangGraph" })
+    .click();
+  await page
+    .locator(".ws-concept-row")
     .filter({ hasText: "Reducer" })
     .first()
     .getByRole("button", { name: /학습 시작/ })
@@ -88,9 +87,9 @@ test("UI-03: 자료 등록 후 해당 개념 학습 세션의 SelfCheckPanel 근
     page.getByText("트랜잭션 로그 복구 노트", { exact: true }),
   ).toBeVisible();
 
-  await page.goto("/learn");
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".ws-concept-row")
     .filter({ hasText: "Write-Ahead Logging" })
     .first()
     .getByRole("button", { name: /학습 시작/ })

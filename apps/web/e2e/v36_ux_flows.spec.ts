@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Explain-It v3.6 Competition Edition — UX-01 ~ UX-20", () => {
-  test("UX-01 & UX-02: 첫 방문 홈 슬로건·CTA·3단계 온보딩 및 메인 메뉴 4개 + 설정 구조", async ({
+  test("UX-01 & UX-02: 첫 방문 PDF-First 홈 슬로건·업로드 영역·3단계 온보딩 및 메인 메뉴 3+1 구조", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.goto("/");
 
-    // UX-01: Core slogan, subcopy, primary CTA, 4-step visual preview, 3-step onboarding
+    // UX-01: Core slogan, subcopy, PDF upload CTA, 2 bundled sample PDFs, 3-step onboarding
     await expect(
       page.getByRole("heading", { name: "읽었다고, 이해한 것은 아닙니다." }),
     ).toBeVisible();
@@ -15,40 +15,34 @@ test.describe("Explain-It v3.6 Competition Edition — UX-01 ~ UX-20", () => {
       page.getByText("AI에게 배우는 것에서, AI에게 설명하는 것으로."),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: /나의 이해도 확인하기/ }),
+      page.getByRole("button", { name: "PDF 파일 선택하기" }),
     ).toBeVisible();
-    await expect(page.getByText("학습할 개념을 선택하세요")).toBeVisible();
+    await expect(page.getByText("체험용 제작 자료").first()).toBeVisible();
+    await expect(page.getByText("강의자료 PDF 업로드")).toBeVisible();
 
-    // UX-02: Strictly 4 main navigation items + bottom Settings
+    // UX-02: v4.0 3+1 navigation (홈 · 내 강의실 · 학습 기록 + 하단 설정)
     const mainNav = page.locator('nav[aria-label="메인 메뉴"] button');
-    await expect(mainNav).toHaveCount(4);
+    await expect(mainNav).toHaveCount(3);
     await expect(mainNav.nth(0)).toHaveText("홈");
-    await expect(mainNav.nth(1)).toHaveText("학습하기");
-    await expect(mainNav.nth(2)).toHaveText("내 학습자료");
-    await expect(mainNav.nth(3)).toHaveText("학습 기록");
+    await expect(mainNav.nth(1)).toHaveText("내 강의실");
+    await expect(mainNav.nth(2)).toHaveText("학습 기록");
     await expect(
       page.locator("aside").getByRole("button", { name: "설정", exact: true }),
     ).toBeVisible();
   });
 
-  test("UX-03: 학습하기 검색 및 원클릭 학습 시작 (설명 전 정답/정의 비노출)", async ({
+  test("UX-03: /learn 리다이렉트 및 과목 개념 원클릭 집중 모드 진입", async ({
     page,
   }) => {
     await page.goto("/learn");
-    await expect(
-      page.getByRole("heading", { name: "오늘은 무엇을 이해해 볼까요?" }),
-    ).toBeVisible();
+    await expect(page).toHaveURL(/\/materials/);
 
-    const search = page.getByLabel("학습할 개념 검색");
-    await search.fill("ACID");
-    const acidCard = page
-      .locator(".v36-concept-card")
+    await page.goto("/workspace?tab=subjects");
+    const acidRow = page
+      .locator(".ws-concept-row")
       .filter({ hasText: "ACID 트랜잭션" });
-    await expect(acidCard).toBeVisible();
-    // Definition / answer must NOT be revealed before independent explanation
-    await expect(acidCard).not.toContainText("트랜잭션의 신뢰성을 보장하는 4대 속성");
-
-    await acidCard.getByRole("button", { name: /학습 시작/ }).click();
+    await expect(acidRow).toBeVisible();
+    await acidRow.getByRole("button", { name: /학습 시작/ }).click();
     await expect(page).toHaveURL(/\/learn\/session\//);
     await expect(page.locator(".v36-focus-bar")).toBeVisible();
   });
@@ -56,10 +50,8 @@ test.describe("Explain-It v3.6 Competition Edition — UX-01 ~ UX-20", () => {
   test("UX-04, UX-05, UX-06 & UX-07: 4단계 집중 모드 학습 → 3블록 진단 → 힌트 제어(REVISE만 허용) → 대표 교정 전후 결과 화면", async ({
     page,
   }) => {
-    await page.goto("/");
-    await page
-      .getByRole("button", { name: /ACID 트랜잭션으로 바로 체험하기/ })
-      .click();
+    await page.goto("/demo");
+    await page.getByRole("button", { name: /B\. 비상용 Mock 시연/ }).click();
 
     // UX-04: 4-step progress + 3-choice confidence selector
     const steps = page.locator(".v36-progress-step");
@@ -120,12 +112,8 @@ test.describe("Explain-It v3.6 Competition Edition — UX-01 ~ UX-20", () => {
     await page.goto("/history");
     await expect(page.getByText("아직 학습 기록이 없어요")).toBeVisible();
 
-    await page.goto("/learn");
-    await page
-      .locator(".v36-concept-card")
-      .filter({ hasText: "ACID 트랜잭션" })
-      .getByRole("button", { name: /학습 시작/ })
-      .click();
+    await page.goto("/demo");
+    await page.getByRole("button", { name: /B\. 비상용 Mock 시연/ }).click();
     await page
       .getByRole("textbox", { name: "나의 설명" })
       .fill("중단 후 이어서 작성할 트랜잭션 설명 초안입니다.");
@@ -257,10 +245,13 @@ test.describe("Explain-It v3.6 Competition Edition — UX-01 ~ UX-20", () => {
     await page.getByRole("radio", { name: /로컬 AI \(Ollama\)/ }).click();
 
     // UX-11: Non-DB concept without confirmed contract -> Local AI submit blocked cleanly, self-check offered
-    await page.goto("/learn");
-    await page.getByRole("tab", { name: /AI Agent 및 LangGraph/ }).click();
+    await page.goto("/workspace?tab=subjects");
     await page
-      .locator(".v36-concept-card")
+      .locator(".v36-subject-card")
+      .filter({ hasText: "AI Agent 및 LangGraph" })
+      .click();
+    await page
+      .locator(".ws-concept-row")
       .filter({ hasText: "Reducer" })
       .first()
       .getByRole("button", { name: /학습 시작/ })
@@ -271,10 +262,13 @@ test.describe("Explain-It v3.6 Competition Edition — UX-01 ~ UX-20", () => {
     await expect(page.getByRole("button", { name: /설명 제출하기/ })).toBeDisabled();
 
     // UX-12 & UX-17: DB concept in Local AI -> sample fill hidden, 503 preserves draft & 0 Gemini calls
-    await page.goto("/learn");
-    await page.getByRole("tab", { name: /데이터베이스/ }).click();
+    await page.goto("/workspace?tab=subjects");
     await page
-      .locator(".v36-concept-card")
+      .locator(".v36-subject-card")
+      .filter({ hasText: "데이터베이스" })
+      .click();
+    await page
+      .locator(".ws-concept-row")
       .filter({ hasText: "ACID 트랜잭션" })
       .getByRole("button", { name: /학습 시작/ })
       .click();
@@ -317,12 +311,8 @@ test.describe("Explain-It v3.6 Competition Edition — UX-01 ~ UX-20", () => {
     await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "true");
 
     // Mobile learning session has 0 horizontal overflow
-    await page.goto("/learn");
-    await page
-      .locator(".v36-concept-card")
-      .filter({ hasText: "ACID 트랜잭션" })
-      .getByRole("button", { name: /학습 시작/ })
-      .click();
+    await page.goto("/demo");
+    await page.getByRole("button", { name: /B\. 비상용 Mock 시연/ }).click();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );

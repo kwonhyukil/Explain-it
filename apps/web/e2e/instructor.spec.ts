@@ -8,12 +8,8 @@ test("체험 모드 기본값: 미평가 자유 입력은 제외하고 평가된
     page.getByRole("radio", { name: /시연 체험 모드/ }),
   ).toHaveAttribute("aria-checked", "true");
 
-  await page.goto("/learn");
-  await page
-    .locator(".v36-concept-card")
-    .filter({ hasText: "ACID 트랜잭션" })
-    .getByRole("button", { name: /학습 시작/ })
-    .click();
+  await page.goto("/demo");
+  await page.getByRole("button", { name: /B\. 비상용 Mock 시연/ }).click();
 
   // 1. 자유 입력(미평가)은 교수자 리포트 평균·참여 수에서 제외되어야 한다 (TC-11)
   await page
@@ -45,9 +41,9 @@ test("키가 없는 실제 AI는 안내와 체험 모드 복귀 옵션을 제공
   await page.goto("/settings?tab=ai");
   await page.getByRole("radio", { name: /외부 AI/ }).click();
 
-  await page.goto("/learn");
+  await page.goto("/workspace?tab=subjects");
   await page
-    .locator(".v36-concept-card")
+    .locator(".ws-concept-row")
     .filter({ hasText: "ACID 트랜잭션" })
     .getByRole("button", { name: /학습 시작/ })
     .click();
