@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getScenario } from "../data/catalog";
 import { createSession, initialState, submit } from "../scenarioEngine";
-import { classReport } from "./InstructorDashboard";
+import { classReport, verifiedInstructorRecords } from "./InstructorDashboard";
 
 describe("교수자 리포트 병합", () => {
   it("가상 29명에 평가된 체험 예시 오개념 기록을 반영하고 미평가 자유 입력은 제외한다", () => {
@@ -41,5 +41,15 @@ describe("교수자 리포트 병합", () => {
     const comparable = report.records.filter(record => record.score !== null && !record.hold && record.selfScore !== null);
     expect(report.overconfident).toBe(Math.round(100 * report.highRisk / comparable.length));
     expect(report.highRisk).toBe(comparable.filter(record => record.selfScore! - record.score! >= 25).length);
+  });
+});
+
+describe("Gemini instructor dashboard", () => {
+  it("does not count fixtures or mock sample submissions as real evaluations", () => {
+    const sample = getScenario("misconception").steps[0].sampleAnswer!;
+    const session = submit(createSession("misconception"), sample, 90);
+    expect(verifiedInstructorRecords({ ...initialState(), sessions: [session] })).toEqual({
+      recordCount: 0, hold: 0, transferCount: 0, transferPassed: 0, issues: [],
+    });
   });
 });

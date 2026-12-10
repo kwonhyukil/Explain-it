@@ -109,6 +109,70 @@ export function LearningResult({
 
   const sourceSummary = getSessionSourceSummary(session);
 
+  if (
+    session.materialId &&
+    session.attempts.some((attempt) => attempt.provider === "gemini") &&
+    import.meta.env.VITE_LEGACY_OLLAMA !== "true"
+  ) {
+    const current = latestRevise ?? explainAttempt;
+    const currentEvaluation = current && getEffectiveEvaluation(current);
+    const weaknesses = currentEvaluation?.judgments.filter(
+      ({ verdict }) => verdict === "MISSING" || verdict === "MISCONCEPTION",
+    ) ?? [];
+    const stages = [
+      ["BEFORE", "첫 설명", explainAttempt],
+      ["AFTER", "재설명", latestRevise],
+      ["TRANSFER", "새 상황 응용", transferAttempt],
+    ] as const;
+    return (
+      <div className="v42-result v36-page-stack">
+        <section className="v36-result-hero v41-compact-hero" aria-label="학습 결과 요약">
+          <Badge tone="slate">{sessionSourceSummaryLabel(sourceSummary)}</Badge>
+          <h1>학습 결과: {concept.title}</h1>
+          <p>{outcomeHeadline}</p>
+          <p>{growth.sameRubricCompared
+            ? "첫 설명과 재설명은 같은 기준으로 확인했어요. 응용은 별도 기준으로 평가했어요."
+            : "확인된 결과만 보여드려요. 다른 기준이나 평가 출처의 결과는 직접 비교하지 않아요."}</p>
+        </section>
+        <div className="v42-stage-grid">
+          {stages.map(([stage, label, attempt]) => {
+            const evaluation = attempt && getEffectiveEvaluation(attempt);
+            const valid = evaluation && evaluation.passed !== null && evaluation.decision !== "HOLD";
+            const matches = evaluation?.judgments.filter(({ verdict }) => verdict === "MATCH").length ?? 0;
+            return (
+              <section className="surface v42-stage" key={stage} aria-label={label}>
+                <span className="eyebrow">{stage}</span>
+                <h2>{label}</h2>
+                {valid && evaluation.judgments.length > 0 ? (
+                  <p>충족 기준 {matches}/{evaluation.judgments.length}</p>
+                ) : <p>{attempt ? "판정 보류 또는 미평가" : "아직 작성하지 않았어요."}</p>}
+                {attempt && <blockquote>{attempt.answer}</blockquote>}
+                {evaluation && <p>{evaluation.holdReason ?? evaluation.summary}</p>}
+                {valid && evaluation.judgments.filter(({ verdict }) =>
+                  verdict === "MISCONCEPTION" || verdict === "MISSING",
+                ).map((item) => <p key={item.criterionId}>{item.verdict === "MISCONCEPTION" ? "오개념" : "빠진 개념"}: {item.title}</p>)}
+              </section>
+            );
+          })}
+        </div>
+        <section className="surface v42-stage" aria-label="복습할 부분">
+          <h2>다음에 복습할 부분</h2>
+          {weaknesses.length ? <ul>{weaknesses.map((item) => (
+            <li key={item.criterionId}><strong>{item.title}</strong>: {item.reason}</li>
+          ))}</ul> : <p>{currentEvaluation && currentEvaluation.passed !== null
+            ? "마지막 설명에서 빠진 핵심 기준은 없어요. 응용에서 막힌 부분은 응용 카드에서 확인하세요."
+            : "다시 확인할 부분은 평가가 끝난 뒤 표시돼요."}</p>}
+          {nextReview && <p>{nextReview.reasonText}</p>}
+          <div className="v36-inline-actions">
+            {nextReview && onStartNextReview && <Button onClick={onStartNextReview}>복습하기</Button>}
+            <Button kind="secondary" onClick={onOpenHistory}>학습 기록 보기</Button>
+            <Button kind="ghost" onClick={onOpenLearn}>다른 개념 학습하기</Button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "18px" }} className="v41-enter">
       {/* 1. Compact Honest Result Header (keeps Before/After comparison above the fold!) */}

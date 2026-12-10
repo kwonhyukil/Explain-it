@@ -13,4 +13,6 @@ test("v4.2 student navigation keeps the materials and instructor routes accessib
   await expect(page.getByRole("tab", { name: /\uac1c\ubc1c\uc790/ })).toHaveCount(0);
   await page.getByRole("link", { name: "\uad50\uc218\uc790 \ubd84\uc11d \uc5f4\uae30" }).click();
   await expect(page).toHaveURL(/\/instructor$/);
+  await expect(page.getByRole("region", { name: "\uc2e4\uc81c Gemini \ud3c9\uac00 \uae30\ub85d" })).toContainText("\uc544\uc9c1 \uc2e4\uc81c \ud3c9\uac00 \uae30\ub85d\uc774 \uc5c6\uc5b4\uc694");
+  await expect(page.getByRole("region", { name: "\uccb4\ud5d8\uc6a9 \uc608\uc2dc \ub370\uc774\ud130" })).toBeVisible();
 });

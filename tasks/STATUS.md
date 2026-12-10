@@ -542,3 +542,10 @@
 
 - The Gemini PDF session renders a single conversation, common input, grounded progress counts, hold messaging, collapsible evidence, and requested correction-only hints without changing the evaluation policy.
 - PASS: live synthetic PDF browser session rendered one composer, revealed a requested hint, and completed revision with the same rubric and transfer with a separate rubric. Build and all 166 unit tests passed after the per-session consent change. Screenshots and final overflow/timing QA remain.
+
+### Phase 4 checkpoint
+
+- Gemini PDF results show BEFORE, AFTER, and TRANSFER separately. Only comparable explanation stages are described as a before/after comparison.
+- Remaining explanation criteria and review recommendations link back to learning. Non-Mock review actions retain the selected live engine.
+- The instructor report lists real independent Gemini attempts separately from bundled sample examples, excludes mock/no-score attempts, and never reports a synthetic student headcount.
+- Web production build and 167 web unit tests passed.

@@ -2135,3 +2135,8 @@ summary:focus-visible {
 .v42-chat-ai p, .v42-chat-user p { margin: 4px 0 0; }
 .v42-composer { position: sticky; bottom: 0; display: grid; gap: 8px; padding: 12px 16px; z-index: 4; }
 .v42-composer textarea { width: 100%; min-width: 0; resize: vertical; padding: 9px; border: 1px solid var(--border, #cbd5e1); border-radius: 8px; background: var(--surface, #fff); color: inherit; font: inherit; }
+
+.v42-stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.v42-stage { min-width: 0; padding: 18px; overflow-wrap: anywhere; }
+.v42-stage blockquote { margin: 10px 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--border, #cbd5e1); white-space: pre-wrap; }
+@media (max-width: 767px) { .v42-stage-grid { grid-template-columns: minmax(0, 1fr); } }
