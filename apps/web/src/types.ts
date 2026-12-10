@@ -182,6 +182,55 @@ export interface LocalContractCriterion {
   weight: number;
   required: boolean;
   evidenceIds: string[];
+  sourceQuote?: string;
+}
+
+export interface CriterionGroundingItem {
+  criterionId: string;
+  required: boolean;
+  evidenceIdsValid: boolean;
+  quoteVerified: boolean;
+  quoteCoverage: number;
+  lexicalSupport: number;
+  remappedEvidenceIds: string[];
+  note: string;
+}
+
+export interface GroundingReport {
+  passed: boolean;
+  questionAligned: boolean;
+  requiredCriteriaPreserved: boolean;
+  verifiedCriterionCount: number;
+  totalCriterionCount: number;
+  quoteCoverageThreshold: number;
+  lexicalSupportThreshold: number;
+  items: CriterionGroundingItem[];
+  failureReasons: string[];
+  disclaimer: string;
+}
+
+export interface BlueprintConceptItem {
+  order: number;
+  title: string;
+  learningGoal: string;
+  explainQuestion: string;
+  sourcePages: number[];
+  anchorChunkIds: string[];
+}
+
+export interface MaterialBlueprintResponse {
+  documentId: string;
+  inferredSubjectName: string;
+  documentTitle: string;
+  summaryOneLine: string;
+  concepts: BlueprintConceptItem[];
+  samplingStrategy: "full_document" | "toc_and_stratified";
+  includedChunkCount: number;
+  totalChunkCount: number;
+  totalPages: number;
+  modelName: string;
+  modelDigest?: string | null;
+  durationMs: number;
 }
 
 export interface LocalEvaluationContract {
@@ -198,7 +247,11 @@ export interface LocalEvaluationContract {
   criteria: LocalContractCriterion[];
   evidenceSnapshotIds: string[];
   documentVersions: { documentId: string; version: number; contentHash: string }[];
-  trustLevel: "user_reviewed_material";
+  trustLevel: "auto_verified_from_pdf" | "user_reviewed_material";
+  learningGoal?: string;
+  possibleMisconceptions?: string[];
+  transferQuestion?: string;
+  groundingReport?: GroundingReport | null;
   contentHash: string;
   createdAt: string;
 }
@@ -246,6 +299,13 @@ export interface LearningMaterial {
   processingStatus: MaterialProcessingStatus;
   persistenceStatus?: MaterialPersistenceStatus;
   processingNote?: string;
+  inferredSubjectName?: string;
+  summaryOneLine?: string;
+  blueprintStatus?: "pending" | "ready" | "fallback_rule" | "failed";
+  samplingStrategy?: "full_document" | "toc_and_stratified";
+  lowTextSlideWarning?: string;
+  isSampleMaterial?: boolean;
+  sampleDisclaimer?: string;
   version: number;
   linkedConceptIds: string[];
   createdAt: string;
@@ -340,6 +400,10 @@ export interface Concept {
   evaluationCapability?: EvaluationCapability;
   linkedMaterialIds?: string[];
   linkedChunkIds?: string[];
+  learningGoal?: string;
+  recommendedOrder?: number;
+  sourcePages?: number[];
+  originType?: "pdf_ai_blueprint" | "pdf_rule_fallback" | "user_manual" | "builtin_demo";
   sourceNote?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -570,6 +634,7 @@ export interface Attempt {
   modelDigest?: string;
   contractId?: string;
   contractVersion?: number;
+  contractTrustLevel?: "static_db" | "auto_verified_from_pdf" | "user_reviewed_material";
   evidenceSnapshotId?: string;
   policyVersion?: string;
   retrievalMode?: RetrievalExecutionMode;

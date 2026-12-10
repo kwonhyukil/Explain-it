@@ -6,11 +6,13 @@ import {
   saveMaterialChunks,
 } from "../infrastructure/materialStore";
 import {
+  detectLowTextSlideWarning,
   DocumentProcessingError,
   extractPastedText,
   extractPdfFromBytes,
   MAX_PDF_BYTES,
   normalizeExtractedText,
+  stripRepeatedHeadersFooters,
   validatePdfFileMeta,
 } from "./documentService";
 
@@ -209,5 +211,90 @@ describe("DocumentService — 실제 PDF 텍스트 추출, 예외 처리, 한·�
     expect(saved.savedCount).toBe(ext.chunks.length);
     const loaded = await getMaterialChunks(ext.documentId);
     expect(loaded[0].text).toContain("Checkpointer");
+  });
+
+  it("반복 머리글·바닥글을 제거하고 저텍스트 슬라이드 비율이 높으면 정직 경고를 반환한다", () => {
+    const cleaned = stripRepeatedHeadersFooters([
+      {
+        pageNumber: 1,
+        text: "2026 운영체제 강의노트\n1/3\n교착 상태의 4가지 필요조건을 설명합니다.\n본문 내용 1\nExplain-It 체험용 제작 자료",
+        charCount: 60,
+      },
+      {
+        pageNumber: 2,
+        text: "2026 운영체제 강의노트\n2/3\n은행원 알고리즘은 안전 상태를 검사합니다.\n본문 내용 2\nExplain-It 체험용 제작 자료",
+        charCount: 60,
+      },
+      {
+        pageNumber: 3,
+        text: "2026 운영체제 강의노트\n3/3\n기아 현상은 에이징으로 완화합니다.\n본문 내용 3\nExplain-It 체험용 제작 자료",
+        charCount: 60,
+      },
+    ]);
+
+    expect(cleaned.removedCount).toBeGreaterThanOrEqual(6);
+    expect(cleaned.pages[0].text).not.toContain("2026 운영체제 강의노트");
+    expect(cleaned.pages[0].text).not.toContain("Explain-It 체험용 제작 자료");
+    expect(cleaned.pages[0].text).toContain("교착 상태의 4가지 필요조건");
+    expect(cleaned.pages[2].text).toContain("에이징");
+
+    const warn = detectLowTextSlideWarning([
+      { pageNumber: 1, text: "표지 제목", charCount: 5 },
+      { pageNumber: 2, text: "그림 1", charCount: 4 },
+      {
+        pageNumber: 3,
+        text: "충분한 설명이 들어 있는 정상 본문 페이지입니다. 교착 상태의 원인을 서술합니다.",
+        charCount: 44,
+      },
+    ]);
+    expect(warn).toBeDefined();
+    expect(warn).toContain("텍스트가 매우 적어요");
+  });
+
+  it("체험용 제작 번들 샘플 PDF 2종(OS 데드락·DB ACID)을 실제 PDF 추출 파이프라인으로 손실 없이 읽는다", async () => {
+    const fsSpecifier = "node:fs";
+    const { readFileSync } = (await import(
+      /* @vite-ignore */ fsSpecifier
+    )) as { readFileSync: (url: URL) => Uint8Array };
+    const osBytes = new Uint8Array(
+      readFileSync(
+        new URL("../../public/samples/os-deadlock-lecture.pdf", import.meta.url),
+      ),
+    );
+    const dbBytes = new Uint8Array(
+      readFileSync(
+        new URL(
+          "../../public/samples/db-transaction-acid-lecture.pdf",
+          import.meta.url,
+        ),
+      ),
+    );
+
+    const osRes = await extractPdfFromBytes({
+      bytes: osBytes,
+      fileName: "os-deadlock-lecture.pdf",
+      subjectId: "subj-os",
+    });
+    expect(osRes.pageCount).toBe(3);
+    expect(osRes.chunks.length).toBeGreaterThanOrEqual(3);
+    expect(osRes.removedRepeatedLinesCount ?? 0).toBeGreaterThan(0);
+    const osJoined = osRes.pages.map((p) => p.text).join("\n");
+    expect(osJoined).toContain("상호 배제");
+    expect(osJoined).toContain("은행원 알고리즘");
+    expect(osJoined).toContain("에이징");
+    expect(osRes.lowTextSlideWarning).toBeUndefined();
+
+    const dbRes = await extractPdfFromBytes({
+      bytes: dbBytes,
+      fileName: "db-transaction-acid-lecture.pdf",
+      subjectId: "subj-db",
+    });
+    expect(dbRes.pageCount).toBe(3);
+    expect(dbRes.chunks.length).toBeGreaterThanOrEqual(3);
+    const dbJoined = dbRes.pages.map((p) => p.text).join("\n");
+    expect(dbJoined).toContain("원자성");
+    expect(dbJoined).toContain("Dirty Read");
+    expect(dbJoined).toContain("Write-Ahead Logging");
+    expect(dbRes.lowTextSlideWarning).toBeUndefined();
   });
 });

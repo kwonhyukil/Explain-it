@@ -52,6 +52,8 @@ export interface DocumentExtractionResult {
   chunks: MaterialChunk[];
   processingStatus: MaterialProcessingStatus;
   warning?: string;
+  lowTextSlideWarning?: string;
+  removedRepeatedLinesCount?: number;
 }
 
 /**
@@ -202,6 +204,111 @@ export function chunkPages(
 
 function countMeaningfulChars(text: string): number {
   return text.replace(/[\s\p{P}\p{S}]/gu, "").length;
+}
+
+/**
+ * Normalizes a header/footer candidate line by collapsing page numbers
+ * (e.g. "1/12", "Page 3 of 12", "- 4 -") so identical running headers/footers match across pages.
+ */
+function normalizeRunningLineKey(line: string): string {
+  return line
+    .trim()
+    .toLowerCase()
+    .replace(/\bpage\s*\d+(?:\s*(?:of|\/)\s*\d+)?\b/gi, "page #")
+    .replace(/\d+\s*\/\s*\d+/g, "#/#")
+    .replace(/\b\d+\s*쪽\b/g, "#쪽")
+    .replace(/^[-–—·•\s]*\d+[-–—·•\s]*$/g, "#")
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * Strips repeated running headers/footers that appear verbatim (ignoring page counters)
+ * at the top or bottom 2 lines on >= 60% of pages in multi-page (>= 3 pages) PDFs.
+ * Keeps real content headings intact and never removes lines when a page would become empty.
+ */
+export function stripRepeatedHeadersFooters(pages: ExtractedPage[]): {
+  pages: ExtractedPage[];
+  removedCount: number;
+} {
+  if (pages.length < 3) {
+    return { pages, removedCount: 0 };
+  }
+
+  const pageLines = pages.map((p) =>
+    p.text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean),
+  );
+
+  const edgeCounts = new Map<string, number>();
+  for (const lines of pageLines) {
+    if (lines.length < 4) continue;
+    const edgeKeys = new Set<string>();
+    const edgeCandidates = [...lines.slice(0, 2), ...lines.slice(-2)];
+    for (const raw of edgeCandidates) {
+      if (raw.length > 90) continue;
+      const key = normalizeRunningLineKey(raw);
+      if (key.length >= 2) edgeKeys.add(key);
+    }
+    for (const k of edgeKeys) {
+      edgeCounts.set(k, (edgeCounts.get(k) ?? 0) + 1);
+    }
+  }
+
+  const threshold = Math.ceil(pages.length * 0.6);
+  const repeatedKeys = new Set<string>();
+  for (const [key, count] of edgeCounts.entries()) {
+    if (count >= threshold) {
+      repeatedKeys.add(key);
+    }
+  }
+
+  if (repeatedKeys.size === 0) {
+    return { pages, removedCount: 0 };
+  }
+
+  let removedCount = 0;
+  const cleanedPages = pages.map((p, idx) => {
+    const lines = pageLines[idx];
+    if (lines.length < 4) return p;
+
+    const kept: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const isEdge = i < 2 || i >= lines.length - 2;
+      const key = normalizeRunningLineKey(lines[i]);
+      if (isEdge && repeatedKeys.has(key)) {
+        removedCount += 1;
+        continue;
+      }
+      kept.push(lines[i]);
+    }
+    const nextText = normalizeExtractedText(kept.join("\n"));
+    if (!nextText) return p;
+    return {
+      pageNumber: p.pageNumber,
+      text: nextText,
+      charCount: nextText.length,
+    };
+  });
+
+  return { pages: cleanedPages, removedCount };
+}
+
+/**
+ * Detects hybrid image/diagram/formula-heavy slide PDFs where >= 40% of pages
+ * in a >= 3-page document contain very little extractable text (< 40 meaningful chars).
+ */
+export function detectLowTextSlideWarning(pages: ExtractedPage[]): string | undefined {
+  if (pages.length < 3) return undefined;
+  const lowTextCount = pages.filter(
+    (p) => countMeaningfulChars(p.text) < 40,
+  ).length;
+  const ratio = lowTextCount / pages.length;
+  if (ratio >= 0.4) {
+    return `전체 ${pages.length}쪽 중 ${lowTextCount}쪽은 텍스트가 매우 적어요(도표·수식 이미지 비중이 높은 슬라이드일 수 있습니다). 이미지 속 수식·도표는 텍스트 분석에서 제외될 수 있어요.`;
+  }
+  return undefined;
 }
 
 async function loadPdfJs() {
@@ -402,12 +509,21 @@ export async function extractPdfFromBytes(input: {
       );
     }
 
-    const chunks = chunkPages(documentId, input.subjectId, pages, 1);
-    const totalCharCount = pages.reduce((sum, p) => sum + p.charCount, 0);
-    const warning =
-      totalPages > MAX_PDF_PAGES
-        ? `전체 ${totalPages}쪽 중 앞부분 ${MAX_PDF_PAGES}쪽까지 추출했습니다.`
-        : undefined;
+    // Strip repeated running headers/footers before chunking so noise doesn't pollute embeddings/concepts
+    const { pages: cleanedPages, removedCount } =
+      stripRepeatedHeadersFooters(pages);
+    const lowTextSlideWarning = detectLowTextSlideWarning(cleanedPages);
+
+    const chunks = chunkPages(documentId, input.subjectId, cleanedPages, 1);
+    const totalCharCount = cleanedPages.reduce((sum, p) => sum + p.charCount, 0);
+    const warnings: string[] = [];
+    if (totalPages > MAX_PDF_PAGES) {
+      warnings.push(`전체 ${totalPages}쪽 중 앞부분 ${MAX_PDF_PAGES}쪽까지 추출했습니다.`);
+    }
+    if (lowTextSlideWarning) {
+      warnings.push(lowTextSlideWarning);
+    }
+    const warning = warnings.length > 0 ? warnings.join(" ") : undefined;
 
     return {
       documentId,
@@ -418,10 +534,12 @@ export async function extractPdfFromBytes(input: {
       byteSize: input.bytes.byteLength,
       pageCount: totalPages,
       charCount: totalCharCount,
-      pages,
+      pages: cleanedPages,
       chunks,
       processingStatus: "ready",
       warning,
+      lowTextSlideWarning,
+      removedRepeatedLinesCount: removedCount,
     };
   } catch (err) {
     if (err instanceof DocumentProcessingError) throw err;

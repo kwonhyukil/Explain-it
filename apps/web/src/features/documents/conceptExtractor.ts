@@ -21,6 +21,15 @@ const STOPWORDS = new Set([
   "これ", "それ", "あれ", "ため", "こと", "もの", "よう", "について", "における",
 ]);
 
+// Built-in static demo concept IDs protected on the backend (`STATIC_CONTRACT_PROTECTED`).
+// User-uploaded PDFs must NEVER auto-bind to these IDs so user DB PDFs can create independent contracts.
+const STATIC_PROTECTED_CONCEPT_IDS = new Set([
+  "acid",
+  "isolation",
+  "rollback",
+  "index",
+]);
+
 function normalizeKey(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -61,6 +70,7 @@ export function extractConceptCandidates(input: {
   const existingByName = new Map<string, string>();
 
   for (const c of input.existingConcepts ?? []) {
+    if (STATIC_PROTECTED_CONCEPT_IDS.has(c.id)) continue;
     existingByName.set(normalizeKey(c.title), c.id);
     existingByName.set(normalizeKey(c.id), c.id);
   }
@@ -81,7 +91,11 @@ export function extractConceptCandidates(input: {
     if (STOPWORDS.has(key)) return;
 
     const prev = candidateMap.get(key);
-    const matchedId = cand.matchedConceptId ?? existingByName.get(key);
+    const rawMatchedId = cand.matchedConceptId ?? existingByName.get(key);
+    const matchedId =
+      rawMatchedId && STATIC_PROTECTED_CONCEPT_IDS.has(rawMatchedId)
+        ? undefined
+        : rawMatchedId;
     if (prev) {
       if (!prev.chunkIds.includes(cand.chunkId)) prev.chunkIds.push(cand.chunkId);
       if (!prev.pageNumbers.includes(cand.pageNumber)) {
