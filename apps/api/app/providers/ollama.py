@@ -563,3 +563,58 @@ class OllamaProvider:
             "prompt_eval_count": data.get("prompt_eval_count"),
         }
         return embeddings, meta
+
+    async def unload_model(self, model: str, *, is_embedding: bool = False) -> bool:
+        """Best-effort explicit VRAM unload (`keep_alive: 0`) for empirical 8GB GPU optimization."""
+        key = model.strip()
+        if not key:
+            return False
+        path = "/api/embed" if is_embedding else "/api/chat"
+        body: dict[str, Any] = (
+            {"model": key, "input": [], "keep_alive": 0}
+            if is_embedding
+            else {"model": key, "messages": [], "keep_alive": 0}
+        )
+        try:
+            code, _ = await self._request_json("POST", path, json_body=body, max_bytes=64_000)
+            return code < 400
+        except Exception:
+            return False
+
+    async def warmup_model(self, model: str, *, keep_alive: str = "10m") -> dict[str, Any]:
+        """Pre-loads a chat model into GPU VRAM with zero generation tokens via Ollama `/api/chat`."""
+        key = model.strip()
+        if not key:
+            raise ProviderError(
+                "OLLAMA_MODEL_REQUIRED",
+                "워밍업할 로컬 모델 이름이 비어 있습니다.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        t0 = time.perf_counter()
+        code, data = await self._request_json(
+            "POST",
+            "/api/chat",
+            json_body={"model": key, "messages": [], "stream": False, "keep_alive": keep_alive},
+            max_bytes=64_000,
+        )
+        wall_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if code == 404:
+            raise ProviderError(
+                "OLLAMA_MODEL_NOT_FOUND",
+                f"로컬 Ollama에 모델 '{key}'이 설치되어 있지 않습니다.",
+                status.HTTP_404_NOT_FOUND,
+            )
+        if code >= 400:
+            raise ProviderError(
+                "OLLAMA_WARMUP_FAILED",
+                f"로컬 모델 워밍업에 실패했습니다 (HTTP {code}).",
+                status.HTTP_502_BAD_GATEWAY,
+            )
+        digest = await self.resolve_model_digest(key)
+        return {
+            "modelName": str(data.get("model") or key),
+            "modelDigest": digest,
+            "loadDurationMs": ns_to_ms(data.get("load_duration")) or wall_ms,
+            "totalDurationMs": ns_to_ms(data.get("total_duration")) or wall_ms,
+            "keepAlive": keep_alive,
+        }

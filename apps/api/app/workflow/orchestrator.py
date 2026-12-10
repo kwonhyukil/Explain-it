@@ -210,7 +210,7 @@ async def run_local_evaluation_workflow(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Contract version superseded (requested v{payload.contract_version}, latest v{latest_ver.version}).",
                 )
-            contract_source = "user_reviewed_material"
+            contract_source = local_contract.trustLevel
             effective_question = local_contract.questionText
             criteria_views = [
                 CriterionContractView(
@@ -230,6 +230,7 @@ async def run_local_evaluation_workflow(
                     "weight": c.weight,
                     "required": c.required,
                     "evidenceIds": c.evidenceIds,
+                    "sourceQuote": c.sourceQuote,
                 }
                 for c in local_contract.criteria
             ]
@@ -239,10 +240,15 @@ async def run_local_evaluation_workflow(
             question_id = local_contract.questionId
             resolved_contract_id = local_contract.contractId
             resolved_contract_version: int | None = local_contract.version
+            source_label = (
+                "PDF 원문 기반 AI 생성 기준"
+                if local_contract.trustLevel == "auto_verified_from_pdf"
+                else "사용자 검토 기준"
+            )
             run.emit(
                 "resolve_contract",
                 "completed",
-                summary=f"사용자 검토 계약 {local_contract.contractId} v{local_contract.version} 확인",
+                summary=f"{source_label} {local_contract.contractId} v{local_contract.version} 확인",
             )
         else:
             if not (
