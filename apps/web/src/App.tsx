@@ -4,6 +4,7 @@ import { Outlet } from "react-router";
 import type { AppOutletContext } from "./appContext";
 import { Icon } from "./components/Icon";
 import { AppShell, isFocusModePath } from "./components/layout/AppShell";
+import type { LocalAiConnectionState } from "./components/layout/DesktopNavigation";
 import {
   applyReducedMotion,
   applyTextScale,
@@ -17,8 +18,12 @@ import { useAppNavigate, usePath } from "./navigation";
 import { createLearningService, type AiMode } from "./services/learningService";
 import {
   cancelWorkflowRun,
+  getLocalStatus,
+  readLocalAiSettings,
   readPendingIndexDeletes,
+  resolvePreferredLocalModels,
   retryPendingIndexDeletes,
+  writeLocalAiSettings,
   type PendingIndexDelete,
 } from "./services/LocalAIService";
 import { recoverPendingMaterialOperations } from "./services/materialOperationService";
@@ -35,6 +40,7 @@ import type {
 } from "./types";
 
 const AI_MODE_SESSION_KEY = "explain-it-ai-mode-v1";
+const AI_MODE_EXPLICIT_KEY = "explain-it-ai-mode-explicit-v1";
 
 function readTabAiMode(): AiMode {
   try {
@@ -44,6 +50,14 @@ function readTabAiMode(): AiMode {
     // Fallback to mock when sessionStorage is unavailable
   }
   return "mock";
+}
+
+function hasExplicitTabAiMode(): boolean {
+  try {
+    return sessionStorage.getItem(AI_MODE_EXPLICIT_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 export default function App() {
@@ -58,6 +72,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [aiMode, setAiModeState] = useState<AiMode>(() => readTabAiMode());
+  const [localAiConnection, setLocalAiConnection] =
+    useState<LocalAiConnectionState>("checking");
   const [modeSwitchNotice, setModeSwitchNotice] = useState("");
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
@@ -86,6 +102,44 @@ export default function App() {
     applyReducedMotion(reducedMotion);
   }, [reducedMotion]);
 
+  const probeLocalAiConnection = async (isStillMounted: () => boolean) => {
+    setLocalAiConnection("checking");
+    try {
+      const status = await getLocalStatus();
+      if (!isStillMounted()) return;
+      if (!status.ollama.available) {
+        setLocalAiConnection("offline");
+        return;
+      }
+      const installed = status.ollama.installed_models ?? [];
+      if (installed.length === 0) {
+        setLocalAiConnection("no_model");
+        return;
+      }
+      const resolved = resolvePreferredLocalModels(status, readLocalAiSettings());
+      writeLocalAiSettings(resolved);
+      if (!resolved.selectedChatModel.trim()) {
+        setLocalAiConnection("no_model");
+        return;
+      }
+      setLocalAiConnection("connected");
+      // P0-01: Auto-enable Local AI when loopback Ollama + chat model are ready and
+      // the user has not explicitly picked another mode in this tab. NEVER auto-enables paid Gemini.
+      if (!hasExplicitTabAiMode()) {
+        try {
+          sessionStorage.setItem(AI_MODE_SESSION_KEY, "local_ai");
+        } catch {
+          // Best-effort
+        }
+        setAiModeState("local_ai");
+      }
+    } catch {
+      if (!isStillMounted()) return;
+      // Local AI unreachable: keep explicit user choice (NEVER silently substitute Mock if local_ai was chosen)
+      setLocalAiConnection("offline");
+    }
+  };
+
   useEffect(() => {
     let active = true;
     void recoverPendingMaterialOperations().then((summary) => {
@@ -98,14 +152,20 @@ export default function App() {
         if (active) setPendingIndexDeletes(res.remaining);
       });
     }
+    void probeLocalAiConnection(() => active);
     return () => {
       active = false;
     };
   }, []);
 
+  const refreshLocalAiConnection = async () => {
+    await probeLocalAiConnection(() => true);
+  };
+
   const setAiMode = (next: AiMode) => {
     try {
       sessionStorage.setItem(AI_MODE_SESSION_KEY, next);
+      sessionStorage.setItem(AI_MODE_EXPLICIT_KEY, "1");
     } catch {
       // Best-effort tab persistence
     }
@@ -316,6 +376,8 @@ export default function App() {
     refreshPendingIndexDeletes,
     aiMode,
     setAiMode,
+    localAiConnection,
+    refreshLocalAiConnection,
     textScale,
     toggleTextScale,
     reducedMotion,
@@ -341,7 +403,7 @@ export default function App() {
   const inFocus = isFocusModePath(path);
 
   return (
-    <AppShell path={path} aiMode={aiMode}>
+    <AppShell path={path} aiMode={aiMode} localAiConnection={localAiConnection}>
       {!inFocus && aiMode === "live" && (
         <div className="v36-notice-bar warning" role="status">
           <Icon name="info" size={16} />

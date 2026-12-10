@@ -37,21 +37,39 @@ export function isNavActive(path: string, item: MainNavItem): boolean {
   return path === item.href || path.startsWith(`${item.href}/`);
 }
 
-export function aiModeShortLabel(aiMode: AiMode): string {
-  if (aiMode === "local_ai") return "로컬 AI";
+export type LocalAiConnectionState =
+  | "idle"
+  | "checking"
+  | "connected"
+  | "no_model"
+  | "offline";
+
+export function aiModeShortLabel(
+  aiMode: AiMode,
+  localState?: LocalAiConnectionState,
+): string {
+  if (aiMode === "local_ai") {
+    if (localState === "checking") return "로컬 AI 확인 중";
+    if (localState === "offline") return "로컬 AI 미연결";
+    if (localState === "no_model") return "로컬 모델 필요";
+    return "로컬 AI";
+  }
   if (aiMode === "live") return "외부 AI";
+  if (localState === "checking") return "AI 연결 확인 중";
   return "시연 체험";
 }
 
 export function DesktopNavigation({
   path,
   aiMode,
+  localAiConnection,
   open,
   onNavigate,
   onClose,
 }: {
   path: string;
   aiMode: AiMode;
+  localAiConnection?: LocalAiConnectionState;
   open: boolean;
   onNavigate: (href: string) => void;
   onClose: () => void;
@@ -109,7 +127,7 @@ export function DesktopNavigation({
       <div className="v36-sidebar-footer">
         <button
           type="button"
-          className={`v36-mode-pill mode-${aiMode}`}
+          className={`v36-mode-pill mode-${aiMode} conn-${localAiConnection ?? "idle"}`}
           title="현재 평가 방식을 확인하거나 설정에서 변경합니다"
           onClick={() => {
             onNavigate("/settings?tab=ai");
@@ -119,7 +137,7 @@ export function DesktopNavigation({
           <span className="v36-mode-dot" aria-hidden="true" />
           <span className="v36-mode-text">
             <small>평가 방식</small>
-            <strong>{aiModeShortLabel(aiMode)}</strong>
+            <strong>{aiModeShortLabel(aiMode, localAiConnection)}</strong>
           </span>
         </button>
 

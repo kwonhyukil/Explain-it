@@ -1,0 +1,757 @@
+/* Explain-It v4.1 Competition Final Edition — Premium AI Learning Studio Polish */
+
+/* 1. Shared Primitives & Refined Interaction States */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.btn-primary {
+  box-shadow: 0 2px 6px rgba(91, 76, 226, 0.22);
+}
+
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(91, 76, 226, 0.28);
+}
+
+.btn-primary:active:not(:disabled),
+.btn-secondary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-subtle);
+}
+
+.v36-nav-item.active {
+  position: relative;
+  font-weight: 700;
+}
+
+.v36-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-primary);
+}
+
+.v36-mode-pill.conn-checking .v36-mode-dot,
+.v36-header-mode-chip.conn-checking .v36-mode-dot {
+  background: var(--color-warning);
+  animation: v41-pulse 1.2s ease-in-out infinite;
+}
+
+.v36-mode-pill.mode-local_ai.conn-offline .v36-mode-dot,
+.v36-header-mode-chip.mode-local_ai.conn-offline .v36-mode-dot {
+  background: var(--color-error);
+}
+
+@keyframes v41-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+@keyframes v41-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.v41-enter {
+  animation: v41-fade-up var(--duration-normal) var(--ease-standard) both;
+}
+
+.v41-loading-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+
+.v41-loading-state p {
+  margin: 4px 0 0;
+  font-size: var(--text-small);
+  color: var(--color-text-secondary);
+}
+
+.v41-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-small);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  animation: v41-fade-up var(--duration-fast) var(--ease-standard) both;
+}
+
+.v41-toast.tone-success {
+  border-color: var(--color-success-border);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.v41-toast.tone-warning {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.v41-toast-close {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 2. SCREEN 01 (Home) & SCREEN 02 (PDF Analysis) Polish */
+.v4-home-hero {
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-sm);
+  background: linear-gradient(180deg, #ffffff 0%, #fcfcff 100%);
+}
+
+.v4-dropzone {
+  border: 2px dashed #b9b2f3;
+  background: linear-gradient(180deg, #faf9ff 0%, #f3f0ff 100%);
+  padding: clamp(28px, 4.2vw, 44px) var(--space-6);
+}
+
+.v4-dropzone-copy strong {
+  font-size: 1.18rem;
+  letter-spacing: -0.015em;
+}
+
+.v4-dropzone .btn-primary {
+  min-height: 48px;
+  padding: 0 26px;
+  font-size: 0.98rem;
+}
+
+.v4-sample-strip {
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: var(--space-4);
+  border-top-width: 1px;
+}
+
+.v4-sample-btn {
+  background: var(--color-surface);
+}
+
+.v4-pipeline-card {
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-primary);
+  box-shadow: var(--shadow-sm);
+  animation: v41-fade-up var(--duration-normal) var(--ease-standard) both;
+}
+
+.v4-stage-item {
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 16px;
+  transition: border-color var(--duration-normal) var(--ease-standard),
+    background var(--duration-normal) var(--ease-standard);
+}
+
+.v4-stage-item-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v4-stage-state-tag {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-neutral-bg);
+  color: var(--color-text-muted);
+}
+
+.v4-stage-item.active .v4-stage-state-tag {
+  background: var(--color-primary);
+  color: #ffffff;
+}
+
+.v4-stage-item.done .v4-stage-state-tag {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border: 1px solid var(--color-success-border);
+}
+
+.v4-stage-item.active .v4-stage-dot {
+  box-shadow: 0 0 0 4px var(--color-primary-ring);
+}
+
+.v4-stage-label {
+  font-size: 0.9rem;
+  line-height: 1.35;
+  word-break: keep-all;
+}
+
+/* 3. SCREEN 03 (Material Detail & Visually Connected Learning Roadmap) */
+.v41-progress-summary {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v41-progress-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--text-small);
+  color: var(--color-text-secondary);
+}
+
+.v41-progress-label-row strong {
+  color: var(--color-text-primary);
+}
+
+.v41-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-neutral-bg);
+  overflow: hidden;
+}
+
+.v41-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-accent) 100%);
+  transition: width 300ms var(--ease-standard);
+}
+
+.v41-next-spotlight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-card);
+  border: 1.5px solid var(--color-primary);
+  background: linear-gradient(135deg, #f5f3ff 0%, #ffffff 68%);
+  box-shadow: var(--shadow-sm);
+  flex-wrap: wrap;
+}
+
+.v41-next-spotlight-copy {
+  flex: 1;
+  min-width: 240px;
+}
+
+.v41-next-spotlight-copy h2 {
+  margin: 6px 0 6px;
+  font-size: 1.24rem;
+  color: var(--color-text-primary);
+  word-break: keep-all;
+}
+
+.v41-next-spotlight-copy p {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+  word-break: keep-all;
+}
+
+/* Connected Vertical Journey Timeline */
+.v41-roadmap-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.v41-roadmap-node {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 14px;
+  position: relative;
+  padding-bottom: 16px;
+}
+
+.v41-roadmap-node:last-child {
+  padding-bottom: 0;
+}
+
+.v41-roadmap-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+
+.v41-roadmap-step-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.9rem;
+  border: 2px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  z-index: 1;
+  flex-shrink: 0;
+  margin-top: 14px;
+}
+
+.v41-roadmap-node.recommended .v41-roadmap-step-badge {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px var(--color-primary-ring);
+}
+
+.v41-roadmap-node.completed .v41-roadmap-step-badge {
+  border-color: var(--color-success);
+  background: var(--color-success);
+  color: #ffffff;
+}
+
+.v41-roadmap-connector {
+  width: 2px;
+  flex: 1;
+  min-height: 20px;
+  background: var(--color-border);
+  margin-top: 4px;
+}
+
+.v41-roadmap-node.completed .v41-roadmap-connector {
+  background: var(--color-success-border);
+}
+
+.v41-roadmap-node:last-child .v41-roadmap-connector {
+  display: none;
+}
+
+.v41-roadmap-node .v4-roadmap-card {
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.v41-roadmap-node.recommended .v4-roadmap-card {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.v41-roadmap-node .v4-roadmap-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.v41-manage-details {
+  position: relative;
+}
+
+.v41-manage-details summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.v41-manage-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.v41-manage-menu {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 4. SCREEN 05 (AI Diagnosis — 4 States + Connected Evidence Cards + Quote Type Badges) */
+.v41-diagnosis-4grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.v41-diagnosis-card-hold {
+  border-color: var(--color-neutral-border);
+  background: var(--color-neutral-bg);
+}
+
+.v41-diagnosis-card-hold h3 {
+  color: var(--color-text-primary);
+}
+
+.v41-score-caveat {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+
+.v41-student-quote-chip {
+  margin: 6px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--color-border);
+  font-size: 12.5px;
+  color: var(--color-text-primary);
+  line-height: 1.45;
+}
+
+.v41-student-quote-chip strong {
+  display: inline;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  margin-right: 6px;
+}
+
+.v41-grounding-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.v41-grounding-tag.verbatim_quote {
+  background: var(--color-teal-bg);
+  color: var(--color-teal);
+  border: 1px solid var(--color-teal-border);
+}
+
+.v41-grounding-tag.ai_summary {
+  background: var(--color-primary-light);
+  color: var(--color-primary-dark);
+  border: 1px solid #d9d3ff;
+}
+
+.v41-grounding-tag.related_excerpt {
+  background: var(--color-neutral-bg);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.v41-grounding-tag.unverified {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  border: 1px solid var(--color-warning-border);
+}
+
+.sentence-highlight {
+  display: inline;
+  text-align: left;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* 5. SCREEN 06 (Desktop 2-Column Split Focus Mode for Self-Correction) */
+.v36-focus-main:has(.v41-revise-split) {
+  max-width: var(--focus-split-max);
+}
+
+.v41-revise-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.v41-revise-left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.v41-revise-right {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.v41-prev-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.v41-prev-card h3 {
+  margin: 2px 0 0;
+  font-size: 1.05rem;
+  color: var(--color-text-primary);
+}
+
+.v41-prev-answer-box {
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  font-size: 0.92rem;
+  line-height: 1.65;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: keep-all;
+}
+
+.v41-finding-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.v41-finding-item {
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.v41-finding-item.misconception {
+  border-color: var(--color-error-border);
+  background: var(--color-error-bg);
+}
+
+.v41-finding-item.missing {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+}
+
+.v41-finding-item strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-primary);
+  margin-bottom: 4px;
+}
+
+.v41-finding-item p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+/* 6. SCREEN 07 (Flagship Before & After Result Above-the-Fold Polish) */
+.v36-result-hero.v41-compact-hero {
+  padding: var(--space-6) var(--space-6);
+}
+
+.v36-ba-arrow {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.v36-result-hero.v41-compact-hero h1 {
+  font-size: clamp(1.6rem, 2.5vw, 2.05rem);
+  margin: 8px 0 6px;
+}
+
+.v41-diff-sentence-added {
+  background: #dcfce7;
+  color: #14532d;
+  border-radius: 5px;
+  padding: 1px 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.v41-diff-sentence-changed {
+  background: #fef3c7;
+  color: #78350f;
+  border-radius: 5px;
+  padding: 1px 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.v41-diff-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+/* 7. SCREEN 08 (Materials Library Search & Progress Bar) */
+.v41-library-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.v41-search-box {
+  position: relative;
+  flex: 1;
+  min-width: 220px;
+  max-width: 380px;
+}
+
+.v41-search-box input {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px 0 38px;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-small);
+}
+
+.v41-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.v41-card-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.v41-card-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.v41-card-menu {
+  position: relative;
+}
+
+.v41-card-menu summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.v41-card-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.v41-card-menu-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  min-width: 164px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 8. Responsive Breakpoints */
+@media (max-width: 1023px) {
+  .v41-revise-split {
+    grid-template-columns: 1fr;
+  }
+  .v41-revise-left {
+    position: static;
+  }
+}
+
+@media (max-width: 767px) {
+  .v41-roadmap-node {
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .v41-roadmap-step-badge {
+    width: 30px;
+    height: 30px;
+    font-size: 0.8rem;
+  }
+  .v41-next-spotlight {
+    padding: var(--space-4);
+  }
+  .v41-next-spotlight .btn {
+    width: 100%;
+  }
+  .v41-search-box {
+    max-width: none;
+    width: 100%;
+  }
+}

@@ -1,6 +1,10 @@
 import type { AiMode } from "../../services/learningService";
 import { Icon } from "../Icon";
-import { aiModeShortLabel, MAIN_NAV_ITEMS } from "./DesktopNavigation";
+import {
+  aiModeShortLabel,
+  MAIN_NAV_ITEMS,
+  type LocalAiConnectionState,
+} from "./DesktopNavigation";
 
 function pageTitleForPath(path: string): string {
   const navMatch = MAIN_NAV_ITEMS.find((item) =>
@@ -19,10 +23,12 @@ function pageTitleForPath(path: string): string {
 export function PageHeader({
   path,
   aiMode,
+  localAiConnection,
   onNavigate,
 }: {
   path: string;
   aiMode: AiMode;
+  localAiConnection?: LocalAiConnectionState;
   onNavigate: (href: string) => void;
 }) {
   const title = pageTitleForPath(path);
@@ -46,12 +52,12 @@ export function PageHeader({
       <div className="v36-header-right">
         <button
           type="button"
-          className={`v36-header-mode-chip mode-${aiMode}`}
+          className={`v36-header-mode-chip mode-${aiMode} conn-${localAiConnection ?? "idle"}`}
           onClick={() => onNavigate("/settings?tab=ai")}
           title="평가 방식 확인 및 변경"
         >
           <span className="v36-mode-dot" aria-hidden="true" />
-          <span>{aiModeShortLabel(aiMode)}</span>
+          <span>{aiModeShortLabel(aiMode, localAiConnection)}</span>
         </button>
         <button
           type="button"

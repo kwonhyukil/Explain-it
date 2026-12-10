@@ -1,4 +1,5 @@
 import { useOutletContext } from "react-router";
+import type { LocalAiConnectionState } from "./components/layout/DesktopNavigation";
 import type { TextScale } from "./features/accessibility";
 import type { AiMode } from "./services/learningService";
 import type { PendingIndexDelete } from "./services/LocalAIService";
@@ -21,6 +22,8 @@ export interface AppOutletContext {
   refreshPendingIndexDeletes: () => void;
   aiMode: AiMode;
   setAiMode: (mode: AiMode) => void;
+  localAiConnection: LocalAiConnectionState;
+  refreshLocalAiConnection: () => Promise<void>;
   activeRunId: string | null;
   workflowEvents: WorkflowEvent[];
   cancelActiveEvaluation: () => Promise<void>;

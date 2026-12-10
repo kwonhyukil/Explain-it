@@ -169,3 +169,51 @@ export function ErrorState({
     </div>
   );
 }
+
+export function LoadingState({
+  title = "불러오는 중...",
+  detail,
+}: {
+  title?: string;
+  detail?: string;
+}) {
+  return (
+    <div className="v41-loading-state" role="status" aria-live="polite">
+      <span className="v36-spinner" aria-hidden="true" />
+      <div>
+        <strong>{title}</strong>
+        {detail && <p>{detail}</p>}
+      </div>
+    </div>
+  );
+}
+
+export function Toast({
+  message,
+  tone = "info",
+  onDismiss,
+}: {
+  message: string;
+  tone?: "success" | "info" | "warning";
+  onDismiss?: () => void;
+}) {
+  return (
+    <div className={`v41-toast tone-${tone}`} role="status" aria-live="polite">
+      <Icon
+        name={tone === "success" ? "check" : tone === "warning" ? "alert" : "info"}
+        size={16}
+      />
+      <span>{message}</span>
+      {onDismiss && (
+        <button
+          type="button"
+          className="v41-toast-close"
+          aria-label="알림 닫기"
+          onClick={onDismiss}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
