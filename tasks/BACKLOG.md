@@ -208,8 +208,9 @@
 
 ## v4.2 release follow-ups
 
-- [ ] Optional Phase 6: scan/OCR and sparse-PDF fallback; defer until after competition QA.
-- [ ] Reuse a confirmed transfer contract when appropriate to approach five upstream operations per full session; do not skip validation.
+- [x] Textless scan fallback: continue with learner notes, with accurate source labels and no scan upload.
+- [ ] Optional OCR or multimodal scan reading; not part of the manual notes fallback.
+- [x] Reuse a separately grounded transfer contract from the same Gemini preparation; five planned calls, with bounded fallback or retry when required.
 - [ ] Meter quota/usage across simultaneous sessions and log aggregate token/cost diagnostics without prompts or secrets.
 - [ ] Capture before/after UI at matching viewports and run a timed human rehearsal on the presentation computer.
 - [ ] Extend screenshot, browser-storage, and live response secret audit coverage, and automate timeout/429 recovery through the browser.

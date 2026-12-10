@@ -50,13 +50,14 @@ DRAFT_SYSTEM_INSTRUCTION = (
 
 def build_contract_draft_json_schema(
     allowed_chunk_ids: list[str] | None = None,
+    include_transfer: bool = False,
 ) -> dict[str, Any]:
     ev_item_schema: dict[str, Any] = (
         {"type": "string", "enum": list(dict.fromkeys(allowed_chunk_ids))}
         if allowed_chunk_ids
         else {"type": "string"}
     )
-    return {
+    schema = {
         "type": "object",
         "required": [
             "questionText",
@@ -109,6 +110,13 @@ def build_contract_draft_json_schema(
         },
     }
 
+    if include_transfer:
+        schema["required"].append("transferCriteria")
+        schema["properties"]["transferCriteria"] = {
+            **schema["properties"]["criteria"], "minItems": 0, "maxItems": 3,
+        }
+    return schema
+
 
 CONTRACT_DRAFT_JSON_SCHEMA = build_contract_draft_json_schema()
 
@@ -153,6 +161,7 @@ class DraftContractPayload(BaseModel):
 
 
 class LocalEvaluationContractDraft(BaseModel):
+    transferCriteria: list[LocalContractCriterion] = Field(default_factory=list)
     draftId: str
     conceptId: str
     subjectId: str
@@ -756,12 +765,23 @@ async def generate_local_contract_draft(
         ),
     }
 
+    include_transfer = (
+        isinstance(provider, GeminiProvider)
+        and phase == "EXPLAIN" and rubric_scope == "full_explanation"
+    )
+    paired_instruction = (
+        " Also write a NEW case-based transferQuestion that explicitly names the concept"
+        " and asks the learner to apply it in a different situation."
+        " In transferCriteria supply 2 short, independent criteria tied specifically to the new scenario"
+        " and real exact sourceQuote strings from the supplied chunks. Keep criteria, descriptions and"
+        " quotes concise. If you cannot ground the transfer criteria, return an empty transferCriteria array."
+    )
     parsed, metrics = await provider.chat_json(
         model=model_name,
-        system_prompt=DRAFT_SYSTEM_INSTRUCTION,
+        system_prompt=DRAFT_SYSTEM_INSTRUCTION + (paired_instruction if include_transfer else ""),
         user_payload=user_payload,
         json_schema=build_contract_draft_json_schema(
-            allowed_chunk_ids=list(alias_to_chunk_id.keys())
+            allowed_chunk_ids=list(alias_to_chunk_id.keys()), include_transfer=include_transfer,
         ),
         num_ctx=max(num_ctx, 8192),
         num_predict=max(max_output_tokens, 2048),
@@ -803,7 +823,25 @@ async def generate_local_contract_draft(
     weighted = assign_deterministic_weights(draft_payload.criteria)
     validate_criteria_deterministic(weighted, valid_chunk_ids)
 
+    transfer_criteria: list[LocalContractCriterion] = []
+    raw_transfer = parsed.get("transferCriteria")
+    if include_transfer and isinstance(raw_transfer, list) and 2 <= len(raw_transfer) <= 3:
+        try:
+            extras = [DraftCriterionCandidate.model_validate(item) for item in raw_transfer]
+            for cand in extras:
+                cand.evidenceIds = list(dict.fromkeys(
+                    alias_to_chunk_id.get(eid.strip(), eid.strip()) for eid in cand.evidenceIds
+                ))
+            if not any(c.required for c in extras):
+                extras[0].required = True
+            transfer_criteria = assign_deterministic_weights(extras)
+            validate_criteria_deterministic(transfer_criteria, valid_chunk_ids)
+        except (ValidationError, LocalContractError):
+            pass  # The explanation rubric remains independent; transfer falls back on demand.
+            transfer_criteria = []
+
     return LocalEvaluationContractDraft(
+        transferCriteria=transfer_criteria,
         draftId=f"draft-{uuid.uuid4().hex[:12]}",
         conceptId=concept_id,
         subjectId=subject_id,
@@ -831,6 +869,7 @@ async def generate_local_contract_draft(
 class PrepareConceptResult(BaseModel):
     autoConfirmed: bool
     contract: LocalEvaluationContract | None = None
+    transferContract: LocalEvaluationContract | None = None
     draft: LocalEvaluationContractDraft | None = None
     groundingReport: GroundingReport
 
@@ -919,9 +958,43 @@ async def prepare_concept_contract(
             transfer_question=updated_draft.transferQuestion,
             grounding_report=report.model_dump(),
         )
+        transfer_contract = None
+        transfer_question = updated_draft.transferQuestion.strip()
+        if (
+            updated_draft.transferCriteria
+            and transfer_question.casefold() != updated_draft.questionText.strip().casefold()
+        ):
+            transfer_criteria, transfer_report = verify_criteria_grounding(
+                concept_title=concept_title,
+                question_text=transfer_question,
+                criteria=updated_draft.transferCriteria,
+                active_chunks=active_chunks,
+            )
+            # A scenario can still be evaluated with a separately generated rubric when
+            # the optional paired draft cannot be verified. Do not weaken its evidence gate.
+            if transfer_report.passed:
+                if concept_title.strip().casefold() not in transfer_question.casefold():
+                    transfer_question = f"[{concept_title.strip()}] {transfer_question}"
+                try:
+                    transfer_contract = contract_store.confirm_contract(
+                        doc_store=doc_store,
+                        concept_id=concept_id,
+                        subject_id=subject_id,
+                        question_text=transfer_question,
+                        phase="TRANSFER",
+                        rubric_scope="transfer",
+                        criteria=transfer_criteria,
+                        document_ids=list(dict.fromkeys(document_ids)),
+                        trust_level="auto_verified_from_pdf",
+                        learning_goal=learning_goal,
+                        grounding_report=transfer_report.model_dump(),
+                    )
+                except LocalContractError:
+                    pass
         return PrepareConceptResult(
             autoConfirmed=True,
             contract=contract,
+            transferContract=transfer_contract,
             draft=None,
             groundingReport=report,
         )
