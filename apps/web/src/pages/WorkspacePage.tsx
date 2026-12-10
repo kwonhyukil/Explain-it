@@ -153,7 +153,9 @@ export default function WorkspacePage() {
         customQuestionText: concept.explainQuestion,
         customTransferQuestionText: concept.transferQuestion,
         sessionEvaluationMode: isDb
-          ? "demo_scenario"
+          ? aiMode === "mock"
+            ? "demo_scenario"
+            : "live_ai"
           : aiMode === "local_ai"
             ? undefined
             : "self_check",

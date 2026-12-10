@@ -7,6 +7,8 @@ function pageTitleForPath(path: string): string {
     item.href === "/" ? path === "/" : path === item.href,
   );
   if (navMatch) return navMatch.name;
+  if (path.startsWith("/materials/")) return "강의자료 상세";
+  if (path === "/workspace") return "내 강의실 · 자료 관리";
   if (path === "/settings" || path === "/guide") return "설정";
   if (path === "/analytics") return "학습 기록 · 상세 분석";
   if (path === "/demo") return "시연 설정";

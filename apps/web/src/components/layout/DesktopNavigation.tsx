@@ -11,12 +11,12 @@ export interface MainNavItem {
 
 export const MAIN_NAV_ITEMS: MainNavItem[] = [
   { href: "/", name: "홈", shortName: "홈", icon: "home" },
-  { href: "/learn", name: "학습하기", shortName: "학습하기", icon: "book" },
   {
-    href: "/workspace",
-    name: "내 학습자료",
-    shortName: "학습자료",
+    href: "/materials",
+    name: "내 강의실",
+    shortName: "내 강의실",
     icon: "workspace",
+    matchPaths: ["/materials", "/learn", "/workspace"],
   },
   {
     href: "/history",

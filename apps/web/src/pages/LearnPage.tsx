@@ -6,7 +6,6 @@ import { Badge, Button, Empty, Heading } from "../components/UiPrimitives";
 import { scenarios } from "../data/catalog";
 import { masterySummary } from "../features/achievements";
 import { progressFor } from "../features/analytics";
-import { DocumentStart } from "../features/documents/DocumentStart";
 import { buildReviewRecommendations } from "../features/review";
 import { useAppNavigate } from "../navigation";
 import {
@@ -58,17 +57,11 @@ export default function LearnPage() {
   );
   const [learningMode, setLearningMode] = useState<LearningMode>(initialMode);
   const [searchQuery, setSearchQuery] = useState("");
-  const [showSampleDocs, setShowSampleDocs] = useState(
-    searchParams.get("tab") === "document",
-  );
 
   useEffect(() => {
     const m = searchParams.get("mode");
     if (m === "quick_check" || m === "deep" || m === "review") {
       setLearningMode(m);
-    }
-    if (searchParams.get("tab") === "document") {
-      setShowSampleDocs(true);
     }
   }, [searchParams]);
 
@@ -522,7 +515,7 @@ export default function LearnPage() {
 
       {/* My Materials Entry & Collapsible Sample Document Demo */}
       <section className="v36-card" aria-label="내 강의자료로 학습하기">
-        <div className="v36-card-head" style={{ marginBottom: showSampleDocs ? "16px" : "0" }}>
+        <div className="v36-card-head" style={{ marginBottom: "0" }}>
           <div>
             <h3>내 PDF 강의자료나 필기로 공부하고 싶나요?</h3>
             <p className="v36-subcopy">
@@ -532,45 +525,13 @@ export default function LearnPage() {
           </div>
           <div className="v36-inline-actions">
             <Button
-              kind="ghost"
-              onClick={() => setShowSampleDocs((prev) => !prev)}
-            >
-              {showSampleDocs ? "샘플 자료 닫기" : "샘플 강의자료로 체험"}
-            </Button>
-            <Button
               kind="secondary"
-              onClick={() =>
-                navigate(
-                  `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
-                )
-              }
+              onClick={() => navigate("/materials")}
             >
-              내 학습자료 열기 <Icon name="arrow" size={15} />
+              내 강의실 열기 <Icon name="arrow" size={15} />
             </Button>
           </div>
         </div>
-
-        {showSampleDocs && (
-          <div style={{ marginTop: "16px" }}>
-            <DocumentStart
-              selectedSubjectId={activeSubjectId}
-              onOpenWorkspaceMaterials={() =>
-                navigate(
-                  `/workspace?tab=materials&subject=${encodeURIComponent(activeSubjectId)}`,
-                )
-              }
-              onConcept={(id) => void chooseConcept(id)}
-              onStart={(conceptId) =>
-                void start(
-                  conceptId === "acid" ? "misconception" : "weak_concept",
-                  conceptId,
-                  aiMode === "mock" ? "guided" : "free",
-                  learningMode,
-                )
-              }
-            />
-          </div>
-        )}
       </section>
     </div>
   );

@@ -1,0 +1,371 @@
+import { useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { useAppContext } from "../../appContext";
+import { BUNDLED_SAMPLE_PDFS, type BundledSamplePdf } from "../../data/samplePdfs";
+import { DocumentProcessingError } from "../../services/documentService";
+import {
+  runPdfStudioUploadPipeline,
+  type PdfStudioUploadSource,
+  type StudioPipelineProgress,
+  type StudioPipelineStage,
+} from "../../services/pdfStudioPipeline";
+import { Icon } from "../Icon";
+import { Badge, Button, ErrorState } from "../UiPrimitives";
+
+const STAGE_ORDER: { key: StudioPipelineStage; label: string }[] = [
+  { key: "extract", label: "문서 원문 추출" },
+  { key: "save_and_index", label: "검색 색인 준비" },
+  { key: "blueprint", label: "핵심 개념 · 질문 생성" },
+  { key: "ready", label: "학습 로드맵 준비 완료" },
+];
+
+export function PdfUploadDropzone({
+  compact = false,
+  onCompleted,
+}: {
+  compact?: boolean;
+  onCompleted?: (materialId: string) => void;
+}) {
+  const { refreshWorkspace, setAiMode } = useAppContext();
+  const navigate = useNavigate();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [inputMode, setInputMode] = useState<"pdf" | "text">("pdf");
+  const [dragging, setDragging] = useState(false);
+  const [textTitle, setTextTitle] = useState("");
+  const [textBody, setTextBody] = useState("");
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<StudioPipelineProgress | null>(null);
+  const [errorInfo, setErrorInfo] = useState<{
+    code: string;
+    title: string;
+    detail: string;
+    suggestion?: string;
+    lastSource?: PdfStudioUploadSource;
+  } | null>(null);
+
+  const startPipeline = async (source: PdfStudioUploadSource) => {
+    if (running) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setRunning(true);
+    setErrorInfo(null);
+    setProgress({
+      stage: "extract",
+      label: "강의자료 분석을 시작하고 있어요",
+      detail: "잠시만 기다려 주세요.",
+      completedStages: [],
+    });
+
+    try {
+      const res = await runPdfStudioUploadPipeline({
+        source,
+        onProgress: (p) => setProgress(p),
+        signal: controller.signal,
+      });
+      if (res.usedLocalAi) {
+        setAiMode("local_ai");
+      }
+      refreshWorkspace();
+      onCompleted?.(res.material.id);
+      navigate(`/materials/${encodeURIComponent(res.material.id)}`, {
+        state: {
+          fallbackNotice: res.fallbackNotice,
+          usedLocalAi: res.usedLocalAi,
+          reusedExisting: res.reusedExisting,
+        },
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setErrorInfo({
+          code: "CANCELLED",
+          title: "자료 분석을 취소했어요",
+          detail: "원할 때 다시 PDF를 올리거나 체험용 제작 자료로 시작할 수 있어요.",
+          lastSource: source,
+        });
+      } else if (err instanceof DocumentProcessingError) {
+        setErrorInfo({
+          code: err.code,
+          title: err.message,
+          detail: err.suggestion,
+          lastSource: source,
+        });
+      } else {
+        setErrorInfo({
+          code: "PIPELINE_FAILED",
+          title: "강의자료 분석 중 문제가 발생했어요",
+          detail:
+            err instanceof Error
+              ? err.message
+              : "잠시 후 다시 시도하거나 텍스트 직접 붙여넣기를 이용해 주세요.",
+          lastSource: source,
+        });
+      }
+    } finally {
+      abortRef.current = null;
+      setRunning(false);
+    }
+  };
+
+  const handleFilePick = (file: File | undefined) => {
+    if (!file) return;
+    void startPipeline({ kind: "pdf_file", file });
+  };
+
+  const handleSamplePick = (sample: BundledSamplePdf) => {
+    void startPipeline({ kind: "sample_pdf", sample });
+  };
+
+  const handleTextSubmit = () => {
+    if (textBody.trim().length < 10) {
+      setErrorInfo({
+        code: "EMPTY_FILE",
+        title: "강의 내용을 10자 이상 입력해 주세요",
+        detail: "수업 필기나 교재 핵심 문단을 붙여넣으면 자동으로 개념과 질문을 구성해 드려요.",
+      });
+      return;
+    }
+    void startPipeline({
+      kind: "text_paste",
+      title: textTitle.trim() || "직접 입력한 강의노트",
+      text: textBody,
+    });
+  };
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+  };
+
+  // SCREEN 02: Inline real-time 4-stage analysis view (no fake percentages!)
+  if (running && progress) {
+    return (
+      <section
+        className="v4-pipeline-card"
+        aria-live="polite"
+        aria-label="강의자료 AI 분석 진행 상태"
+      >
+        <div className="v4-pipeline-head">
+          <div className="v4-pipeline-title-row">
+            <span className="v36-spinner" aria-hidden="true" />
+            <div>
+              <span className="eyebrow">실시간 자료 분석</span>
+              <h2>{progress.label}</h2>
+            </div>
+          </div>
+          <Button kind="ghost" onClick={handleCancel}>
+            분석 취소
+          </Button>
+        </div>
+
+        <p className="v4-pipeline-detail">{progress.detail}</p>
+
+        {(progress.pageCount || progress.chunkCount) && (
+          <div className="v4-pipeline-metrics">
+            {progress.pageCount && (
+              <Badge tone="slate">추출 {progress.pageCount}쪽</Badge>
+            )}
+            {progress.charCount && (
+              <Badge tone="slate">
+                {progress.charCount.toLocaleString()}자
+              </Badge>
+            )}
+            {progress.chunkCount && (
+              <Badge tone="teal">원문 문단 {progress.chunkCount}개</Badge>
+            )}
+          </div>
+        )}
+
+        {progress.warning && (
+          <div className="pre-submit-warning" role="status">
+            <Icon name="alert" size={16} />
+            <span>{progress.warning}</span>
+          </div>
+        )}
+
+        <ol className="v4-stage-list" aria-label="분석 단계">
+          {STAGE_ORDER.map((st, idx) => {
+            const done = progress.completedStages.includes(st.key);
+            const active = !done && progress.stage === st.key;
+            return (
+              <li
+                key={st.key}
+                className={`v4-stage-item ${done ? "done" : active ? "active" : "pending"}`}
+              >
+                <span className="v4-stage-dot" aria-hidden="true">
+                  {done ? <Icon name="check" size={13} /> : idx + 1}
+                </span>
+                <span>{st.label}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+    );
+  }
+
+  return (
+    <div className={`v4-upload-studio ${compact ? "compact" : ""}`}>
+      <div className="v4-upload-mode-bar" role="tablist" aria-label="강의자료 입력 방식">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={inputMode === "pdf"}
+          className={`v4-mode-tab ${inputMode === "pdf" ? "active" : ""}`}
+          onClick={() => {
+            setInputMode("pdf");
+            setErrorInfo(null);
+          }}
+        >
+          <Icon name="upload" size={15} /> PDF 강의자료 올리기
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={inputMode === "text"}
+          className={`v4-mode-tab ${inputMode === "text" ? "active" : ""}`}
+          onClick={() => {
+            setInputMode("text");
+            setErrorInfo(null);
+          }}
+        >
+          <Icon name="fileText" size={15} /> 텍스트 직접 붙여넣기
+        </button>
+      </div>
+
+      {errorInfo && (
+        <ErrorState
+          title={errorInfo.title}
+          detail={errorInfo.detail}
+          actions={
+            <>
+              {errorInfo.code === "IMAGE_SCAN_PDF" && (
+                <Button
+                  kind="secondary"
+                  onClick={() => {
+                    setInputMode("text");
+                    setErrorInfo(null);
+                  }}
+                >
+                  텍스트 붙여넣기로 전환
+                </Button>
+              )}
+              {errorInfo.lastSource && errorInfo.code !== "IMAGE_SCAN_PDF" && (
+                <Button
+                  kind="secondary"
+                  onClick={() => void startPipeline(errorInfo.lastSource!)}
+                >
+                  <Icon name="refresh" size={14} /> 다시 시도
+                </Button>
+              )}
+              <Button kind="ghost" onClick={() => setErrorInfo(null)}>
+                닫기
+              </Button>
+            </>
+          }
+        />
+      )}
+
+      {inputMode === "pdf" ? (
+        <div
+          className={`v4-dropzone ${dragging ? "dragging" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            const file = e.dataTransfer.files?.[0];
+            handleFilePick(file);
+          }}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            className="sr-only"
+            aria-label="강의자료 PDF 파일 선택"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              handleFilePick(file);
+            }}
+          />
+          <div className="v4-dropzone-icon" aria-hidden="true">
+            <Icon name="upload" size={28} />
+          </div>
+          <div className="v4-dropzone-copy">
+            <strong>수업 강의자료 PDF를 끌어다 놓거나 선택해 주세요</strong>
+            <p>
+              PDF를 올리면 핵심 개념과 역설명 질문을 자동으로 구성합니다 · 최대
+              20MB · 외부 클라우드 전송 없음
+            </p>
+          </div>
+          <Button onClick={() => fileInputRef.current?.click()}>
+            <Icon name="upload" size={16} /> PDF 파일 선택하기
+          </Button>
+        </div>
+      ) : (
+        <div className="v4-text-dropzone">
+          <label className="ws-field">
+            <span>자료 제목 (선택)</span>
+            <input
+              value={textTitle}
+              onChange={(e) => setTextTitle(e.target.value)}
+              placeholder="예: 운영체제 7주차 — 교착 상태 정리"
+            />
+          </label>
+          <label className="ws-field">
+            <span>강의 필기 또는 교재 텍스트</span>
+            <textarea
+              rows={5}
+              value={textBody}
+              onChange={(e) => setTextBody(e.target.value)}
+              placeholder="공부한 강의 노트나 PDF에서 복사한 본문을 붙여넣어 주세요. (최소 10자 이상)"
+            />
+          </label>
+          <div className="v4-text-actions">
+            <small>{textBody.trim().length.toLocaleString()}자 입력됨</small>
+            <Button onClick={handleTextSubmit}>
+              <Icon name="spark" size={16} /> 개념과 질문 자동 생성하기
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* 1-Click Bundled Real Sample PDFs (explicitly labeled "체험용 제작 자료") */}
+      <div className="v4-sample-strip" aria-label="체험용 제작 샘플 PDF">
+        <div className="v4-sample-strip-head">
+          <span>
+            <Icon name="book" size={14} /> 지금 PDF가 없으신가요?{" "}
+            <strong>체험용 제작 강의노트 PDF</strong>로 실제 분석 흐름을 바로
+            확인해 보세요.
+          </span>
+          <Badge tone="slate">실제 PDF 파이프라인 실행</Badge>
+        </div>
+        <div className="v4-sample-grid">
+          {BUNDLED_SAMPLE_PDFS.map((sample) => (
+            <button
+              key={sample.id}
+              type="button"
+              className="v4-sample-btn"
+              onClick={() => handleSamplePick(sample)}
+            >
+              <div className="v4-sample-btn-top">
+                <strong>{sample.title}</strong>
+                <Badge tone="violet">{sample.originNotice}</Badge>
+              </div>
+              <p>{sample.summary}</p>
+              <span className="v4-sample-btn-cta">
+                {sample.pageCountHint}쪽 PDF로 바로 시작{" "}
+                <Icon name="arrow" size={14} />
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

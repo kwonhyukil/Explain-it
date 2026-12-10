@@ -1,14 +1,15 @@
 import React, { lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBrowserRouter, RouterProvider } from "react-router";
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import App from "./App";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import "./styles.css";
 
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const MaterialsLibraryPage = lazy(() => import("./pages/MaterialsLibraryPage"));
+const MaterialDetailPage = lazy(() => import("./pages/MaterialDetailPage"));
 const WorkspacePage = lazy(() => import("./pages/WorkspacePage"));
-const LearnPage = lazy(() => import("./pages/LearnPage"));
 const HistoryPage = lazy(() => import("./pages/HistoryPage"));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
@@ -29,7 +30,9 @@ const router = createBrowserRouter([
     errorElement: <RouteErrorBoundary />,
     children: [
       { index: true, element: <DashboardPage /> },
-      { path: "learn", element: <LearnPage /> },
+      { path: "materials", element: <MaterialsLibraryPage /> },
+      { path: "materials/:documentId", element: <MaterialDetailPage /> },
+      { path: "learn", element: <Navigate to="/materials" replace /> },
       { path: "learn/session/:sessionId", element: <SessionPage /> },
       { path: "session/:sessionId", element: <SessionPage /> },
       { path: "workspace", element: <WorkspacePage /> },

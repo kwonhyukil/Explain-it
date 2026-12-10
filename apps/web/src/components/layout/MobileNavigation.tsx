@@ -8,6 +8,12 @@ export function MobileNavigation({
   path: string;
   onNavigate: (href: string) => void;
 }) {
+  const settingsActive =
+    path === "/settings" ||
+    path === "/guide" ||
+    path === "/demo" ||
+    path === "/instructor";
+
   return (
     <nav className="v36-mobile-nav" aria-label="모바일 하단 메뉴">
       {MAIN_NAV_ITEMS.map((item) => {
@@ -25,6 +31,15 @@ export function MobileNavigation({
           </button>
         );
       })}
+      <button
+        type="button"
+        className={`v36-mobile-nav-item ${settingsActive ? "active" : ""}`}
+        aria-current={settingsActive ? "page" : undefined}
+        onClick={() => onNavigate("/settings")}
+      >
+        <Icon name="settings" size={20} />
+        <span>설정</span>
+      </button>
     </nav>
   );
 }
