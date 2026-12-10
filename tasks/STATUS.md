@@ -497,3 +497,38 @@
   - 실제 대학생 파일럿 및 외부 대학 배포 실전 PDF 검증: **SKIP** (미제공 · 경진대회 이후 과제)
 - 남은 위험 및 제한사항:
   - 단일 브라우저/로컬 PC 저장 및 클라이언트 `PolicyEngine` 한계(공식 성적 평가 불가), 소형 4B 모델의 `studentQuote` 선택적 누락·오개념/누락 혼재 가능성, 이미지 스캔 OCR 및 수식 전용 PDF 미지원.
+
+## 2026-12-10 - v4.2 Phase 1 (IN_PROGRESS / LIVE BLOCKED)
+
+- Baseline: main 91fc4c1; branch v42_gemini_conversational_learning. No merge, push, or Phase 1 commit before the validation checkpoint.
+- Implemented: backend Gemini transport and server-side billing gate; opt-in PDF blueprint, rubric preparation and answer evaluation; local-only upload preservation on Gemini errors; evaluation provenance and original policy retained.
+- Verified without a Gemini key: API pytest 103 passed; web typecheck and 166 tests passed; production build and frontend secret/endpoint scan passed; targeted desktop/mobile Playwright run: 18 passed, including the consent/cost-gate test using HTTP fixtures.
+- Live Gemini: not run (0 calls). No GEMINI_API_KEY was configured in the checked local shell and .env; the Google project billing tier and quota still require confirmation. Do not enable GEMINI_PROJECT_CONFIRMED until checked.
+- Pending: real sample-only Gemini end-to-end validation, Phase 1 completion/commit and user checkpoint, remaining Gemini-only migration and Phase 2+ design work.
+
+### 2026-12-10 - Phase 1 live synthetic verification
+
+- AI Studio: free-tier project; 3.5 Flash Lite displayed 15 RPM / 250K TPM / 500 RPD. New Google auth-key format accepted by live requests. No credential printed, stored in test files, or committed. Existing local .env was not edited by the test.
+- PASS: actual Gemini generated three concepts from indexed synthetic lecture pages. Correct and revised answers matched both criteria; misconception was flagged; incomplete and unrelated answers missed both criteria.
+- PASS: dedicated synthetic application contract grounded and approved; correct application answer matched both criteria. An earlier ungrounded contract was blocked; transient upstream failures were observed. Bounded retry now caps each transport operation at three attempts; backend offline suite 104 passed.
+- BLOCKED/NOT RUN: browser-to-real-Gemini full PDF upload and 3-minute live rehearsal not verified (live smoke used synthetic extracted pages via the backend); default app still includes legacy Ollama behavior. Phase 1 not marked complete; no commit, merge, or push.
+
+### Phase 1 browser verification update
+
+- Default v4.2 uses Gemini and does not probe Ollama; legacy mode remains available to explicit compatibility builds with VITE_LEGACY_OLLAMA=true. Explicit Mock does not probe Ollama in the v4.2 build.
+- PASS: desktop/mobile consent E2E (2); real browser uploaded a newly generated synthetic PDF and opened the resulting Gemini roadmap (two and three concepts on separate runs, zero Ollama status requests).
+- BLOCKED: browser-driven rubric generation returned upstream 502; the separate synthetic backend rubric, explanation, revision, and transfer smoke runs passed. No 3-minute browser rehearsal or Phase 2 approval yet.
+- Latest typecheck and 166 frontend tests passed; production build and bundle check passed before the last explicit-Mock probe change. No branch commit or remote write.
+
+### Phase 1 browser retest
+
+- PASS twice: new synthetic PDF -> Gemini roadmap (3 concepts) -> grounded rubric -> first answer evaluation (HTTP 200), with zero Ollama status requests.
+- PASS: reload of the same browser session retained the Gemini attempt, live_user source, evaluation timestamp, and contract ID/version. On the persistence run the evaluation returned 1,275 input and 332 output tokens.
+- The earlier HTTP 502 did not reproduce; the original upstream status is not known. These browser checks exercised the first answer. Revision and transfer were verified separately against the real backend; their browser together-flow and the timed demonstration have not been verified.
+- Local paid settings and secrets remain unchanged. No merge or push.
+
+### Phase 1 browser acceptance checkpoint
+
+- PASS: synthetic PDF -> 3 Gemini concepts -> grounded rubric -> initial misconception -> corrected explanation (same contract version; 3/3 matched) -> new applied question (separate transfer rubric; Gemini HTTP 200) in a single browser session. History survived reload. Zero Ollama status requests in the test; no real student files sent.
+- Regression: backend 104 tests; frontend typecheck and 166 tests; prior targeted browser run 18 passed, and Gemini-default consent E2E passed on desktop and mobile. The earlier upstream 502 did not recur on this run.
+- No paid settings were changed. Phase 1 core path verified; exact representative call optimization, final demo timing and later UI work remain. Continue based on the user's instruction to run through 10.6 without pausing at routine checkpoints.

@@ -14,6 +14,7 @@ import {
 } from "./documentService";
 import {
   generateMaterialBlueprint,
+  GEMINI_MATERIAL_MODEL,
   getLocalStatus,
   indexMaterialOnServer,
   LocalAIError,
@@ -187,7 +188,7 @@ export async function prepareConceptContractWithAutoIndex(
         err.code === "CONTRACT_SUBJECT_MISMATCH" ||
         /로컬 색인이 완료되지 않아|소속이 아닙니다/.test(err.message));
 
-    if (isIndexMismatch && input.documentIds.length > 0) {
+    if (!input.geminiConsent && isIndexMismatch && input.documentIds.length > 0) {
       const synced = await syncMaterialsToLocalServer(
         input.documentIds,
         input.subjectId,
@@ -204,7 +205,7 @@ export async function prepareConceptContractWithAutoIndex(
 
     const isBusy =
       err instanceof LocalAIError &&
-      (err.code === "LOCAL_AI_BUSY" || err.httpStatus === 429);
+      (err.code === "LOCAL_AI_BUSY" || (!input.geminiConsent && err.httpStatus === 429));
     if (isBusy) {
       await waitAbortable(1800, input.signal);
       return await prepareConceptContract(input, fetchImpl);
@@ -253,12 +254,16 @@ export function prefetchConceptContractInBackground(input: {
  */
 export async function runPdfStudioUploadPipeline(input: {
   source: PdfStudioUploadSource;
+  geminiConsent?: true;
+  allowLegacyProbe?: boolean;
   allowDuplicate?: boolean;
   onProgress?: (progress: StudioPipelineProgress) => void;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }): Promise<PdfStudioPipelineResult> {
   const fetchFn = input.fetchImpl ?? fetch;
+  const useGemini = input.geminiConsent === true;
+  const useLegacyProbe = !useGemini && input.allowLegacyProbe !== false;
   const completed: StudioPipelineStage[] = [];
   const report = (
     stage: StudioPipelineStage,
@@ -337,67 +342,75 @@ export async function runPdfStudioUploadPipeline(input: {
   const existingDup = latestWs.materials.find(
     (m) => m.contentHash === extraction.contentHash,
   );
-  if (existingDup && !input.allowDuplicate) {
+  const retryGeminiDraft = Boolean(
+    useGemini && existingDup && !input.allowDuplicate &&
+    existingDup.blueprintStatus !== "ready" &&
+    getMaterialConcepts(existingDup.id, latestWs).length === 0,
+  );
+  if (existingDup && !input.allowDuplicate && !retryGeminiDraft) {
     // If local AI is now online and this previously saved material is either missing
     // from the local SQLite index or only had a rule-based roadmap, heal it cleanly.
-    try {
-      const status = await getLocalStatus(fetchFn);
-      if (
-        status.ollama.available &&
-        (status.ollama.installed_models?.length ?? 0) > 0
-      ) {
-        if (existingDup.blueprintStatus !== "ready") {
-          completed.push("extract");
-          report(
-            "blueprint",
-            "로컬 AI로 기존 자료를 다시 분석하고 있어요",
-            `‘${existingDup.title}’ 자료를 로컬 서버에 색인하고 핵심 개념을 갱신 중입니다.`,
-            {
-              pageCount: existingDup.pageCount,
-              charCount: existingDup.charCount,
-              chunkCount: existingDup.chunkCount,
-            },
-          );
-          const upgraded = await reanalyzeMaterialWithLocalAi(existingDup.id, {
-            signal: input.signal,
-            fetchImpl: fetchFn,
-          });
-          completed.push("save_and_index", "blueprint", "ready");
-          return {
-            material: upgraded.material,
-            concepts: upgraded.concepts,
-            blueprint: upgraded.blueprint,
-            usedLocalAi: true,
-            reusedExisting: true,
-            lowTextSlideWarning: upgraded.material.lowTextSlideWarning,
-          };
-        }
-
-        // Blueprint already ready: ensure the local SQLite server also holds this document's index
-        const idxRes = await fetchFn(
-          `/api/v1/materials/${encodeURIComponent(existingDup.id)}/index-status`,
-          { signal: input.signal },
-        ).catch(() => null);
-        if (idxRes && idxRes.ok) {
-          const idxBody = (await idxRes.json().catch(() => null)) as
-            | { index_status?: string; subject_id?: string }
-            | null;
-          if (
-            idxBody &&
-            (idxBody.index_status !== "READY" ||
-              (idxBody.subject_id && idxBody.subject_id !== existingDup.subjectId))
-          ) {
-            await syncMaterialsToLocalServer(
-              [existingDup.id],
-              existingDup.subjectId,
-              { signal: input.signal, fetchImpl: fetchFn },
+    if (useLegacyProbe) {
+      try {
+        const status = await getLocalStatus(fetchFn);
+        if (
+          status.ollama.available &&
+          (status.ollama.installed_models?.length ?? 0) > 0
+        ) {
+          if (existingDup.blueprintStatus !== "ready") {
+            completed.push("extract");
+            report(
+              "blueprint",
+              "로컬 AI로 기존 자료를 다시 분석하고 있어요",
+              `‘${existingDup.title}’ 자료를 로컬 서버에 색인하고 핵심 개념을 갱신 중입니다.`,
+              {
+                pageCount: existingDup.pageCount,
+                charCount: existingDup.charCount,
+                chunkCount: existingDup.chunkCount,
+              },
             );
+            const upgraded = await reanalyzeMaterialWithLocalAi(existingDup.id, {
+              signal: input.signal,
+              fetchImpl: fetchFn,
+            });
+            completed.push("save_and_index", "blueprint", "ready");
+            return {
+              material: upgraded.material,
+              concepts: upgraded.concepts,
+              blueprint: upgraded.blueprint,
+              usedLocalAi: true,
+              reusedExisting: true,
+              lowTextSlideWarning: upgraded.material.lowTextSlideWarning,
+            };
+          }
+
+          // Blueprint already ready: ensure the local SQLite server also holds this document's index
+          const idxRes = await fetchFn(
+            `/api/v1/materials/${encodeURIComponent(existingDup.id)}/index-status`,
+            { signal: input.signal },
+          ).catch(() => null);
+          if (idxRes && idxRes.ok) {
+            const idxBody = (await idxRes.json().catch(() => null)) as
+              | { index_status?: string; subject_id?: string }
+              | null;
+            if (
+              idxBody &&
+              (idxBody.index_status !== "READY" ||
+                (idxBody.subject_id && idxBody.subject_id !== existingDup.subjectId))
+            ) {
+              await syncMaterialsToLocalServer(
+                [existingDup.id],
+                existingDup.subjectId,
+                { signal: input.signal, fetchImpl: fetchFn },
+              );
+            }
           }
         }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        // Offline or transient failure: continue safely with existing browser-saved material
       }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      // Offline or transient failure: continue safely with existing browser-saved material
+
     }
 
     const existingConcepts = getMaterialConcepts(existingDup.id, readWorkspaceState());
@@ -438,7 +451,7 @@ export async function runPdfStudioUploadPipeline(input: {
   );
 
   // Save chunks + material record first without creating premature template concepts
-  const tx = await importMaterialTransaction({
+  const tx = retryGeminiDraft && existingDup ? { material: existingDup } : await importMaterialTransaction({
     extraction,
     subjectId: initialSubject.id,
     selectedCandidates: [],
@@ -455,24 +468,29 @@ export async function runPdfStudioUploadPipeline(input: {
   let localAiHealthy = false;
   let fallbackNotice: string | undefined;
 
-  try {
-    const status = await getLocalStatus(fetchFn);
-    if (
-      status.ollama.available &&
-      (status.ollama.installed_models?.length ?? 0) > 0
-    ) {
-      const resolved = resolvePreferredLocalModels(status, readLocalAiSettings());
-      writeLocalAiSettings(resolved);
-      localChatModel = resolved.selectedChatModel;
-      localEmbedModel = resolved.selectedEmbedModel;
-      localAiHealthy = Boolean(localChatModel);
-    } else {
+  if (useGemini) {
+    localChatModel = GEMINI_MATERIAL_MODEL;
+    localAiHealthy = true;
+  } else if (useLegacyProbe) {
+    try {
+      const status = await getLocalStatus(fetchFn);
+      if (
+        status.ollama.available &&
+        (status.ollama.installed_models?.length ?? 0) > 0
+      ) {
+        const resolved = resolvePreferredLocalModels(status, readLocalAiSettings());
+        writeLocalAiSettings(resolved);
+        localChatModel = resolved.selectedChatModel;
+        localEmbedModel = resolved.selectedEmbedModel;
+        localAiHealthy = Boolean(localChatModel);
+      } else {
+        fallbackNotice =
+          "로컬 Ollama가 실행 중이지 않아 규칙 기반 핵심 개념 후보로 로드맵을 구성했어요. 로컬 AI 서버를 실행한 뒤 자료 화면에서 'AI로 다시 분석'을 누르면 정밀 분석할 수 있습니다.";
+      }
+    } catch {
       fallbackNotice =
-        "로컬 Ollama가 실행 중이지 않아 규칙 기반 핵심 개념 후보로 로드맵을 구성했어요. 로컬 AI 서버를 실행한 뒤 자료 화면에서 'AI로 다시 분석'을 누르면 정밀 분석할 수 있습니다.";
+        "로컬 AI 서버에 연결되지 않아 브라우저 규칙 기반 분석으로 로드맵을 구성했어요(자기점검 모드로 바로 학습할 수 있습니다).";
     }
-  } catch {
-    fallbackNotice =
-      "로컬 AI 서버에 연결되지 않아 브라우저 규칙 기반 분석으로 로드맵을 구성했어요(자기점검 모드로 바로 학습할 수 있습니다).";
   }
 
   let serverIndexed = false;
@@ -495,7 +513,7 @@ export async function runPdfStudioUploadPipeline(input: {
       );
       serverIndexed = true;
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (useGemini || (err instanceof DOMException && err.name === "AbortError")) throw err;
       fallbackNotice =
         err instanceof Error
           ? `로컬 서버 색인 중 문제가 발생해 브라우저 규칙 기반 로드맵으로 전환했어요 (${err.message}).`
@@ -524,7 +542,7 @@ export async function runPdfStudioUploadPipeline(input: {
   );
 
   let blueprint: MaterialBlueprintResponse | null = null;
-  let finalSubject = initialSubject;
+  let finalSubject = latestWs.customSubjects.find((subject) => subject.id === tx.material.subjectId) ?? initialSubject;
   let conceptsInput: {
     order: number;
     title: string;
@@ -541,6 +559,7 @@ export async function runPdfStudioUploadPipeline(input: {
         {
           documentId: tx.material.id,
           modelName: localChatModel,
+          geminiConsent: input.geminiConsent,
           titleHint: tx.material.title,
           maxConcepts: 5,
           signal: input.signal,
@@ -588,7 +607,7 @@ export async function runPdfStudioUploadPipeline(input: {
         originType: "pdf_ai_blueprint",
       }));
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (useGemini || (err instanceof DOMException && err.name === "AbortError")) throw err;
       fallbackNotice =
         err instanceof Error
           ? `로컬 AI 개념 추출이 실패해 규칙 기반 개념 후보로 대체했어요 (${err.message}).`
@@ -649,7 +668,7 @@ export async function runPdfStudioUploadPipeline(input: {
   );
 
   // Stage 2 non-blocking background prefetch for Concept #1 (only when Local AI & server index succeeded!)
-  if (blueprint && applied.concepts.length > 0) {
+  if (useLegacyProbe && blueprint && applied.concepts.length > 0) {
     prefetchConceptContractInBackground({
       material: applied.material,
       concept: applied.concepts[0],
@@ -661,7 +680,7 @@ export async function runPdfStudioUploadPipeline(input: {
     material: applied.material,
     concepts: applied.concepts,
     blueprint,
-    usedLocalAi: Boolean(blueprint),
+    usedLocalAi: Boolean(blueprint) && !useGemini,
     reusedExisting: false,
     fallbackNotice,
     lowTextSlideWarning: extraction.lowTextSlideWarning,

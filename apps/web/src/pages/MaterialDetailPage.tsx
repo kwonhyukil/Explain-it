@@ -165,7 +165,7 @@ export default function MaterialDetailPage() {
 
   const handleStartConcept = (concept: LearningConcept) => {
     if (!material) return;
-    const useLocalAi = aiMode === "local_ai";
+    const useLocalAi = aiMode === "local_ai" || aiMode === "live";
     void start(
       "misconception",
       concept.id,

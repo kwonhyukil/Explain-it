@@ -67,6 +67,42 @@ describe("Explain-It v4.0 PDF Studio Pipeline & User Workspace Isolation", () =>
     });
   });
 
+  it("blocks Gemini analysis without falling back and keeps a retryable material", async () => {
+    let attempts = 0;
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      const body = JSON.parse(String(init?.body));
+      if (url.endsWith("/materials/index")) {
+        expect(body.skip_embeddings).toBe(true);
+        expect(body.embedding_model).toBeUndefined();
+        return Response.json({ status: { index_status: "READY" }, chunk_ids: [] });
+      }
+      if (url.endsWith("/materials/blueprint")) {
+        expect(body.ai_engine).toBe("gemini");
+        expect(body.external_processing_confirmed).toBe(true);
+        attempts += 1;
+        return Response.json({ detail: "Gemini project not confirmed" }, { status: 503 });
+      }
+      throw new Error("Gemini should not probe the legacy AI service");
+    });
+    const input = {
+      source: { kind: "text_paste" as const, title: "Synthetic lecture",
+        text: "Sample study material describing atomic commit and rollback for a transaction." },
+      geminiConsent: true as const,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    };
+    await expect(runPdfStudioUploadPipeline(input)).rejects.toThrow("Gemini project not confirmed");
+    const saved = readWorkspaceState().materials;
+    expect(saved).toHaveLength(1);
+    expect(getMaterialConcepts(saved[0].id, readWorkspaceState())).toHaveLength(0);
+    await expect(runPdfStudioUploadPipeline(input)).rejects.toThrow("Gemini project not confirmed");
+    expect(readWorkspaceState().materials).toHaveLength(1);
+    expect(attempts).toBe(2);
+    expect(calls).toHaveLength(4);
+  });
+
   it("초기 상태에서는 사전 등록된 32개 기본 개념과 4과목을 일반 사용자 뷰(getUserSubjects/getUserConcepts)에 노출하지 않는다", () => {
     const ws = readWorkspaceState();
     expect(getUserSubjects(ws)).toHaveLength(0);

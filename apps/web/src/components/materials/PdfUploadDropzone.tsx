@@ -26,7 +26,7 @@ export function PdfUploadDropzone({
   compact?: boolean;
   onCompleted?: (materialId: string) => void;
 }) {
-  const { refreshWorkspace, setAiMode } = useAppContext();
+  const { aiMode, refreshWorkspace, setAiMode } = useAppContext();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -47,6 +47,10 @@ export function PdfUploadDropzone({
 
   const startPipeline = async (source: PdfStudioUploadSource) => {
     if (running) return;
+    const useGemini = aiMode === "live";
+    if (useGemini && !window.confirm(
+      "\uac15\uc758\uc790\ub8cc\uc5d0\uc11c \ucd94\ucd9c\ud55c \ud14d\uc2a4\ud2b8\ub97c Google Gemini\uc5d0 \uc804\uc1a1\ud569\ub2c8\ub2e4. \uac1c\uc778\uc815\ubcf4\uac00 \uc5c6\ub294 \uc790\ub8cc\uc778\uc9c0 \ud655\uc778\ud55c \ub4a4 \uacc4\uc18d\ud560\uae4c\uc694?",
+    )) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setRunning(true);
@@ -61,6 +65,8 @@ export function PdfUploadDropzone({
     try {
       const res = await runPdfStudioUploadPipeline({
         source,
+        geminiConsent: useGemini ? true : undefined,
+        allowLegacyProbe: import.meta.env.VITE_LEGACY_OLLAMA === 'true',
         onProgress: (p) => setProgress(p),
         signal: controller.signal,
       });

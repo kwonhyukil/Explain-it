@@ -621,17 +621,20 @@ function raceWithAbortSignal<T>(
   });
 }
 
+export const GEMINI_MATERIAL_MODEL = "gemini-3.5-flash-lite";
+
 export async function generateMaterialBlueprint(
   input: {
     documentId: string;
     modelName: string;
+    geminiConsent?: true;
     titleHint?: string;
     maxConcepts?: number;
     signal?: AbortSignal;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<MaterialBlueprintResponse> {
-  const dedupKey = `${input.documentId}|${input.modelName}|${input.maxConcepts ?? 5}`;
+  const dedupKey = (input.geminiConsent ? "gemini|" : "local|") + `${input.documentId}|${input.modelName}|${input.maxConcepts ?? 5}`;
   const existing = inflightBlueprintMap.get(dedupKey);
   if (existing) {
     return raceWithAbortSignal(existing, input.signal);
@@ -646,6 +649,7 @@ export async function generateMaterialBlueprint(
       body: JSON.stringify({
         document_id: input.documentId,
         model_name: input.modelName,
+        ...(input.geminiConsent ? { ai_engine: "gemini", external_processing_confirmed: true } : {}),
         title_hint: input.titleHint,
         max_concepts: input.maxConcepts ?? 5,
         num_ctx: settings.numCtx,
@@ -673,6 +677,7 @@ export async function generateMaterialBlueprint(
 export async function prepareConceptContract(
   input: {
     modelName: string;
+    geminiConsent?: true;
     embeddingModel?: string;
     conceptId: string;
     conceptTitle: string;
@@ -688,7 +693,7 @@ export async function prepareConceptContract(
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<PrepareConceptResponse> {
-  const dedupKey = `${input.conceptId}|${[...input.documentIds].sort().join("+")}|${input.phase ?? "EXPLAIN"}|${input.rubricScope ?? "full_explanation"}`;
+  const dedupKey = (input.geminiConsent ? "gemini|" : "local|") + `${input.conceptId}|${[...input.documentIds].sort().join("+")}|${input.phase ?? "EXPLAIN"}|${input.rubricScope ?? "full_explanation"}`;
   const existing = inflightPrepareConceptMap.get(dedupKey);
   if (existing) {
     // P0-04: Share in-flight prefetch even when a caller provides an AbortSignal
@@ -702,6 +707,7 @@ export async function prepareConceptContract(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model_name: input.modelName,
+        ...(input.geminiConsent ? { ai_engine: "gemini", external_processing_confirmed: true } : {}),
         embedding_model: input.embeddingModel || settings.selectedEmbedModel || undefined,
         concept_id: input.conceptId,
         concept_title: input.conceptTitle,
@@ -893,6 +899,7 @@ export async function evaluateWithLocalAI(input: {
   selfScore: number | null;
   attemptCount: number;
   modelName: string;
+  geminiConsent?: true;
   embeddingModel?: string;
   useReranker?: boolean;
   numCtx?: number;
@@ -974,6 +981,11 @@ export async function evaluateWithLocalAI(input: {
       num_ctx: input.numCtx ?? 4096,
       max_output_tokens: input.maxOutputTokens ?? 1024,
     };
+  }
+
+  if (input.geminiConsent) {
+    requestBody.ai_engine = "gemini";
+    requestBody.external_processing_confirmed = true;
   }
 
   let res: Response;

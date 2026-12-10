@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.contracts import EvaluationContractRegistry, Phase, RubricScope
 from app.evaluation.local_contracts import (
@@ -26,6 +26,11 @@ from app.evaluation.pdf_blueprint import (
 from app.monitoring.gpu import build_system_telemetry_payload, query_nvidia_gpu
 from app.monitoring.metrics import SystemMetricsTracker
 from app.providers.base import ProviderError
+from app.providers.gemini import (
+    DEFAULT_GEMINI_MODEL,
+    GeminiProvider,
+    require_gemini_project_confirmation,
+)
 from app.providers.ollama import OllamaProvider, default_ollama_base_url
 from app.retrieval.document_store import (
     DocumentChunk,
@@ -62,7 +67,12 @@ class IndexMaterialRequest(BaseModel):
     unload_after_embed: bool = False
 
 
-class MaterialBlueprintRequest(BaseModel):
+class MaterialAIRequest(BaseModel):
+    ai_engine: Literal["legacy_local", "gemini"] = "legacy_local"
+    external_processing_confirmed: StrictBool = False
+
+
+class MaterialBlueprintRequest(MaterialAIRequest):
     document_id: str = Field(min_length=1, max_length=120)
     model_name: str = Field(min_length=1, max_length=120)
     title_hint: str | None = Field(default=None, max_length=300)
@@ -71,7 +81,7 @@ class MaterialBlueprintRequest(BaseModel):
     max_output_tokens: int = Field(default=1024, ge=256, le=2048)
 
 
-class PrepareConceptRequest(BaseModel):
+class PrepareConceptRequest(MaterialAIRequest):
     model_name: str = Field(min_length=1, max_length=120)
     embedding_model: str | None = Field(default=None, max_length=120)
     concept_id: str = Field(min_length=1, max_length=120)
@@ -128,7 +138,7 @@ class ConfirmContractRequest(BaseModel):
     transfer_question: str = Field(default="", max_length=1200)
 
 
-class LocalEvaluateRequest(BaseModel):
+class LocalEvaluateRequest(MaterialAIRequest):
     run_id: str | None = Field(default=None, max_length=100)
     model_name: str = Field(min_length=1, max_length=120)
     embedding_model: str | None = Field(default=None, max_length=120)
@@ -447,12 +457,34 @@ def create_local_router(
             ],
         }
 
+    def _material_generation_provider(
+        request: Request, payload: MaterialAIRequest, local_model: str
+    ) -> tuple[GeminiProvider | OllamaProvider, str]:
+        if payload.ai_engine != "gemini":
+            return services.get_ollama_provider(), local_model
+        if not payload.external_processing_confirmed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "GEMINI_CONSENT_REQUIRED",
+                        "message": "Confirm external processing before sending material to Gemini."},
+            )
+        require_gemini_project_confirmation()
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "GEMINI_KEY_MISSING", "message": "Gemini is not configured."},
+            )
+        configured_model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+        return GeminiProvider(api_key, getattr(request.app.state, "http_client", None)), configured_model
+
     @router.post("/materials/blueprint")
     async def material_blueprint(
         request: Request,
         payload: MaterialBlueprintRequest,
     ) -> dict[str, Any]:
         _guard_local(request)
+        provider, model = _material_generation_provider(request, payload, payload.model_name)
         if not await services.local_concurrency.try_acquire():
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -464,10 +496,10 @@ def create_local_router(
         services.metrics_tracker.on_request_started()
         try:
             bp = await generate_material_blueprint(
-                provider=services.get_ollama_provider(),
+                provider=provider,
                 doc_store=services.doc_store,
                 document_id=payload.document_id,
-                model_name=payload.model_name,
+                model_name=model,
                 title_hint=payload.title_hint,
                 max_concepts=payload.max_concepts,
                 num_ctx=payload.num_ctx,
@@ -496,7 +528,10 @@ def create_local_router(
         payload: PrepareConceptRequest,
     ) -> dict[str, Any]:
         _guard_local(request)
-        dedup_key = f"{payload.concept_id}|{'+'.join(sorted(dict.fromkeys(payload.document_ids)))}|{payload.phase}|{payload.rubric_scope}"
+        provider, model = _material_generation_provider(request, payload, payload.model_name)
+        dedup_key = json.dumps(
+            [model, payload.model_dump(mode="json")], sort_keys=True, ensure_ascii=False
+        )
         existing_task = services._inflight_prep.get(dedup_key)
         if existing_task is not None and not existing_task.done():
             result = await asyncio.shield(existing_task)
@@ -512,18 +547,16 @@ def create_local_router(
             )
         services.metrics_tracker.on_request_started()
         embed_model = (
-            payload.embedding_model
-            or os.environ.get("LOCAL_EMBED_DEFAULT_MODEL", "").strip()
-            or None
-        )
+            payload.embedding_model or os.environ.get("LOCAL_EMBED_DEFAULT_MODEL", "").strip() or None
+        ) if payload.ai_engine == "legacy_local" else None
 
         async def _run_prepare():
             return await prepare_concept_contract(
-                provider=services.get_ollama_provider(),
+                provider=provider,
                 doc_store=services.doc_store,
                 contract_store=services.contract_store,
                 static_concept_ids=set(services.static_registry.supported_concept_ids),
-                model_name=payload.model_name,
+                model_name=model,
                 concept_id=payload.concept_id,
                 concept_title=payload.concept_title,
                 subject_id=payload.subject_id,
@@ -684,6 +717,8 @@ def create_local_router(
         payload: LocalEvaluateRequest,
     ) -> dict[str, Any]:
         _guard_local(request)
+        provider, model = _material_generation_provider(request, payload, payload.model_name)
+        legacy = payload.ai_engine == "legacy_local"
         if not await services.local_concurrency.try_acquire():
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -697,8 +732,8 @@ def create_local_router(
             result = await run_local_evaluation_workflow(
                 payload=LocalEvaluateInput(
                     run_id=payload.run_id,
-                    model_name=payload.model_name,
-                    embedding_model=payload.embedding_model,
+                    model_name=model,
+                    embedding_model=payload.embedding_model if legacy else None,
                     answer=payload.answer,
                     contract_id=payload.contract_id,
                     contract_version=payload.contract_version,
@@ -709,7 +744,7 @@ def create_local_router(
                     rubric_scope=payload.rubric_scope,
                     phase=payload.phase,
                     revision_focus_criterion_ids=payload.revision_focus_criterion_ids,
-                    use_reranker=payload.use_reranker,
+                    use_reranker=payload.use_reranker if legacy else False,
                     num_ctx=payload.num_ctx,
                     max_output_tokens=payload.max_output_tokens,
                     keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
@@ -717,9 +752,9 @@ def create_local_router(
                 static_registry=services.static_registry,
                 local_contract_store=services.contract_store,
                 doc_store=services.doc_store,
-                ollama_provider=services.get_ollama_provider(),
-                embedding_service=services.get_embedding_service(),
-                reranker=services.reranker,
+                ollama_provider=provider,
+                embedding_service=services.get_embedding_service() if legacy else None,
+                reranker=services.reranker if legacy else None,
                 run_store=services.run_store,
                 metrics_tracker=services.metrics_tracker,
             )

@@ -21,7 +21,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-explain_it}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-explain_it}
       CHECKPOINT_DATABASE_URL: postgresql://${POSTGRES_USER:-explain_it}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-explain_it}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_PROJECT_CONFIRMED: ${GEMINI_PROJECT_CONFIRMED:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
     depends_on:
       db:

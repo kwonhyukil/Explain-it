@@ -21,6 +21,7 @@ import type {
 import { evaluateLive } from "./LiveAIService";
 import {
   evaluateWithLocalAI,
+  GEMINI_MATERIAL_MODEL,
   getRunEvents,
   isDocumentPendingServerDelete,
   listLocalContracts,
@@ -127,11 +128,19 @@ export function createLearningService(
 
       // Local AI (Ollama) path: supports DB 4 static concepts AND confirmed user-material contracts!
       // NEVER falls back to Gemini on failure!
-      if (mode === "local_ai") {
+      const geminiMaterial = mode === "live" && Boolean(session.materialId);
+      if (mode === "local_ai" || geminiMaterial) {
         if (!step || !canSubmit(session) || !answer.trim()) {
           throw new Error("현재 답변을 제출할 수 없습니다.");
         }
+        if (geminiMaterial && !window.confirm(
+          "\uc774 \ub2f5\ubcc0\uacfc \ud604\uc7ac \uac15\uc758\uc790\ub8cc\uc758 \uad00\ub828 \ud14d\uc2a4\ud2b8\ub97c Google Gemini\uc5d0 \uc804\uc1a1\ud569\ub2c8\ub2e4. \uacc4\uc18d\ud560\uae4c\uc694?",
+        )) return session;
         const settings = readLocalAiSettings();
+        const model = geminiMaterial ? GEMINI_MATERIAL_MODEL : settings.selectedChatModel;
+        const consent = geminiMaterial ? true as const : undefined;
+        const source = geminiMaterial ? "live_user" as const : "local_ai_user" as const;
+        const provider = geminiMaterial ? "gemini" as const : "ollama" as const;
         const previousAttempt =
           step.phase === "REVISE" ? session.attempts.at(-1) : undefined;
         const previousEval = previousAttempt
@@ -160,7 +169,10 @@ export function createLearningService(
             conceptId: session.conceptId,
           });
           // P0-01: Strictly resolve matching contract (NEVER fall back to contracts[0]!)
-          let matched = resolveMatchingLocalContract(contracts, {
+          const eligible = geminiMaterial
+            ? contracts.filter((contract) => contract.documentVersions.every((ref) => ref.documentId === session.materialId))
+            : contracts;
+          let matched = resolveMatchingLocalContract(eligible, {
             conceptId: session.conceptId,
             phase: step.phase,
             rubricScope: targetScope,
@@ -169,7 +181,7 @@ export function createLearningService(
 
           // v4.0 Stage 2 On-Demand: If this is a PDF-backed concept and no contract exists yet,
           // prepare & ground-verify the contract automatically (sharing any in-flight prefetch)!
-          if (!matched && settings.selectedChatModel.trim()) {
+          if (!matched && model.trim()) {
             const ws = readWorkspaceState();
             const conceptObj = resolveConcept(session.conceptId, ws, {
               title: session.conceptTitleSnapshot,
@@ -178,7 +190,7 @@ export function createLearningService(
             });
             const docIds = [
               ...(session.materialId ? [session.materialId] : []),
-              ...(conceptObj.linkedMaterialIds ?? []),
+              ...(geminiMaterial ? [] : (conceptObj.linkedMaterialIds ?? [])),
             ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
 
             if (docIds.length > 0 && (session.subjectId || conceptObj.subjectId)) {
@@ -192,15 +204,18 @@ export function createLearningService(
                 );
               }
               const prepRes = await prepareConceptContractWithAutoIndex({
-                modelName: settings.selectedChatModel,
-                embeddingModel: settings.selectedEmbedModel || undefined,
+                modelName: model,
+                geminiConsent: consent,
+                embeddingModel: geminiMaterial ? undefined : settings.selectedEmbedModel || undefined,
                 conceptId: session.conceptId,
                 conceptTitle: conceptObj.title,
                 subjectId: session.subjectId ?? conceptObj.subjectId ?? "db",
                 documentIds: docIds,
                 learningGoal: conceptObj.learningGoal ?? conceptObj.description,
                 explainQuestion:
-                  session.customQuestionText ?? conceptObj.explainQuestion ?? step.question,
+                  step.phase === "TRANSFER"
+                    ? session.customTransferQuestionText ?? conceptObj.transferQuestion ?? step.question
+                    : session.customQuestionText ?? conceptObj.explainQuestion ?? step.question,
                 sourcePages: conceptObj.sourcePages,
                 phase: step.phase === "REVISE" ? "EXPLAIN" : step.phase,
                 rubricScope: targetScope,
@@ -253,9 +268,9 @@ export function createLearningService(
           session.conceptId,
           targetScope,
           {
-            evaluationSource: "local_ai_user",
-            provider: "ollama",
-            modelName: settings.selectedChatModel || undefined,
+            evaluationSource: source,
+            provider,
+            modelName: model || undefined,
             contractId: expectedContractId,
             contractVersion: expectedContractVersion,
           },
@@ -292,9 +307,10 @@ export function createLearningService(
             answer,
             selfScore,
             attemptCount: priorRetries + 1,
-            modelName: settings.selectedChatModel,
-            embeddingModel: settings.selectedEmbedModel || undefined,
-            useReranker: settings.useReranker,
+            modelName: model,
+            geminiConsent: consent,
+            embeddingModel: geminiMaterial ? undefined : settings.selectedEmbedModel || undefined,
+            useReranker: !geminiMaterial && settings.useReranker,
             numCtx: settings.numCtx,
             maxOutputTokens: settings.maxOutputTokens,
             confirmedContract,
@@ -324,14 +340,24 @@ export function createLearningService(
             throw new Error("학습 상태가 변경되었습니다. 다시 확인해 주세요.");
           }
 
+          const activeSession = latest.sessions[index];
+          const proposedTransfer = geminiMaterial && step.phase === "EXPLAIN"
+            ? confirmedContract?.transferQuestion?.trim()
+            : undefined;
+          const conceptLabel = activeSession.conceptTitleSnapshot?.trim();
+          const verifiedTransfer = proposedTransfer && conceptLabel &&
+            !proposedTransfer.toLocaleLowerCase().includes(conceptLabel.toLocaleLowerCase())
+            ? "[" + conceptLabel + "] " + proposedTransfer : proposedTransfer;
           const next = submit(
-            latest.sessions[index],
+            verifiedTransfer && !activeSession.customTransferQuestionText
+              ? { ...activeSession, customTransferQuestionText: verifiedTransfer }
+              : activeSession,
             answer,
             selfScore,
             localRes.evaluation,
             {
-              evaluationSource: "local_ai_user",
-              provider: "ollama",
+              evaluationSource: source,
+              provider,
               modelName: localRes.modelName,
               modelDigest: localRes.modelDigest,
               contractId: localRes.contractId,

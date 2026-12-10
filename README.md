@@ -106,7 +106,7 @@
 
 ## 선택형 Live AI 시연 (서버 프록시 방식)
 
-기본 모드는 Mock이며 외부 호출이 없습니다. 로컬에서 Live AI를 시험하려면 백엔드 서버 환경 변수에 `GEMINI_API_KEY=...`를 설정한 뒤 FastAPI 서버(`apps/api`, `uv run uvicorn app.main:app --port 8000`)와 웹 개발 서버(`npm run dev`)를 함께 실행하고 상단 `실제 AI`를 선택합니다. 브라우저는 `/api/v1/evaluate` 프록시로만 통신하며 API 키는 브라우저 번들에 포함되지 않습니다. **데이터베이스 4개 개념(`ACID 트랜잭션`, `트랜잭션 격리`, `COMMIT과 ROLLBACK`, `데이터베이스 인덱스`)**의 빠른 확인·설명·교정·응용·항목 복습에서 서버 권위 계약(`contracts/evaluation_contracts.v1.json`)을 바탕으로 Gemini 후보를 수신하고, 결정론적 `PolicyEngine`(80점/8점 · 핵심 항목 충족 · 오개념 0건 기준)이 점수와 분기를 결정합니다. Rate Limit·신뢰 프록시·본문/응답 크기 제한 환경 변수는 [`.env.example`](.env.example)을 참고하세요. 서버가 꺼져 있거나 키가 없으면 화면의 `체험 모드로 전환`으로 돌아갈 수 있습니다.
+기본 모드는 Mock이며 외부 호출이 없습니다. 로컬에서 Live AI를 시험하려면 백엔드 서버 환경 변수에 `GEMINI_API_KEY=...` (server only), `GEMINI_MODEL=gemini-3.5-flash-lite` and `GEMINI_PROJECT_CONFIRMED=true` (only after verifying project billing and quota)를 설정한 뒤 FastAPI 서버(`apps/api`, `uv run uvicorn app.main:app --port 8000`)와 웹 개발 서버(`npm run dev`)를 함께 실행하고 상단 `실제 AI`를 선택합니다. 브라우저는 `/api/v1/evaluate` 프록시로만 통신하며 API 키는 브라우저 번들에 포함되지 않습니다. **데이터베이스 4개 개념(`ACID 트랜잭션`, `트랜잭션 격리`, `COMMIT과 ROLLBACK`, `데이터베이스 인덱스`)**의 빠른 확인·설명·교정·응용·항목 복습에서 서버 권위 계약(`contracts/evaluation_contracts.v1.json`)을 바탕으로 Gemini 후보를 수신하고, 결정론적 `PolicyEngine`(80점/8점 · 핵심 항목 충족 · 오개념 0건 기준)이 점수와 분기를 결정합니다. Rate Limit·신뢰 프록시·본문/응답 크기 제한 환경 변수는 [`.env.example`](.env.example)을 참고하세요. 서버가 꺼져 있거나 키가 없으면 화면의 `체험 모드로 전환`으로 돌아갈 수 있습니다.
 
 화면의 강의자료 근거는 실제 승인 PDF 인용이 아니라 시연용 로컬 개념 카드 fixture입니다. 교수자 리포트는 가상 29명과 현재 브라우저의 로컬 기록만 합산합니다. 실제 학생 개인정보 입력에는 사용하지 마세요.
 

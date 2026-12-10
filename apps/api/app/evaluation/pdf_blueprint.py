@@ -25,6 +25,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app.providers.gemini import GeminiProvider
 from app.providers.ollama import OllamaProvider
 from app.retrieval.document_store import DocumentChunk, LocalDocumentStore
 from app.retrieval.keyword_search import bm25_search, tokenize_multilingual
@@ -227,7 +228,7 @@ def select_blueprint_context(
 
 async def generate_material_blueprint(
     *,
-    provider: OllamaProvider,
+    provider: OllamaProvider | GeminiProvider,
     doc_store: LocalDocumentStore,
     document_id: str,
     model_name: str,

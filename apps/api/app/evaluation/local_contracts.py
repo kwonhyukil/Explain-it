@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.contracts import Phase, RubricScope
 from app.evaluation.pdf_blueprint import GroundingReport, verify_criteria_grounding
+from app.providers.gemini import GeminiProvider
 from app.providers.ollama import OllamaProvider
 from app.retrieval.document_store import (
     DocumentChunk,
@@ -656,7 +657,7 @@ async def _select_concept_chunks_for_contract(
 
 async def generate_local_contract_draft(
     *,
-    provider: OllamaProvider,
+    provider: OllamaProvider | GeminiProvider,
     doc_store: LocalDocumentStore,
     static_concept_ids: set[str],
     model_name: str,
@@ -836,7 +837,7 @@ class PrepareConceptResult(BaseModel):
 
 async def prepare_concept_contract(
     *,
-    provider: OllamaProvider,
+    provider: OllamaProvider | GeminiProvider,
     doc_store: LocalDocumentStore,
     contract_store: LocalContractStore,
     static_concept_ids: set[str],

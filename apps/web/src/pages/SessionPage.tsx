@@ -354,6 +354,7 @@ export default function SessionPage() {
   const liveUnsupportedForStep =
     !selfCheckMode &&
     aiMode === "live" &&
+    !session.materialId &&
     Boolean(step) &&
     !liveRubricFor(session.conceptId, step!.phase, {
       rubricId: step!.rubricId,

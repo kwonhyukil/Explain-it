@@ -41,15 +41,17 @@ import type {
 
 const AI_MODE_SESSION_KEY = "explain-it-ai-mode-v1";
 const AI_MODE_EXPLICIT_KEY = "explain-it-ai-mode-explicit-v1";
+const LEGACY_OLLAMA_ENABLED = import.meta.env.VITE_LEGACY_OLLAMA === "true";
 
 function readTabAiMode(): AiMode {
   try {
     const raw = sessionStorage.getItem(AI_MODE_SESSION_KEY);
-    if (raw === "local_ai" || raw === "live" || raw === "mock") return raw;
+    if (raw === "live" || raw === "mock") return raw;
+    if (raw === "local_ai" && LEGACY_OLLAMA_ENABLED) return raw;
   } catch {
-    // Fallback to mock when sessionStorage is unavailable
+    // Use the build default when sessionStorage is unavailable.
   }
-  return "mock";
+  return LEGACY_OLLAMA_ENABLED ? "mock" : "live";
 }
 
 function hasExplicitTabAiMode(): boolean {
@@ -103,6 +105,10 @@ export default function App() {
   }, [reducedMotion]);
 
   const probeLocalAiConnection = async (isStillMounted: () => boolean) => {
+    if (!LEGACY_OLLAMA_ENABLED) {
+      if (isStillMounted()) setLocalAiConnection("offline");
+      return;
+    }
     setLocalAiConnection("checking");
     try {
       const status = await getLocalStatus();
@@ -163,6 +169,7 @@ export default function App() {
   };
 
   const setAiMode = (next: AiMode) => {
+    if (next === "local_ai" && !LEGACY_OLLAMA_ENABLED) return;
     try {
       sessionStorage.setItem(AI_MODE_SESSION_KEY, next);
       sessionStorage.setItem(AI_MODE_EXPLICIT_KEY, "1");

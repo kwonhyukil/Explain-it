@@ -33,6 +33,26 @@ from app.security import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _allow_gemini_in_mock_tests(monkeypatch):
+    monkeypatch.setenv("GEMINI_PROJECT_CONFIRMED", "true")
+
+
+def test_unconfirmed_project_never_calls_gemini(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_PROJECT_CONFIRMED", raising=False)
+    contract = contract_registry.bundle.contracts[0]
+    payload = _contract_payload(contract.conceptId, contract.questionId, contract.phase)
+
+    def fail_if_called(_request):
+        pytest.fail("An unconfirmed project must not send an upstream request")
+
+    app.state.http_client = _install_mock_transport(fail_if_called)
+    response = client.post("/api/v1/evaluate", json=payload)
+    assert response.status_code == 503
+    assert "billing and quota" in response.json()["detail"]
+
+
 def _contract_payload(
     concept_id: str,
     question_id: str,

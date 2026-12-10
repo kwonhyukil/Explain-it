@@ -28,6 +28,7 @@ from app.contracts import (
     EvaluationContractRegistry,
 )
 from app.local_routes import LocalServicesContainer, create_local_router
+from app.providers.gemini import DEFAULT_GEMINI_MODEL, require_gemini_project_confirmation
 from app.security import (
     ConcurrencyGuard,
     SlidingWindowRateLimiter,
@@ -340,16 +341,13 @@ def ready(response: Response) -> dict[str, str]:
 
 
 def _gemini_api_key() -> str:
-    return (
-        os.environ.get("GEMINI_API_KEY") or os.environ.get("LLM_API_KEY") or ""
-    ).strip()
+    return os.environ.get("GEMINI_API_KEY", "").strip()
 
 
 def _gemini_model() -> str:
     return (
         os.environ.get("GEMINI_MODEL")
-        or os.environ.get("LLM_MODEL")
-        or "gemini-2.5-flash"
+        or DEFAULT_GEMINI_MODEL
     ).strip()
 
 
@@ -650,6 +648,7 @@ async def evaluate(request: Request, payload: EvaluateRequest) -> EvaluateRespon
             detail="Server-wide AI evaluation quota exceeded. Please try again shortly.",
         )
 
+    require_gemini_project_confirmation()
     api_key = _gemini_api_key()
     if not api_key:
         raise HTTPException(
