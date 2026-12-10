@@ -738,3 +738,341 @@ test.describe("Explain-It v4.0 — PDF-First Personal AI Learning Studio (V4-01 
     }
   });
 });
+
+test.describe("Explain-It v4.1 — Competition Final Polish & P0 Stability (V41-01 ~ V41-02)", () => {
+  test("V41-01 (P0-01): 새 탭 최초 접속 시 로컬 AI 정상 연결을 자동 감지하고, 사용자의 명시적 Mock 전환 선택을 존중한다", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    let externalCalls = 0;
+
+    await page.route("**/*", (route) => {
+      const url = route.request().url();
+      if (!/^https?:/.test(url) || new URL(url).hostname === "127.0.0.1") {
+        return route.continue();
+      }
+      externalCalls += 1;
+      return route.abort();
+    });
+
+    await page.route("**/api/v1/local/status", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ollama: {
+            available: true,
+            base_url: "http://127.0.0.1:11434",
+            ollama_no_cloud_configured: true,
+            installed_models: [
+              { name: "qwen3:4b-instruct-2507-q4_K_M", digest: "sha256:qwen3v41", size: 2500000000 },
+              { name: "qwen3-embedding:0.6b", digest: "sha256:embedv41", size: 600000000 },
+            ],
+            running_models: [],
+          },
+          reranker: { enabled: false, available: false, model_name: "", device: "cpu", local_files_only: true },
+          indexed_documents: 0,
+          total_documents: 0,
+          concurrency_limit: 1,
+        }),
+      });
+    });
+
+    // Fresh tab with healthy Local AI -> auto-switches to local_ai (no paid API calls!)
+    await page.goto("/");
+    await expect(page.locator(".v36-mode-pill")).toContainText("로컬 AI");
+
+    // User explicitly selects Mock mode in Settings > AI 설정
+    await page.goto("/settings?tab=ai");
+    await page.getByRole("radio", { name: /시연 체험 모드/ }).click();
+    await expect(page.locator(".v36-mode-pill")).toContainText("시연 체험");
+
+    // Reloading in the same tab respects explicit user choice (does NOT force back to local_ai)
+    await page.reload();
+    await expect(page.locator(".v36-mode-pill")).toContainText("시연 체험");
+    expect(externalCalls).toBe(0);
+  });
+
+  test("V41-02 (SCREEN 03·05·06·08 & P0-02): 추천 개념 스포트라이트 · 원문 인용/AI 요약 구분 · 데스크톱 좌우 분할 교정 · 강의실 검색", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    let latestDocumentId = "doc-os-deadlock";
+    let latestConceptId = "";
+
+    await page.route("**/api/v1/local/status", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ollama: {
+            available: true,
+            base_url: "http://127.0.0.1:11434",
+            ollama_no_cloud_configured: true,
+            installed_models: [
+              { name: "qwen3:4b-instruct-2507-q4_K_M", digest: "sha256:qwen3v41", size: 2500000000 },
+              { name: "qwen3-embedding:0.6b", digest: "sha256:embedv41", size: 600000000 },
+            ],
+            running_models: [],
+          },
+          reranker: { enabled: false, available: false, model_name: "", device: "cpu", local_files_only: true },
+          indexed_documents: 1,
+          total_documents: 1,
+          concurrency_limit: 1,
+        }),
+      });
+    });
+
+    await page.route("**/api/v1/materials/index", async (route) => {
+      const payload = route.request().postDataJSON() as { document_id: string; chunks: { id: string }[] };
+      latestDocumentId = payload.document_id;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          document_id: payload.document_id,
+          index_status: "READY",
+          chunk_count: payload.chunks.length,
+          embedded_chunk_count: payload.chunks.length,
+          retrieval_mode: "hybrid_bm25_vector",
+          embedding_model: "qwen3-embedding:0.6b",
+          embedding_model_digest: "sha256:embedv41",
+          embedding_dimension: 1024,
+          elapsed_ms: 110,
+        }),
+      });
+    });
+
+    await page.route("**/api/v1/materials/blueprint", async (route) => {
+      const payload = route.request().postDataJSON() as { document_id: string };
+      latestDocumentId = payload.document_id;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          blueprint: {
+            documentId: payload.document_id,
+            inferredSubjectName: "운영체제",
+            documentTitle: "운영체제 — 교착 상태(Deadlock)",
+            summaryOneLine: "교착 상태의 필요조건과 해결 전략을 정리한 강의자료입니다.",
+            samplingStrategy: "full_document",
+            includedChunkCount: 3,
+            totalChunkCount: 3,
+            totalPages: 3,
+            modelName: "qwen3:4b-instruct-2507-q4_K_M",
+            durationMs: 1200,
+            concepts: [
+              {
+                order: 1,
+                title: "교착 상태의 정의와 4가지 필요조건",
+                learningGoal: "교착 상태 정의와 4가지 필요조건을 설명할 수 있다.",
+                explainQuestion: "교착 상태(Deadlock)의 정의와 4가지 필요조건을 설명해 주세요.",
+                sourcePages: [1],
+                anchorChunkIds: [`${payload.document_id}-c1`],
+              },
+              {
+                order: 2,
+                title: "은행원 알고리즘과 회피 전략",
+                learningGoal: "안전 상태와 은행원 알고리즘을 설명할 수 있다.",
+                explainQuestion: "안전 상태와 은행원 알고리즘을 설명해 주세요.",
+                sourcePages: [2],
+                anchorChunkIds: [`${payload.document_id}-c2`],
+              },
+            ],
+          },
+        }),
+      });
+    });
+
+    const savedContracts: Record<string, unknown>[] = [];
+    await page.route("**/api/v1/materials/prepare-concept", async (route) => {
+      const payload = route.request().postDataJSON() as {
+        concept_id: string;
+        subject_id: string;
+        explain_question?: string;
+      };
+      latestConceptId = payload.concept_id;
+      const contract = {
+        contractId: `local-contract-${payload.concept_id}`,
+        version: 1,
+        conceptId: payload.concept_id,
+        subjectId: payload.subject_id,
+        questionId: `q-${payload.concept_id}`,
+        questionText: payload.explain_question || "교착 상태(Deadlock)의 정의와 4가지 필요조건을 설명해 주세요.",
+        phase: "EXPLAIN",
+        rubricId: `rubric-${payload.concept_id}`,
+        rubricVersion: "LOCAL-V1",
+        rubricScope: "full_explanation",
+        trustLevel: "auto_verified_from_pdf",
+        criteria: [
+          {
+            id: "DL-R1",
+            keyword: "교착 상태의 정의",
+            description: "서로 점유한 자원을 기다리며 무한 대기",
+            required: true,
+            weight: 50,
+            evidenceIds: [`${latestDocumentId}-c1`],
+            sourceQuote: "둘 이상의 프로세스가 서로 상대방이 점유하고 있는 자원을 기다리며 무한정 대기하는 상태",
+            groundingKind: "verbatim_quote",
+          },
+          {
+            id: "DL-R2",
+            keyword: "비선점과 4가지 필요조건",
+            description: "상호 배제·점유와 대기·비선점·순환 대기 동시 성립",
+            required: true,
+            weight: 50,
+            evidenceIds: [`${latestDocumentId}-c1`],
+            sourceQuote: "네 조건이 동시에 충족되어야 발생한다",
+            groundingKind: "ai_summary",
+          },
+        ],
+        evidenceSnapshotIds: [`${latestDocumentId}-c1`],
+        documentVersions: [{ documentId: latestDocumentId, version: 1, contentHash: "h1" }],
+        groundingReport: {
+          passed: true,
+          questionAligned: true,
+          requiredCriteriaPreserved: true,
+          verifiedCriterionCount: 2,
+          totalCriterionCount: 2,
+          quoteCoverageThreshold: 0.65,
+          lexicalSupportThreshold: 0.25,
+          items: [
+            { criterionId: "DL-R1", required: true, evidenceIdsValid: true, quoteVerified: true, exactSubstringMatch: true, groundingKind: "verbatim_quote", quoteCoverage: 1.0, lexicalSupport: 0.8, remappedEvidenceIds: [], note: "" },
+            { criterionId: "DL-R2", required: true, evidenceIdsValid: true, quoteVerified: false, exactSubstringMatch: false, groundingKind: "ai_summary", quoteCoverage: 0.72, lexicalSupport: 0.55, remappedEvidenceIds: [], note: "" },
+          ],
+          failureReasons: [],
+          disclaimer: "원문 인용 검증만으로 의미적 완전성이 보장되지 않습니다.",
+        },
+        contentHash: "hash-v41-1",
+        createdAt: "2026-12-10T04:00:00.000Z",
+      };
+      if (!savedContracts.some((c) => c.contractId === contract.contractId)) {
+        savedContracts.push(contract);
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ contract, autoConfirmed: true, groundingReport: contract.groundingReport }),
+      });
+    });
+
+    await page.route(/\/api\/v1\/contracts(\?.*)?$/, async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ contracts: savedContracts }) });
+    });
+
+    await page.route("**/api/v1/local/evaluate", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          runId: "run-v41-1",
+          retrievalMode: "hybrid_only",
+          contractSource: "auto_verified_from_pdf",
+          contractId: `local-contract-${latestConceptId}`,
+          contractVersion: 1,
+          questionText: "교착 상태(Deadlock)의 정의와 4가지 필요조건을 설명해 주세요.",
+          evidenceSnapshotId: "snap-v41",
+          rubricId: `local-contract-${latestConceptId}`,
+          rubricVersion: "LOCAL-V1",
+          rubricScope: "full_explanation",
+          approvedSources: [
+            {
+              id: `${latestDocumentId}-c1`,
+              page: "1쪽",
+              text: "교착 상태는 둘 이상의 프로세스가 서로 상대방이 점유하고 있는 자원을 기다리며 무한정 대기하는 상태이며 상호 배제, 점유와 대기, 비선점, 순환 대기 4가지 조건이 모두 성립해야 한다.",
+            },
+          ],
+          rubricItems: [
+            { id: "DL-R1", keyword: "교착 상태의 정의", weight: 50, required: true, evidenceIds: [`${latestDocumentId}-c1`], groundingKind: "verbatim_quote" },
+            { id: "DL-R2", keyword: "비선점과 4가지 필요조건", weight: 50, required: true, evidenceIds: [`${latestDocumentId}-c1`], groundingKind: "ai_summary" },
+          ],
+          candidate: {
+            rubricResults: [
+              {
+                rubricId: "DL-R1",
+                status: "MATCHED",
+                detail: "서로 자원을 기다리며 무한 대기하는 정의를 정확히 설명했습니다.",
+                evidenceId: `${latestDocumentId}-c1`,
+                studentQuote: "서로 자원을 기다리며 멈추는 상태",
+              },
+              {
+                rubricId: "DL-R2",
+                status: "MISCONCEPTION",
+                detail: "자원을 빼앗는 선점이 아니라 강제로 빼앗을 수 없는 비선점이 조건입니다.",
+                evidenceId: `${latestDocumentId}-c1`,
+                studentQuote: "강제로 자원을 빼앗을 수 있는 선점이 필요합니다",
+              },
+            ],
+            hasUnsupportedClaim: false,
+            evidenceConflict: false,
+            hintForNextStep: "자원을 강제로 빼앗을 수 있다면 무한 대기가 유지될까요? 비선점 조건을 다시 설명해 보세요.",
+          },
+          providerMetrics: {
+            modelName: "qwen3:4b-instruct-2507-q4_K_M",
+            modelDigest: "sha256:qwen3v41",
+            totalDurationMs: 1120,
+          },
+          events: [],
+        }),
+      });
+    });
+
+    // 1. Load bundled real sample PDF -> SCREEN 03 Roadmap Polish
+    await page.goto("/");
+    await page.locator(".v4-sample-btn").filter({ hasText: "운영체제 — 교착 상태(Deadlock)" }).click();
+    await expect(page).toHaveURL(/\/materials\/.+/);
+    await expect(page.locator(".v41-progress-summary")).toBeVisible();
+    await expect(page.locator(".v41-next-spotlight")).toContainText("다음에 설명할 추천 개념");
+    await expect(page.locator(".v41-roadmap-timeline")).toBeVisible();
+    await expect(page.locator(".v41-manage-details")).toBeVisible();
+
+    // Start from the spotlight card CTA directly
+    await page.locator(".v41-next-spotlight").getByRole("button", { name: /바로 설명 시작/ }).click();
+    await expect(page).toHaveURL(/\/learn\/session\/.+/);
+
+    // 2. Submit flawed answer -> SCREEN 05 Diagnosis with P0-02 provenance & student quote chip
+    await page
+      .getByRole("textbox", { name: "나의 설명" })
+      .fill("교착 상태는 서로 자원을 기다리며 멈추는 상태이고 강제로 자원을 빼앗을 수 있는 선점이 필요합니다.");
+    await page.getByRole("button", { name: /설명 제출하기/ }).click();
+
+    await expect(page.getByText("항목 충족 요약 · 이해 전체 단정 아님")).toBeVisible();
+    await expect(page.locator(".v41-student-quote-chip").first()).toContainText("내 문장");
+
+    // Expand criterion evidence accordions and confirm distinct verbatim_quote vs ai_summary labels
+    const r2Btn = page.locator(".judgment > button").filter({ hasText: "비선점과 4가지 필요조건" });
+    if ((await r2Btn.getAttribute("aria-expanded")) !== "true") {
+      await r2Btn.click();
+    }
+    await expect(page.getByText("AI 원문 요약").first()).toBeVisible();
+
+    const r1Btn = page.locator(".judgment > button").filter({ hasText: "교착 상태의 정의" });
+    if ((await r1Btn.getAttribute("aria-expanded")) !== "true") {
+      await r1Btn.click();
+    }
+    await expect(page.getByText("실제 PDF 원문 인용").first()).toBeVisible();
+
+    // 3. SCREEN 06 Desktop 2-Column Split REVISE layout
+    await page.getByRole("button", { name: /다시 설명하기/ }).click();
+    const leftCol = page.locator(".v41-revise-left");
+    const rightCol = page.locator(".v41-revise-right");
+    await expect(leftCol).toBeVisible();
+    await expect(rightCol).toBeVisible();
+    const leftBox = await leftCol.boundingBox();
+    const rightBox = await rightCol.boundingBox();
+    expect(leftBox).not.toBeNull();
+    expect(rightBox).not.toBeNull();
+    expect((leftBox?.x ?? 9999) + (leftBox?.width ?? 0)).toBeLessThanOrEqual((rightBox?.x ?? 0) + 2);
+    await expect(leftCol).toContainText("강제로 자원을 빼앗을 수 있는 선점이 필요합니다");
+
+    // 4. SCREEN 08 Materials Library search & card management menu
+    await page.goto("/materials");
+    const searchInput = page.getByLabel("강의자료 검색");
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill("없는키워드XYZ");
+    await expect(page.getByText("조건에 맞는 강의자료가 없어요")).toBeVisible();
+    await searchInput.fill("교착 상태");
+    await expect(page.locator(".v4-material-card")).toHaveCount(1);
+    await expect(page.locator(".v41-card-progress")).toBeVisible();
+  });
+});
