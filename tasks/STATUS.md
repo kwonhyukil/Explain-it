@@ -461,3 +461,39 @@
 - 남은 위험 및 한계:
   - `auto_verified_from_pdf` 기준은 구조·청크 ID·원문 인용 존재를 검증하지만 소형 모델의 의미적 완전성을 보증하지 않으며, 공식 성적/시험 평가 용도로 사용할 수 없음(진단 후 불변 `v(N+1)` 직접 수정 지원).
   - 단일 브라우저/로컬 PC SQLite 저장 한계 및 이미지 스캔 PDF OCR 미지원(텍스트 붙여넣기 복구 유지).
+
+
+
+### 2026-12-10 · Explain-It v4.1 — Competition Final Edition (Phase 0~5 · Feature Freeze · UI/UX Polish · Demo Stabilization)
+
+- 기준 커밋 / 브랜치: `28b9483004c3bd77286d608a96e2f5c825ed5017` (`v4_pdf_learning_studio` 보존) → 신규 브랜치 `v4_competition_final_polish`
+- 상태: **DONE** (Feature Freeze 100% 준수, Phase 0~5 완료; 외부 유료 Gemini API 실모델 Smoke Test `BLOCKED`, 실제 대학생 파일럿 및 외부 실전 대학 PDF 테스트 `SKIP`)
+- 신규 파일:
+  - 스타일·문서: `apps/web/src/styles/v41.css`, `docs/19_V4_1_COMPETITION_FINAL.md`
+- 수정 파일:
+  - 백엔드: `apps/api/app/evaluation/{pdf_blueprint,local_contracts}.py`, `apps/api/app/workflow/orchestrator.py`, `apps/api/tests/test_v40_pdf_pipeline.py`
+  - 프론트엔드: `apps/web/vite.config.ts`, `apps/web/src/{App,appContext,styles,types}.ts(x)`, `apps/web/src/styles/tokens.css`, `apps/web/src/data/liveRubrics.ts`, `apps/web/src/features/highlightSegments.ts`, `apps/web/src/services/{LocalAIService,PolicyEngine,learningService,pdfStudioPipeline}.ts`, `apps/web/src/components/{EvaluationView,UiPrimitives}.tsx`, `apps/web/src/components/layout/{AppShell,DesktopNavigation,PageHeader}.tsx`, `apps/web/src/components/learning/{DiagnosisSummary,EvidenceDisclosure,LearningResult}.tsx`, `apps/web/src/components/history/{BeforeAfterComparison,LearningHistoryCard}.tsx`, `apps/web/src/components/materials/PdfUploadDropzone.tsx`, `apps/web/src/pages/{MaterialDetailPage,MaterialsLibraryPage,SessionPage}.tsx`
+  - 테스트·문서: `apps/web/src/v40_pdf_pipeline.test.ts`, `apps/web/e2e/v40_pdf_studio.spec.ts`, `docs/17_COMPETITION_DEMO_GUIDE.md`, `README.md`, `tasks/{STATUS,BACKLOG}.md`
+- 구현 요약:
+  - **Phase 0~2 (디자인 시스템 & SCREEN 01~10 Polish)**: Indigo/WCAG AA Slate 토큰·빔프로젝터 본문 크기·`LoadingState`/`Toast` 정비, SCREEN 02 4단계 상태 필(`강의자료 읽기 → 핵심 내용 및 검색 근거 준비 → AI 학습 콘텐츠 생성 → 학습 로드맵 준비 완료`), SCREEN 03 진행률 바·`다음에 설명할 추천 개념` 스포트라이트·연결 수직 타임라인·`자료 관리` 접이식 메뉴, SCREEN 05 4상태 분리·`내 문장` 칩·원문 클릭 하이라이트·4종 근거 출처 배지·정직한 점수 고지, SCREEN 06 데스크톱 2단 분할 교정(`1120px`), SCREEN 07 컴팩트 히어로·문장 변화 하이라이트·감소/보류 정직 표기, SCREEN 08 `강의자료 검색`·카드 진행률 바·`관리` 메뉴, SCREEN 09 자료명/점수 변화 배지 개선.
+  - **Phase 3 (`P0-01 ~ P0-04` + 실전 대학 PDF 긴급 안정화)**: 최초 접속 로컬 AI 자동 감지 및 명시적 Mock 선택 존중(`P0-01`), 부분 문자열 일치 vs 어휘 요약 4분류 `groundingKind`(`verbatim_quote`/`ai_summary`/`related_excerpt`/`unverified`, `P0-02`), 불변 `v1→v2` 비교 차단 재검증(`P0-03`), `raceWithAbortSignal()` 중복 요청 통합·`promise.then(cleanup, cleanup)` unhandledRejection 제거·제출 동기 락 `submittingRef`(`P0-04`), 브라우저 IndexedDB↔로컬 SQLite 미색인 자가복구(`prepareConceptContractWithAutoIndex`), 그리고 실전 15~17쪽 PDF(일본어회화·LangGraph) 검증 중 포착한 3건(46자 UUID 짧은 별칭 `C1..Ck` 압축·`num_ctx >= 8192`·`num_predict >= 2048`·긴 문서 예산 `3,000자`, Stage 2 인접 청크 원문 부분 문자열 자동 재매핑, 오프라인 불용어 확장)을 즉시 해결.
+  - **Phase 4~5 (실측·시각 QA·시연 가이드)**: BEFORE 12장 / AFTER 12장 육안 검수로 시각 결함 3건(SCREEN 06 분할 폭/정렬, SCREEN 05/07 `studentQuote` 하이라이트 인라인화, SCREEN 07 화살표 줄바꿈) 발견·즉시 수정 후 재검증, RTX 5060 8GB 로컬 Ollama 다중 문서 5종 실측 및 3분 시연 리허설 완료, 최종 문서 및 `v41_final_report.md` 작성.
+- 최종 코드 수정 이후 실제 실행 명령 및 검증 결과:
+  - `npm run check:contracts`: **PASS** (53계약 일치)
+  - `npm run typecheck`: **PASS** (`tsc -b --noEmit`)
+  - `npm test`: **PASS (165/165)** — 27개 파일 (`v40_pdf_pipeline.test.ts` P0-02/03/04 + 자동 색인 자가복구 7건 포함)
+  - `Push-Location apps\api; uv run pytest -v; Pop-Location`: **PASS (90/90)** (`test_p0_02_distinguishes_verbatim_quote_ai_summary_related_excerpt_and_unverified` 포함)
+  - `npm run build` & `npm run check:secrets`: **PASS** (시크릿 0건)
+  - `$env:EXPLAIN_IT_E2E_PREVIEW="1"; npm run test:e2e`: **PASS (108/108)** — Chromium Desktop + Mobile (신규 `V41-01`, `V41-02` 포함)
+  - 시각 QA (`capture_v41_suite.mjs v41_after` + 12장 육안 검수): `360·390·768·1024·1440·1920px` × 6라우트 = **36/36 가로 넘침 `0px` PASS**
+  - 실제 로컬 Ollama 다중 문서 검증 (`OLLAMA_NO_CLOUD=1`, `qwen3:4b-instruct-2507-q4_K_M` + `qwen3-embedding:0.6b`, 외부 비용 \$0):
+    - 워밍업 `2.08s`, 피크 시스템 VRAM `6,734/8,151 MiB (82.6%)`
+    - 체험용 제작 PDF `os-deadlock` 3분 시연 풀 루프: 총 AI 연산 **`26.82s`** (색인 `1.08s` + Blueprint `7.76s` + Stage 2 `9.27s` `verbatim_quote 4/4` + 1차 `4.66s` `RETRY` → 교정 `4.05s` **`PASS 10/10`**)
+    - 체험용 제작 PDF `db-acid`: Blueprint `7.26s`, Stage 2 `8.90s`, `verbatim_quote 3` + **`ai_summary 1`** (`P0-02` 실증)
+    - 자체 제작 8쪽/16청크 AI Agent·LangGraph 테스트 문서: `toc_and_stratified` (`10/16`), 5~8쪽 후반 개념 추출 + Stage 2 `verbatim_quote 4/4`
+    - 자체 제작 3쪽 일본어 DB 정규화 테스트 문서: Blueprint `5.41s`, Stage 2 `6.16s`, `verbatim_quote 3/3`
+    - 자체 제작 수식 중심 한계 문서: `unverified 1`로 `autoConfirmed=False` 안전 차단
+  - 외부 유료 Gemini API 실모델 Smoke Test: **BLOCKED** (무비용 원칙 · 외부 키 미사용)
+  - 실제 대학생 파일럿 및 외부 대학 배포 실전 PDF 검증: **SKIP** (미제공 · 경진대회 이후 과제)
+- 남은 위험 및 제한사항:
+  - 단일 브라우저/로컬 PC 저장 및 클라이언트 `PolicyEngine` 한계(공식 성적 평가 불가), 소형 4B 모델의 `studentQuote` 선택적 누락·오개념/누락 혼재 가능성, 이미지 스캔 OCR 및 수식 전용 PDF 미지원.

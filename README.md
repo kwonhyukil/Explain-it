@@ -2,7 +2,29 @@
 
 > **읽었다고, 이해한 것은 아닙니다.** — *AI에게 배우는 것에서, AI에게 설명하는 것으로.*
 
-## v4.0 PDF-First Personal AI Learning Studio (최신 · `v4_pdf_learning_studio`)
+## v4.1 Competition Final Edition (최신 · `v4_competition_final_polish`)
+
+**Feature Freeze · UI/UX Polish · Demo Stabilization** 원칙에 따라 v4.0의 PDF-First AI 역설명 기능을 100% 보존하면서, **Premium AI Learning Studio** 시각 완성도와 P0 안정화 4건, 실제 로컬 Ollama 다중 문서 실측 및 3분 시연 안정화를 완료한 경진대회 최종 제출 버전입니다.
+
+- **핵심 화면 시각 완성도 (SCREEN 01~10)**:
+  - **SCREEN 02 PDF 분석**: 실제 4단계(`강의자료 읽기 → 핵심 내용 및 검색 근거 준비 → AI 학습 콘텐츠 생성 → 학습 로드맵 준비 완료`)와 `완료/진행 중/대기` 상태 필, 추출 쪽수·글자·문단 수 표시.
+  - **SCREEN 03 학습 로드맵**: 전체 진행률 바, **`다음에 설명할 추천 개념` 스포트라이트(1클릭 시작)**, 번호가 연결된 수직 학습 타임라인, `자료 관리` 접이식 메뉴.
+  - **SCREEN 05 AI 진단**: 4상태(이해·다르게 이해·빠진 개념·판정 보류) 분리, 각 카드 `내 문장` 칩 + 클릭형 본문 문장 하이라이트, **4종 근거 출처 배지(`실제 PDF 원문 인용`·`AI 원문 요약`·`관련 근거`·`근거 확인 불가`)**, 정직한 점수 고지(`항목 충족 요약 · 이해 전체 단정 아님`).
+  - **SCREEN 06 자기 교정**: **데스크톱 2단 분할 집중 화면(`1120px`)** — 왼쪽 이전 설명·AI 발견 오개념/누락 상시 참고 + 오른쪽 교정 질문·REVISE 한정 힌트·수정 작성 (`<1024px` 상하 자동 전환).
+  - **SCREEN 07 학습 결과 & SCREEN 08 내 강의실**: 컴팩트 히어로·동일 기준 점수 변화(감소·보류 포함)·`누락 N건 보완`·문장 변화 하이라이트, `강의자료 검색` 및 카드별 완료 진행률 바.
+- **P0 안정화 4건 (`P0-01 ~ P0-04`)**:
+  - `P0-01`: 최초 접속 시 `/api/v1/local/status` 자동 확인으로 로컬 AI 정상 연결 자동 감지(사용자 명시적 Mock 전환 존중 · 외부 유료 API 미호출 · 장애 시 Mock 자동 대체 차단).
+  - `P0-02`: 실제 PDF 부분 문자열 일치만 `실제 PDF 원문 인용(verbatim_quote)`으로, 어휘 기반 의역은 `AI 원문 요약(ai_summary)`으로 엄격 분리.
+  - `P0-03`: 평가 기준 수정 시 불변 `v(N+1)` 저장 및 교차 버전 점수 비교 차단 재검증.
+  - `P0-04`: `AbortSignal` 유무와 무관한 in-flight 중복 AI 요청 제거(`raceWithAbortSignal`) 및 제출 동기 락(`submittingRef`).
+- **실제 로컬 Ollama 다중 문서 실측 (`OLLAMA_NO_CLOUD=1`, RTX 5060 8GB, 외부 비용 \$0)**:
+  - 체험용 제작 샘플 PDF 2종(`os-deadlock` 3분 시연 풀 루프 총 AI 연산 **`26.82s`**, `db-acid` `verbatim_quote 3 + ai_summary 1`), 자체 제작 8쪽/16청크 AI Agent·LangGraph 문서(`toc_and_stratified` 5~8쪽 후반부 추출 및 4/4 `verbatim_quote`), 자체 제작 일본어 강의노트(3/3 `verbatim_quote`), 수식 중심 한계 문서(`unverified` 자동 확정 안전 차단) 및 스캔 PDF(`V4-08` OCR 미지원 복구) 검증 완료.
+- **최종 검증 현황**: `check:contracts` PASS(53계약), `typecheck` PASS, Vitest **165/165 PASS**, FastAPI pytest **90/90 PASS**, Vite build & `check:secrets` PASS, Playwright E2E **108/108 PASS**(데스크톱·모바일, `V41-01~V41-02` 포함), 6종 뷰포트(`360~1920px`) × 6라우트 **가로 넘침 `0px`** 및 BEFORE/AFTER 각 12장 시각 QA 완료.
+- 자세한 보고서와 3분 시연 가이드는 아래 문서를 참고하세요:
+  - [v4.1 Competition Final Edition 최종 개선·실측 보고서](docs/19_V4_1_COMPETITION_FINAL.md)
+  - [v4.1 경진대회 3분 대표 시연 가이드 (실제 PDF 업로드 + 비상 Mock)](docs/17_COMPETITION_DEMO_GUIDE.md)
+
+## v4.0 PDF-First Personal AI Learning Studio (`v4_pdf_learning_studio`)
 
 2026 X+AI 융합 아이디어 창의경진대회 출품을 위해, 사전 정의된 과목 중심 구조에서 **학생이 직접 올린 강의자료 PDF만으로 개인 맞춤형 AI 역설명 학습 공간을 자동 생성하는 스튜디오**로 진화했습니다. 기존 Local AI(Ollama)·Hybrid RAG·결정론적 `PolicyEngine`·데이터 출처 격리 엔진은 100% 유지합니다.
 
@@ -165,6 +187,8 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [v3.5 로컬 AI & RAG 설치·실행 가이드](docs/14_LOCAL_AI_SETUP.md)
 - [v3.5 로컬 모델 품질·성능 실측 벤치마크](docs/15_MODEL_BENCHMARK.md)
 - [v3.6 Competition Edition UI·UX 개편 및 안정화 명세](docs/16_V3_6_COMPETITION_EDITION.md)
-- [경진대회 3분 대표 시연 가이드](docs/17_COMPETITION_DEMO_GUIDE.md)
+- [v4.1 경진대회 3분 대표 시연 가이드](docs/17_COMPETITION_DEMO_GUIDE.md)
+- [v4.0 PDF-First Personal AI Learning Studio 명세 및 실측](docs/18_V4_0_PDF_LEARNING_STUDIO.md)
+- [v4.1 Competition Final Edition 최종 개선·실측 보고서](docs/19_V4_1_COMPETITION_FINAL.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.

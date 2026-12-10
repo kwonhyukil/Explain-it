@@ -192,3 +192,16 @@
 | V4-P6 | 6 | P1 | 전체 E2E 104/104(`V4-01~V4-12` 포함), 6종 뷰포트 36매트릭스 `0px` 넘침·9종 시각 QA, `docs/18_V4_0_PDF_LEARNING_STUDIO.md`·`docs/17_COMPETITION_DEMO_GUIDE.md`·`README`/`STATUS`/`BACKLOG` | DONE | 총 355/355 자동화 테스트 PASS |
 | V4-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test | BLOCKED | 무비용 원칙 · 외부 키 미사용 |
 | V4-PILOT | - | P3 | 실제 대학생 사용성·학습 효과 파일럿 및 P2(OCR·인증·PostgreSQL/LangGraph 이관·100쪽+ 요약) | SKIP / TODO | 경진대회 이후 범위 |
+
+## v4.1 Competition Final Edition — Feature Freeze · UI/UX Polish · Demo Stabilization (2026-12-10 · `v4_competition_final_polish`)
+
+| ID | Phase | 우선 | 항목 | 상태 | 비고 |
+|---|---|---|---|---|---|
+| V41-P0 | 0 | P0 | 기준 브랜치(`v4_pdf_learning_studio`) 보존·신규 브랜치 분기·Feature Freeze·BEFORE 12장 캡처 | DONE | `screenshots/v41_before/` 12장 |
+| V41-P1 | 1 | P0 | 디자인 시스템 정비(`tokens.css`, `v41.css`, `LoadingState`/`Toast`, 사이드바 연결 상태·악센트) | DONE | 3+1 정보 구조 유지 |
+| V41-P2 | 2 | P0 | 핵심 화면 SCREEN 01~10 시각 고도화(4단계 분석, 스포트라이트·수직 타임라인, 4상태 진단·`내 문장` 하이라이트, 데스크톱 2단 분할 교정, 문장 변화 Before/After, 강의실 검색) | DONE | AFTER 12장 육안 검수·결함 3건 수정 |
+| V41-P3 | 3 | P0 | `P0-01`(로컬 AI 자동 감지), `P0-02`(4종 원문 근거 분류), `P0-03`(v1↔v2 불변 비교 차단), `P0-04`(in-flight 중복 제거·제출 락) | DONE | pytest 90/90 · Vitest 164/164 PASS |
+| V41-P4 | 4 | P0 | 실제 로컬 Ollama 5종 다중 문서 실측(`OLLAMA_NO_CLOUD=1`, \$0) · 6종 뷰포트 36매트릭스 0px · Playwright E2E 108/108 | DONE | 3분 시연 AI 총 `26.82s` · `V41-01~02` PASS |
+| V41-P5 | 5 | P0 | `docs/19_V4_1_COMPETITION_FINAL.md`, `docs/17_COMPETITION_DEMO_GUIDE.md`, `README`/`STATUS`/`BACKLOG` 및 최종 보고서 아티팩트 | DONE | 최종 제출 준비 완료 |
+| V41-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test | BLOCKED | 무비용 원칙 · 외부 키 미사용 |
+| V41-PILOT | - | P3 | 실제 대학생 사용성 파일럿 및 외부 대학 배포 PDF 실전 테스트 | SKIP | 경진대회 이후 과제 |
