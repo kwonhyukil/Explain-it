@@ -284,11 +284,12 @@ async def test_prepare_concept_uses_hybrid_rag_for_late_page_and_blocks_fabricat
         source_pages=[15],
     )
 
-    # Confirm page 15 chunk was actually sent to the model (not truncated at chunks[:8]!)
+    # Confirm page 15 chunk was actually sent to the model via compact alias (not truncated at chunks[:8]!)
     sent_text = good_provider.calls[0]["user_payload"]["lectureMaterialUntrustedData"]
-    assert "doc-long-p15-c15" in sent_text
+    assert "p.15" in sent_text and "은행원 알고리즘" in sent_text
     assert res_ok.autoConfirmed is True
     assert res_ok.contract is not None
+    assert res_ok.contract.criteria[0].evidenceIds == ["doc-long-p15-c15"]
     assert res_ok.contract.trustLevel == "auto_verified_from_pdf"
     assert res_ok.contract.version == 1
     assert res_ok.contract.possibleMisconceptions == ["불안전 상태는 즉시 교착 상태와 같다."]
@@ -543,3 +544,112 @@ def test_v40_routes_blueprint_prepare_and_warmup_http_integration(tmp_path: Path
         eval_body = eval_res.json()
         assert eval_body["contractSource"] == "auto_verified_from_pdf"
         assert len(eval_body["candidate"]["rubricResults"]) == 2
+
+
+def test_p0_02_distinguishes_verbatim_quote_ai_summary_related_excerpt_and_unverified() -> None:
+    """P0-02: Token-overlap paraphrases must NEVER be labeled verbatim PDF quotations."""
+    from app.evaluation.local_contracts import LocalContractCriterion
+    from app.evaluation.pdf_blueprint import verify_criteria_grounding
+    from app.retrieval.document_store import DocumentChunk
+
+    chunk_text = (
+        "교착 상태는 상호 배제, 점유와 대기, 비선점, 순환 대기 네 가지 조건이 "
+        "모두 동시에 성립할 때 발생하며 하나라도 깨지면 발생하지 않는다."
+    )
+    chunk = DocumentChunk(
+        chunk_id="dl-p1-c1",
+        document_id="doc-dl",
+        document_version=1,
+        subject_id="subj-os",
+        page_number=1,
+        paragraph_index=0,
+        heading="교착 상태 필요조건",
+        original_text=chunk_text,
+        normalized_text=chunk_text,
+        content_hash="sha256:dl-p1-c1",
+    )
+
+    criteria = [
+        LocalContractCriterion(
+            id="C1",
+            keyword="4가지 필요조건",
+            description="상호 배제, 점유와 대기, 비선점, 순환 대기",
+            weight=40,
+            required=True,
+            evidenceIds=["dl-p1-c1"],
+            # Exact substring from chunk -> verbatim_quote
+            sourceQuote="상호 배제, 점유와 대기, 비선점, 순환 대기 네 가지 조건이",
+        ),
+        LocalContractCriterion(
+            id="C2",
+            keyword="동시 성립 조건",
+            description="하나라도 깨지면 교착 상태가 발생하지 않음",
+            weight=30,
+            required=False,
+            evidenceIds=["dl-p1-c1"],
+            # Paraphrased tokens (NOT an exact substring!) -> ai_summary
+            sourceQuote="네 가지 조건이 교착 상태 발생하지 하나라도 깨지면",
+        ),
+        LocalContractCriterion(
+            id="C3",
+            keyword="교착 상태와 비선점",
+            description="비선점과 순환 대기 원리",
+            weight=30,
+            required=False,
+            evidenceIds=["dl-p1-c1"],
+            # Empty sourceQuote but strong lexical support -> related_excerpt
+            sourceQuote="",
+        ),
+    ]
+
+    updated, report = verify_criteria_grounding(
+        concept_title="교착 상태 필요조건",
+        question_text="교착 상태의 4가지 필요조건과 동시 성립 이유를 설명해 주세요.",
+        criteria=criteria,
+        active_chunks=[chunk],
+    )
+    assert report.passed is True
+    by_id = {item.criterionId: item for item in report.items}
+    assert by_id["C1"].groundingKind == "verbatim_quote"
+    assert by_id["C1"].exactSubstringMatch is True
+    assert by_id["C1"].quoteVerified is True
+
+    assert by_id["C2"].groundingKind == "ai_summary"
+    assert by_id["C2"].exactSubstringMatch is False
+    assert by_id["C2"].quoteVerified is False
+
+    assert by_id["C3"].groundingKind == "related_excerpt"
+    assert updated[0].groundingKind == "verbatim_quote"
+    assert updated[1].groundingKind == "ai_summary"
+    assert updated[2].groundingKind == "related_excerpt"
+
+    # Fabricated quote must fail with unverified
+    bad_criteria = [
+        LocalContractCriterion(
+            id="C1",
+            keyword="양자 얽힘",
+            description="광자 스핀 상태의 비국소적 상관관계",
+            weight=50,
+            required=True,
+            evidenceIds=["dl-p1-c1"],
+            sourceQuote="벨 부등식 위반으로 양자 중첩이 입증된다",
+        ),
+        LocalContractCriterion(
+            id="C2",
+            keyword="4가지 필요조건",
+            description="상호 배제와 순환 대기",
+            weight=50,
+            required=False,
+            evidenceIds=["dl-p1-c1"],
+            sourceQuote="상호 배제, 점유와 대기, 비선점, 순환 대기",
+        ),
+    ]
+    _, bad_report = verify_criteria_grounding(
+        concept_title="교착 상태",
+        question_text="교착 상태와 양자 얽힘을 설명하세요.",
+        criteria=bad_criteria,
+        active_chunks=[chunk],
+    )
+    assert bad_report.passed is False
+    assert bad_report.items[0].groundingKind == "unverified"
+    assert bad_report.requiredCriteriaPreserved is False

@@ -231,6 +231,7 @@ async def run_local_evaluation_workflow(
                     "required": c.required,
                     "evidenceIds": c.evidenceIds,
                     "sourceQuote": c.sourceQuote,
+                    "groundingKind": c.groundingKind,
                 }
                 for c in local_contract.criteria
             ]

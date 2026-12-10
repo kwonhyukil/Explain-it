@@ -358,9 +358,15 @@ class OllamaProvider:
                     f"로컬 Ollama에 모델 '{model}'이 설치되어 있지 않습니다.",
                     status.HTTP_404_NOT_FOUND,
                 )
+            if "context" in lower_err or "exceeds" in lower_err:
+                raise ProviderError(
+                    "OLLAMA_CONTEXT_EXCEEDED",
+                    f"입력 길이가 모델 컨텍스트 한도(num_ctx)를 초과했습니다 ({err_text[:180]}).",
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
             raise ProviderError(
                 "OLLAMA_CHAT_FAILED",
-                f"로컬 모델 추론 요청이 실패했습니다 (HTTP {code}).",
+                f"로컬 모델 추론 요청이 실패했습니다 (HTTP {code}{f': {err_text[:160]}' if err_text else ''}).",
                 status.HTTP_502_BAD_GATEWAY,
             )
 
