@@ -1,5 +1,5 @@
 import { Icon } from "../Icon";
-import { isNavActive, MAIN_NAV_ITEMS } from "./DesktopNavigation";
+import { isNavActive, LEGACY_NAVIGATION, MAIN_NAV_ITEMS } from "./DesktopNavigation";
 
 export function MobileNavigation({
   path,
@@ -15,7 +15,7 @@ export function MobileNavigation({
     path === "/instructor";
 
   return (
-    <nav className="v36-mobile-nav" aria-label="모바일 하단 메뉴">
+    <nav className={LEGACY_NAVIGATION ? "v36-mobile-nav" : "v36-mobile-nav v42-mobile-nav"} aria-label="모바일 하단 메뉴">
       {MAIN_NAV_ITEMS.map((item) => {
         const active = isNavActive(path, item);
         return (
@@ -31,7 +31,7 @@ export function MobileNavigation({
           </button>
         );
       })}
-      <button
+      {LEGACY_NAVIGATION && <button
         type="button"
         className={`v36-mobile-nav-item ${settingsActive ? "active" : ""}`}
         aria-current={settingsActive ? "page" : undefined}
@@ -39,7 +39,7 @@ export function MobileNavigation({
       >
         <Icon name="settings" size={20} />
         <span>설정</span>
-      </button>
+      </button>}
     </nav>
   );
 }

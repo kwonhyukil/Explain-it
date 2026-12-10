@@ -143,6 +143,9 @@ export default function DashboardPage() {
             </p>
           </div>
           <div className="v4-home-hero-actions">
+            {import.meta.env.VITE_LEGACY_OLLAMA !== "true" && recentMaterials.length === 0 && (
+              <Button kind="ghost" onClick={() => navigate("/materials")}>내 강의자료 전체 보기</Button>
+            )}
             <button
               ref={guideTriggerRef}
               type="button"

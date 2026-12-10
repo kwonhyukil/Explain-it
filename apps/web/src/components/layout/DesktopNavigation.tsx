@@ -9,7 +9,8 @@ export interface MainNavItem {
   matchPaths?: string[];
 }
 
-export const MAIN_NAV_ITEMS: MainNavItem[] = [
+export const LEGACY_NAVIGATION = import.meta.env.VITE_LEGACY_OLLAMA === "true";
+const LEGACY_NAV_ITEMS: MainNavItem[] = [
   { href: "/", name: "홈", shortName: "홈", icon: "home" },
   {
     href: "/materials",
@@ -26,6 +27,15 @@ export const MAIN_NAV_ITEMS: MainNavItem[] = [
     matchPaths: ["/history", "/analytics"],
   },
 ];
+
+export const MAIN_NAV_ITEMS: MainNavItem[] = LEGACY_NAVIGATION
+  ? LEGACY_NAV_ITEMS
+  : [
+      LEGACY_NAV_ITEMS[0],
+      LEGACY_NAV_ITEMS[2],
+      { href: "/settings", name: "설정", shortName: "설정", icon: "settings",
+        matchPaths: ["/settings", "/instructor", "/guide", "/demo"] },
+    ];
 
 export function isNavActive(path: string, item: MainNavItem): boolean {
   if (item.href === "/") return path === "/";
@@ -124,7 +134,7 @@ export function DesktopNavigation({
 
       <div className="v36-sidebar-spacer" />
 
-      <div className="v36-sidebar-footer">
+      {LEGACY_NAVIGATION && <div className="v36-sidebar-footer">
         <button
           type="button"
           className={`v36-mode-pill mode-${aiMode} conn-${localAiConnection ?? "idle"}`}
@@ -155,7 +165,7 @@ export function DesktopNavigation({
           <Icon name="settings" size={19} />
           <span>설정</span>
         </button>
-      </div>
+      </div>}
     </aside>
   );
 }

@@ -411,7 +411,7 @@ export default function App() {
 
   return (
     <AppShell path={path} aiMode={aiMode} localAiConnection={localAiConnection}>
-      {!inFocus && aiMode === "live" && (
+      {LEGACY_OLLAMA_ENABLED && !inFocus && aiMode === "live" && (
         <div className="v36-notice-bar warning" role="status">
           <Icon name="info" size={16} />
           <span>

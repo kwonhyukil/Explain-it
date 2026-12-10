@@ -2121,3 +2121,5 @@ summary:focus-visible {
     font-size: 13px;
   }
 }
+
+.v42-mobile-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }

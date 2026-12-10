@@ -532,3 +532,8 @@
 - PASS: synthetic PDF -> 3 Gemini concepts -> grounded rubric -> initial misconception -> corrected explanation (same contract version; 3/3 matched) -> new applied question (separate transfer rubric; Gemini HTTP 200) in a single browser session. History survived reload. Zero Ollama status requests in the test; no real student files sent.
 - Regression: backend 104 tests; frontend typecheck and 166 tests; prior targeted browser run 18 passed, and Gemini-default consent E2E passed on desktop and mobile. The earlier upstream 502 did not recur on this run.
 - No paid settings were changed. Phase 1 core path verified; exact representative call optimization, final demo timing and later UI work remain. Continue based on the user's instruction to run through 10.6 without pausing at routine checkpoints.
+
+### Phase 2 checkpoint
+
+- Gemini-default learner navigation is Home, History and Settings. Materials are linked from Home; instructor analysis is linked separately from Settings. Learner Settings and roadmap no longer expose Ollama troubleshooting actions. Existing routes and legacy build remain.
+- PASS: Vite production build and four responsive navigation/consent browser tests. No external Gemini call in these browser fixtures.

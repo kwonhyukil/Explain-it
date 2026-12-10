@@ -407,14 +407,16 @@ export default function MaterialDetailPage() {
               >
                 <Icon name="plus" size={14} /> 개념 추가
               </Button>
-              <Button
-                kind="secondary"
-                disabled={reanalyzing}
-                onClick={() => void handleReanalyze()}
-              >
-                <Icon name="refresh" size={14} />
-                {reanalyzing ? "AI 재분석 중..." : "AI로 다시 분석"}
-              </Button>
+              {import.meta.env.VITE_LEGACY_OLLAMA === "true" && (
+                <Button
+                  kind="secondary"
+                  disabled={reanalyzing}
+                  onClick={() => void handleReanalyze()}
+                >
+                  <Icon name="refresh" size={14} />
+                  {reanalyzing ? "AI 재분석 중..." : "AI로 다시 분석"}
+                </Button>
+              )}
             </div>
           </details>
         </div>

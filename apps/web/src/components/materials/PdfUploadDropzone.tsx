@@ -292,7 +292,10 @@ export function PdfUploadDropzone({
             handleFilePick(file);
           }}
         >
-          <input
+          {aiMode === "live" && (
+          <p className="v36-subcopy" role="note">Gemini 분석은 확인 후에만 자료 텍스트를 Google에 전송해요. 개인정보는 제거해 주세요.</p>
+        )}
+        <input
             ref={fileInputRef}
             type="file"
             accept=".pdf,application/pdf"
