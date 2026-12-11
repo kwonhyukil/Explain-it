@@ -614,3 +614,16 @@ Final code recheck: live synthetic Atomicity session also completed in 29.9 s wi
 - **PASS 경로 A** 14.587초 자동 조작. Gemini 모델 `gemini-3.5-flash-lite`의 HTTP 5건 모두 성공, 입력 5,107개·출력 1,953개·총 7,060개 토큰, 재시도와 Ollama 요청 0건. 별도의 실행에서는 두 번의 로드맵 `503`을 복구해 7건·21.508초로 완료했다. 근거 불일치가 발생한 실행은 평가를 중단했다. 무료 등급 확인 후 자체 제작 PDF와 테스트 답변만 사용했다.
 - **PASS 경로 B** 데스크톱 4.985초·모바일 4.859초 자동 조작, AI 요청 0건. `.qa/screens-v42/`에 동일 너비(390/1440px)의 홈·설정·교수자 및 기준 교정 캡처를 저장했다. `.qa/v42-conversation-390.png`, `.qa/v42-conversation-1440.png`, `.qa/v42-live-recheck.png`는 실제 합성 PDF 세션이다.
 - **PASS 시크릿 검사 범위** 실제 설정 키와 추적 파일·웹 빌드·Git 이력 및 실모델 시연 중 앱 API 응답·LocalStorage·SessionStorage를 대조했다. 별도 합성 PDF로 IndexedDB 레코드 8건을 검사했다. 로그 테스트는 키·본문·답변·원문 오류가 기록되지 않음을 검사했다. **NOT RUN** 전체 과거 이미지·배포 로그 검사, 별도 청구 원장 대조, 현장 발표자 리허설, 선택형 OCR.
+
+### 2026-12-11 — v4.2 Phase 6 선택 기능
+
+1. 스캔 PDF 복구 화면에서 키워드만 입력해 자기설명·자기점검 세션을 시작할 수 있다. 본문이 적은 PDF는 사전에서 제목이 일치할 때만 평가 후 복습 설명을 제공한다. 교수자 실제 기록은 개념별로 필터링한다.
+2. 주요 변경 파일은 `PdfUploadDropzone.tsx`, `workspaceService.ts`, `SessionPage.tsx`, `InstructorDashboard.tsx` 및 관련 테스트다.
+3. 기존 작업 공간의 과목·개념 저장, 자기점검 세션, 개념 사전과 실제 평가 집계를 재사용했다.
+4. 키워드 세션은 로컬 자기점검으로 실행된다. 신규 의존성과 서버 변경은 없다.
+5. 원문을 추출하지 못한 스캔이나 개념 사전 설명을 Gemini 평가 근거로 사용하지 않는다. 교수자 필터는 체험용 통계에 적용되지 않는다.
+6. 스캔 복구에서 노트 입력과 키워드 연습을 모두 제공하고, 본문이 적은 자료의 사전 보충은 교재 인용과 분리된 토글로 보여준다.
+7. PASS `npm run typecheck`, `npm test` 171건, `npm run build`, `npm run check:secrets`, v4.2 Playwright 12건. 데스크톱·모바일에서 스캔 이후 자기점검 답변이 점수 없이 기록되고 API 요청이 0건임을 확인했다.
+8. 390px에서 키워드 선택지가 긴 필기 입력 영역 아래에 묻혀 입력 순서를 조정했다. 화면 캡처는 `.qa/v42-keyword-390.png`, `.qa/v42-keyword-1440.png`에 저장했다.
+9. NOT RUN OCR·멀티모달 분석과 추가 실모델 요청. 사전에 일치하는 개념이 없으면 보충 설명을 제공하지 않는다.
+10. Phase 6 커밋 메시지는 `feat(v4.2): 스캔 복구와 개념별 학습 지원`이다.

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { useAppContext } from "../../appContext";
 import { BUNDLED_SAMPLE_PDFS, type BundledSamplePdf } from "../../data/samplePdfs";
 import { DocumentProcessingError } from "../../services/documentService";
+import { workspaceService } from "../../services/workspaceService";
 import {
   runPdfStudioUploadPipeline,
   type PdfStudioUploadSource,
@@ -26,7 +27,7 @@ export function PdfUploadDropzone({
   compact?: boolean;
   onCompleted?: (materialId: string) => void;
 }) {
-  const { aiMode, refreshWorkspace, setAiMode } = useAppContext();
+  const { aiMode, refreshWorkspace, setAiMode, start } = useAppContext();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -36,6 +37,9 @@ export function PdfUploadDropzone({
   const [textTitle, setTextTitle] = useState("");
   const [textBody, setTextBody] = useState("");
   const [scanFallback, setScanFallback] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const [startingKeyword, setStartingKeyword] = useState(false);
+  const [keywordError, setKeywordError] = useState("");
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<StudioPipelineProgress | null>(null);
   const [errorInfo, setErrorInfo] = useState<{
@@ -143,6 +147,31 @@ export function PdfUploadDropzone({
 
   const handleCancel = () => {
     abortRef.current?.abort();
+  };
+
+  const startKeywordPractice = async () => {
+    const title = keyword.trim();
+    if (!title || startingKeyword) return;
+    setStartingKeyword(true);
+    setKeywordError("");
+    try {
+      const { subject } = await workspaceService.findOrCreateUserSubjectLocked(
+        "키워드 학습", "학습자가 직접 입력한 개념을 설명하고 자기점검하는 공간",
+      );
+      const concept = await workspaceService.findOrCreateKeywordConceptLocked(subject.id, title);
+      refreshWorkspace();
+      await start("misconception", concept.id, "free", "deep", undefined, undefined, {
+        subjectId: subject.id,
+        subjectTitleSnapshot: subject.name,
+        conceptTitleSnapshot: concept.title,
+        customQuestionText: concept.explainQuestion,
+        sessionEvaluationMode: "self_check",
+      });
+    } catch (err) {
+      setKeywordError(err instanceof Error ? err.message : "키워드 학습을 시작하지 못했어요.");
+    } finally {
+      setStartingKeyword(false);
+    }
   };
 
   // SCREEN 02: Inline real-time 4-stage analysis view (no fake percentages!)
@@ -333,6 +362,19 @@ export function PdfUploadDropzone({
               스캔 이미지는 전송하지 않아요. 아래에 입력한 필기나 요약만 학습 근거로 사용하며, 스캔 원문 인용으로 표시하지 않아요.
             </p>
           )}
+          {scanFallback && import.meta.env.VITE_LEGACY_OLLAMA !== "true" && (
+            <form className="ws-field" onSubmit={(event) => {
+              event.preventDefault();
+              void startKeywordPractice();
+            }}>
+              <label htmlFor="scan-keyword">필기가 없다면 학습할 키워드</label>
+              <input id="scan-keyword" value={keyword} maxLength={80}
+                onChange={(event) => setKeyword(event.target.value)} placeholder="예: 트랜잭션 원자성" />
+              <p>키워드로 설명과 자기점검을 연습해요. 자료나 답변을 외부로 전송하지 않아요.</p>
+              {keywordError && <p role="alert">{keywordError}</p>}
+              <div><Button type="submit" kind="secondary" disabled={startingKeyword || !keyword.trim()}>키워드로 학습하기</Button></div>
+            </form>
+          )}
           <label className="ws-field">
             <span>자료 제목 (선택)</span>
             <input
@@ -356,6 +398,7 @@ export function PdfUploadDropzone({
               <Icon name="spark" size={16} /> 개념과 질문 자동 생성하기
             </Button>
           </div>
+
         </div>
       )}
 

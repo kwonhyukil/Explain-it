@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { concepts } from "../data/catalog";
 import { mockClassRecords, type ClassRecord } from "../data/mockClassRecords";
 import { rubrics, allCriteriaList } from "../data/rubrics";
@@ -153,7 +154,8 @@ export function classReport(state: DemoState) {
   };
 }
 
-export function verifiedInstructorRecords(state: DemoState) {
+export function verifiedInstructorRecords(state: DemoState, selectedConceptId = "") {
+  const availableConcepts = new Map<string, string>();
   const phases = new Map<string, Attempt>();
   const transferGroups = new Map<string, { concept: string; question: string; count: number; passed: number }>();
   const issues = new Map<string, {
@@ -171,11 +173,14 @@ export function verifiedInstructorRecords(state: DemoState) {
         latest.set(attempt.phase, attempt);
       }
     }
+    if (latest.size === 0) continue;
+    const concept = session.conceptTitleSnapshot ?? concepts.find(({ id }) => id === session.conceptId)?.title ?? session.conceptId;
+    availableConcepts.set(session.conceptId, concept);
+    if (selectedConceptId && session.conceptId !== selectedConceptId) continue;
     for (const [phase, attempt] of latest) {
       phases.set(JSON.stringify([session.id, phase]), attempt);
       const evaluation = getEffectiveEvaluation(attempt);
       if (!evaluation) continue;
-      const concept = session.conceptTitleSnapshot ?? concepts.find(({ id }) => id === session.conceptId)?.title ?? session.conceptId;
       // An unidentified rubric is never combined with another session.
       const grouping = attempt.contractId && attempt.contractVersion != null && attempt.modelName && attempt.policyVersion && attempt.questionId
         ? [attempt.contractId, attempt.contractVersion, attempt.modelName, attempt.policyVersion, attempt.questionId,
@@ -209,6 +214,7 @@ export function verifiedInstructorRecords(state: DemoState) {
   }
   const records = [...phases.values()];
   return {
+    availableConcepts: [...availableConcepts.entries()].sort((a, b) => a[1].localeCompare(b[1], "ko")),
     recordCount: records.length,
     hold: records.filter(isHoldAttempt).length,
     transferGroups: [...transferGroups.entries()],
@@ -221,7 +227,8 @@ const instructorPhaseLabels: Partial<Record<Attempt["phase"], string>> = {
 };
 
 function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
-  const report = verifiedInstructorRecords(state);
+  const [selectedConcept, setSelectedConcept] = useState("");
+  const report = verifiedInstructorRecords(state, selectedConcept);
   const sampleTop = classReport({ ...state, sessions: [] }).top;
   const reteach = report.issues.find(([, item]) => item.phase === "REVISE")?.[1]
     ?? report.issues.find(([, item]) => item.phase === "EXPLAIN")?.[1];
@@ -235,6 +242,15 @@ function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
       <section className="surface v42-stage" aria-label="실제 Gemini 평가 기록">
         <h2>실제 Gemini 평가 기록</h2>
         <p>체험 예시 답안과 미평가 입력은 제외합니다. 반복 설명은 세션과 단계별 최신 평가만 집계합니다.</p>
+        {report.availableConcepts.length > 0 && (
+          <label className="ws-field">
+            <span>개념별 기록 보기</span>
+            <select value={selectedConcept} onChange={(event) => setSelectedConcept(event.target.value)}>
+              <option value="">모든 개념</option>
+              {report.availableConcepts.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+            </select>
+          </label>
+        )}
         {!report.recordCount ? <p>아직 실제 평가 기록이 없어요.</p> : (
           <>
             <p>실제 평가 기록 {report.recordCount}건 · 판정 보류 {report.hold}건</p>

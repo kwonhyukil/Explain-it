@@ -19,6 +19,8 @@ import {
   phaseName,
 } from "../components/UiPrimitives";
 import { liveRubricFor } from "../data/liveRubrics";
+import { concepts } from "../data/catalog";
+import { expandedConcepts } from "../data/expandedContent";
 import { getReviewQuestionById } from "../data/reviewQuestions";
 import { allCriteriaList } from "../data/rubrics";
 import { masterySummary, sessionGrowthSummary } from "../features/achievements";
@@ -665,7 +667,8 @@ export default function SessionPage() {
         ? `${focusEvidence.locator}의 근거를 펼쳐 보고, 그 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.`
         : "한 가지 예를 들고, 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.",
     ];
-    const materialSource = workspace.materials.find((material) => material.id === session.materialId)?.sourceType;
+    const material = workspace.materials.find((item) => item.id === session.materialId);
+    const materialSource = material?.sourceType;
     const verbatimLabel = materialSource === "pdf_upload" ? "PDF 원문 인용"
       : materialSource === "text_paste" || materialSource === "manual_note" ? "입력한 필기 인용"
         : "자료 원문 인용";
@@ -673,6 +676,11 @@ export default function SessionPage() {
       ? evaluation.judgments.flatMap((judgment) => judgment.evidence || []) : [];
     const distinctEvidence = evidence.filter((item, i) => evidence.findIndex((other) => other.id === item.id) === i);
     const evidencePage = distinctEvidence.find((item) => item.groundingKind === "verbatim_quote")?.locator;
+    const showSupplement = material?.lowTextSlideWarning && materialSource === "pdf_upload" && evaluation &&
+      (step.phase === "REVISE" || (step.phase === "EXPLAIN" && session.status === "SHOWING_RESULT"));
+    const reference = showSupplement ? [...concepts, ...expandedConcepts].find((concept) =>
+      concept.title.toLowerCase() === sessionConcept.title.trim().toLowerCase(),
+    ) : undefined;
     return (
       <div className="v42-conversation">
         <header className="v42-conversation-head surface">
@@ -723,6 +731,14 @@ export default function SessionPage() {
                   <p>{item.quote}</p><small>{item.locator}</small>
                 </blockquote>
               ))}
+            </details>
+          )}
+          {reference?.definition && (
+            <details className="v42-chat-ai surface">
+              <summary>일반 전공 지식 보충</summary>
+              <small>Explain-It 개념 사전 · 복습 참고</small>
+              <p>{reference.definition}</p>
+              <p>평가에는 등록 자료의 근거를 사용해요.</p>
             </details>
           )}
           {session.status === "WAITING_INPUT" && (

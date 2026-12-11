@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getScenario } from "../data/catalog";
+import { evaluationFor } from "../data/evaluations";
 import { createSession, initialState, submit } from "../scenarioEngine";
 import { classReport, verifiedInstructorRecords } from "./InstructorDashboard";
 
@@ -49,7 +50,26 @@ describe("Gemini instructor dashboard", () => {
     const sample = getScenario("misconception").steps[0].sampleAnswer!;
     const session = submit(createSession("misconception"), sample, 90);
     expect(verifiedInstructorRecords({ ...initialState(), sessions: [session] })).toEqual({
-      recordCount: 0, hold: 0, transferGroups: [], issues: [],
+      availableConcepts: [], recordCount: 0, hold: 0, transferGroups: [], issues: [],
     });
+  });
+
+  it("filters real records by concept while retaining all available choices", () => {
+    const makeSession = (conceptId: "acid" | "index") => {
+      const session = createSession("misconception", conceptId, "free");
+      const answer = "학생이 직접 작성한 설명입니다.";
+      return submit(session, answer, null, {
+        ...evaluationFor("misconception", session.id, conceptId),
+        origin: "live",
+        citations: [],
+        decision: "RETRY",
+      }, { provider: "gemini", evaluationSource: "live_user" });
+    };
+    const state = { ...initialState(), sessions: [makeSession("acid"), makeSession("index")] };
+    expect(verifiedInstructorRecords(state).recordCount).toBe(2);
+    const filtered = verifiedInstructorRecords(state, "index");
+    expect(filtered.recordCount).toBe(1);
+    expect(filtered.availableConcepts.map(([id]) => id).sort()).toEqual(["acid", "index"]);
+    expect(verifiedInstructorRecords(state, "unknown").recordCount).toBe(0);
   });
 });

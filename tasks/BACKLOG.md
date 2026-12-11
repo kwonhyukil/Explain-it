@@ -209,6 +209,7 @@
 ## v4.2 release follow-ups
 
 - [x] Textless scan fallback: continue with learner notes, with accurate source labels and no scan upload.
+- [x] Phase 6: start offline self-check from a keyword when a scan has no readable text, show curated review notes separately from thin PDF evidence, and filter verified instructor records by concept.
 - [ ] Optional OCR or multimodal scan reading; not part of the manual notes fallback.
 - [x] Reuse a separately grounded transfer contract from the same Gemini preparation; five planned calls, with bounded fallback or retry when required.
 - [x] Share the three-attempt transport and schema-repair budget across PDF generation, rubric preparation, and both evaluation routes. Verify consent enforcement on both evaluation routes.

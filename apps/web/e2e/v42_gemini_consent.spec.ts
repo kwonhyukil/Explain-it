@@ -158,5 +158,20 @@ test("a textless scan offers notes fallback without sending the scan to AI", asy
   await page.getByRole("button", { name: "\ud544\uae30\ub098 \uc694\uc57d\uc73c\ub85c \ud559\uc2b5\ud558\uae30" }).click();
   await expect(page.getByRole("textbox", { name: /\uc790\ub8cc \uc81c\ubaa9/ })).toHaveValue("synthetic-scan");
   await expect(page.getByRole("status")).toContainText("\uc2a4\uce94 \uc774\ubbf8\uc9c0\ub294 \uc804\uc1a1\ud558\uc9c0 \uc54a\uc544\uc694");
+  await page.getByRole("textbox", { name: "필기가 없다면 학습할 키워드" }).fill("동시성 제어");
+  await page.getByRole("button", { name: "키워드로 학습하기" }).click();
+  await expect(page).toHaveURL(/\/learn\/session\//);
+  await page.getByRole("textbox", { name: "나의 설명" }).fill("동시에 실행되는 작업의 결과가 충돌하지 않도록 제어합니다.");
+  await page.getByRole("button", { name: "설명 제출하기" }).click();
+  await expect(page.getByRole("heading", { name: "자기점검 체크리스트" })).toBeVisible();
+  const saved = await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem("explain-it-demo-v1") ?? "{}");
+    return state.sessions?.at(-1);
+  });
+  expect(saved).toMatchObject({
+    conceptTitleSnapshot: "동시성 제어",
+    attempts: [{ evaluationSource: "self_check", evaluation: null }],
+  });
+  expect(saved.materialId).toBeUndefined();
   expect(api).toEqual([]);
 });

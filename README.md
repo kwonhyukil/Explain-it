@@ -8,6 +8,7 @@
 - 실모델을 켜기 전에 Google AI Studio에서 백엔드 키가 속한 프로젝트의 과금 등급과 사용량 한도를 확인합니다. 서버 환경에서 `GEMINI_API_KEY`와 `GEMINI_PROJECT_CONFIRMED=true`를 설정합니다. 기본 모델은 `gemini-3.5-flash-lite`입니다. PDF 관련 텍스트와 답변의 외부 전송에는 사용자 확인이 필요합니다.
 - FastAPI 프로세스는 실제 Gemini 요청을 기본 분당 15건, 최근 24시간 500건으로 제한합니다. 재시도와 구조 보정도 포함하며 `GEMINI_MAX_REQUESTS_PER_MINUTE`, `GEMINI_MAX_REQUESTS_PER_DAY`로 설정할 수 있습니다. 프로젝트 전체 한도와 토큰·과금 내역은 Google AI Studio에서 확인합니다.
 - `/demo`의 **B. 비상용 Mock 시연**은 명시적으로 선택하는 체험 경로입니다. 설정의 교수자 리포트는 현재 브라우저에서 얻은 Gemini 기록과 체험용 예시를 따로 표시합니다.
+- 텍스트를 읽을 수 없는 스캔은 필기를 붙여넣거나 키워드만으로 자기점검을 시작할 수 있습니다. PDF 본문이 적을 때는 개념 사전에 일치하는 항목의 복습 설명을 본문 근거와 별도로 표시합니다.
 - [3분 시연 안내](docs/17_COMPETITION_DEMO_GUIDE.md) · [구현 및 검증 상태](tasks/STATUS.md)
 
 ## v4.1 Competition Final Edition (`v4_competition_final_polish`)
