@@ -319,6 +319,7 @@ export interface SubmitProvenance {
   evaluatedQuestionText?: string;
   evaluatedQuestionId?: string;
   evidenceSnapshotId?: string;
+  documentVersions?: Attempt["documentVersions"];
   policyVersion?: string;
   retrievalMode?: import("./types").RetrievalExecutionMode;
   evaluatedAt?: string;
@@ -546,6 +547,7 @@ export function submit(
     contractVersion: provenance?.contractVersion,
     contractTrustLevel: provenance?.contractTrustLevel,
     evidenceSnapshotId: provenance?.evidenceSnapshotId,
+    documentVersions: provenance?.documentVersions?.map((reference) => ({ ...reference })),
     policyVersion: isLive ? (provenance?.policyVersion ?? "policy-v3.5") : undefined,
     retrievalMode: provenance?.retrievalMode,
     evaluatedAt: isLive ? (provenance?.evaluatedAt ?? now()) : undefined,

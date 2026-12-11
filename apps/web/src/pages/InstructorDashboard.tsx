@@ -155,6 +155,7 @@ export function classReport(state: DemoState) {
 
 export function verifiedInstructorRecords(state: DemoState) {
   const phases = new Map<string, Attempt>();
+  const transferGroups = new Map<string, { concept: string; question: string; count: number; passed: number }>();
   const issues = new Map<string, {
     title: string;
     concept: string;
@@ -173,11 +174,21 @@ export function verifiedInstructorRecords(state: DemoState) {
     for (const [phase, attempt] of latest) {
       phases.set(JSON.stringify([session.id, phase]), attempt);
       const evaluation = getEffectiveEvaluation(attempt);
-      if (!evaluation || evaluation.passed === null || isHoldAttempt(attempt)) continue;
+      if (!evaluation) continue;
+      const concept = session.conceptTitleSnapshot ?? concepts.find(({ id }) => id === session.conceptId)?.title ?? session.conceptId;
       // An unidentified rubric is never combined with another session.
-      const grouping = attempt.contractId && attempt.contractVersion != null && attempt.modelName && attempt.policyVersion
-        ? [attempt.contractId, attempt.contractVersion, attempt.modelName, attempt.policyVersion]
+      const grouping = attempt.contractId && attempt.contractVersion != null && attempt.modelName && attempt.policyVersion && attempt.questionId
+        ? [attempt.contractId, attempt.contractVersion, attempt.modelName, attempt.policyVersion, attempt.questionId,
+          (attempt.documentVersions ?? []).map(({ documentId, version, contentHash }) => JSON.stringify([documentId, version, contentHash])).sort()]
         : [session.id];
+      if (phase === "TRANSFER") {
+        const key = JSON.stringify([session.conceptId, ...grouping, evaluation.rubricId, evaluation.rubricVersion]);
+        const group = transferGroups.get(key) ?? { concept, question: attempt.question, count: 0, passed: 0 };
+        group.count++;
+        if (evaluation.passed === true && !isHoldAttempt(attempt)) group.passed++;
+        transferGroups.set(key, group);
+      }
+      if (evaluation.passed === null || isHoldAttempt(attempt)) continue;
       const seenCriteria = new Set<string>();
       for (const item of evaluation.judgments) {
         if (item.verdict !== "MISCONCEPTION" && item.verdict !== "MISSING") continue;
@@ -187,7 +198,7 @@ export function verifiedInstructorRecords(state: DemoState) {
           evaluation.rubricVersion, phase, item.criterionId, item.verdict]);
         const aggregate = issues.get(key) ?? {
           title: item.title,
-          concept: session.conceptTitleSnapshot ?? concepts.find(({ id }) => id === session.conceptId)?.title ?? session.conceptId,
+          concept,
           label: item.verdict === "MISCONCEPTION" ? "오개념" : "빠진 개념",
           phase,
           count: 0,
@@ -197,14 +208,10 @@ export function verifiedInstructorRecords(state: DemoState) {
     }
   }
   const records = [...phases.values()];
-  const transfer = records.filter((attempt) => attempt.phase === "TRANSFER");
   return {
     recordCount: records.length,
     hold: records.filter(isHoldAttempt).length,
-    transferCount: transfer.length,
-    transferPassed: transfer.filter((attempt) =>
-      !isHoldAttempt(attempt) && getEffectiveEvaluation(attempt)?.passed === true,
-    ).length,
+    transferGroups: [...transferGroups.entries()],
     issues: [...issues.entries()].sort((a, b) => b[1].count - a[1].count),
   };
 }
@@ -215,6 +222,9 @@ const instructorPhaseLabels: Partial<Record<Attempt["phase"], string>> = {
 
 function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
   const report = verifiedInstructorRecords(state);
+  const sampleTop = classReport({ ...state, sessions: [] }).top;
+  const reteach = report.issues.find(([, item]) => item.phase === "REVISE")?.[1]
+    ?? report.issues.find(([, item]) => item.phase === "EXPLAIN")?.[1];
   return (
     <div className="instructor-page">
       <header className="page-heading">
@@ -228,13 +238,17 @@ function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
         {!report.recordCount ? <p>아직 실제 평가 기록이 없어요.</p> : (
           <>
             <p>실제 평가 기록 {report.recordCount}건 · 판정 보류 {report.hold}건</p>
-            <p>응용 기준 통과 {report.transferPassed}건 / 응용 평가 기록 {report.transferCount}건</p>
+            <h3>신규 문제 적용 결과</h3>
+            {report.transferGroups.length ? <ul>{report.transferGroups.map(([key, item]) => (
+              <li key={key}><strong>{item.concept}</strong> · 기준 통과 {item.passed}/{item.count}건<p>{item.question}</p></li>
+            ))}</ul> : <p>아직 응용 평가 기록이 없어요.</p>}
             <h3>개념별 오개념과 빠진 설명</h3>
             {report.issues.length ? <ul>{report.issues.slice(0, 12).map(([key, item]) => (
               <li key={key}>{item.concept} · {instructorPhaseLabels[item.phase] ?? item.phase} · {item.label}: {item.title} ({item.count}건)</li>
             ))}</ul> : <p>확정된 오개념이나 누락 항목이 없어요.</p>}
-            <p>{report.issues.some(([, item]) => item.phase === "REVISE")
-              ? "재설명 후에도 남은 항목을 다음 수업에서 짧은 예제로 확인해 보세요."
+            <h3>수업 보강에 활용하기</h3>
+            <p>{reteach
+              ? `‘${reteach.title}’의 원리와 그 원리가 적용되지 않는 경우를 짧은 예제로 비교해 보세요.`
               : "새로운 상황을 제시해 학생이 같은 개념을 적용할 수 있는지 확인해 보세요."}</p>
           </>
         )}
@@ -242,8 +256,9 @@ function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
       <section className="surface v42-stage" aria-label="체험용 예시 데이터">
         <h2>체험용 예시 데이터</h2>
         <p>가상의 평가 예시 {mockClassRecords.length}건입니다. 실제 기록에 포함되지 않아요.</p>
-        <ul>{mockClassRecords.slice(0, 3).map((record) => (
-          <li key={record.id}>{record.summary}</li>
+        <h3>예시 기록에서 반복된 오개념</h3>
+        <ul>{sampleTop.map((item) => (
+          <li key={item.id}>{item.title} ({item.count}건)</li>
         ))}</ul>
       </section>
     </div>

@@ -1,6 +1,7 @@
 import { liveRubricFor } from "../data/liveRubrics";
 import {
   canUseForLiveAnalytics,
+  getAttemptSource,
   getEffectiveEvaluation,
   getRubricScope,
 } from "../features/evaluationSource";
@@ -127,6 +128,13 @@ export function createLearningService(
       if (!session) throw new Error("학습 기록을 찾을 수 없습니다.");
       const step = currentStep(session);
       const mode = getMode();
+      const sources = session.attempts.map(getAttemptSource);
+      if (mode === "mock" && sources.some((source) => source === "live_user" || source === "local_ai_user")) {
+        throw new Error("이 실평가 기록은 보존됩니다. 체험을 하려면 시연 메뉴에서 별도 세션을 시작해 주세요.");
+      }
+      if (mode === "live" && sources.includes("local_ai_user")) {
+        throw new Error("기존 로컬 AI 기록을 보존했어요. 이 개념의 강의자료를 열고 새 Gemini 세션을 시작해 주세요.");
+      }
 
       if (mode === "mock") {
         return mockService.submitAnswer(sessionId, answer, selfScore);
@@ -180,20 +188,29 @@ export function createLearningService(
           const contracts = await listLocalContracts({
             conceptId: session.conceptId,
           });
+          const original = geminiMaterial && step.phase !== "TRANSFER"
+            ? session.attempts.find((attempt) => attempt.phase === "EXPLAIN" && attempt.contractId)
+            : undefined;
           // P0-01: Strictly resolve matching contract (NEVER fall back to contracts[0]!)
           const eligible = geminiMaterial
             ? contracts.filter((contract) =>
                 contract.documentVersions.length > 0 &&
                 contract.documentVersions.every((ref) => ref.documentId === session.materialId) &&
-                (step.phase !== "TRANSFER" ||
-                  contract.questionText.trim() === step.question.trim()))
+                (step.phase !== "TRANSFER" || contract.questionText.trim() === step.question.trim()) &&
+                (!original || (contract.contractId === original.contractId && contract.version === original.contractVersion)))
             : contracts;
-          let matched = resolveMatchingLocalContract(eligible, {
-            conceptId: session.conceptId,
-            phase: step.phase,
-            rubricScope: targetScope,
-            questionId: step.questionId,
-          });
+          let matched = geminiMaterial && step.phase === "EXPLAIN" && !original
+            ? undefined
+            : resolveMatchingLocalContract(eligible, {
+                conceptId: session.conceptId,
+                phase: step.phase,
+                rubricScope: targetScope,
+                questionId: step.questionId,
+              });
+
+          if (original && !matched) {
+            throw new LocalAIError("ORIGINAL_CONTRACT_UNAVAILABLE", "이 설명의 기존 평가 기준을 찾을 수 없어요. 저장된 답변을 확인하거나 새 학습을 시작해 주세요.");
+          }
 
           // v4.0 Stage 2 On-Demand: If this is a PDF-backed concept and no contract exists yet,
           // prepare & ground-verify the contract automatically (sharing any in-flight prefetch)!
@@ -245,7 +262,9 @@ export function createLearningService(
                   "원문 근거 인용 또는 질문 일치를 자동으로 확인하지 못했습니다.";
                 throw new LocalAIError(
                   "CONTRACT_GROUNDING_FAILED",
-                  `PDF 원문 기반 AI 평가 기준 자동 검증을 통과하지 못해 임의 평가를 중단했습니다 (${reason}). 강의자료 상세 화면에서 기준을 검토하거나 자기점검으로 학습해 주세요.`,
+                  geminiMaterial
+                    ? "평가 기준을 원문에서 충분히 확인하기 어려웠어요. 답변은 저장했으니 다시 시도하거나 별도 체험을 시작해 주세요."
+                    : `PDF 원문 기반 AI 평가 기준 자동 검증을 통과하지 못했습니다 (${reason}). 강의자료 상세 화면에서 기준을 검토하거나 자기점검으로 학습해 주세요.`,
                 );
               }
             }
@@ -383,6 +402,7 @@ export function createLearningService(
                 localRes.questionText ?? confirmedContract?.questionText,
               evaluatedQuestionId: confirmedContract?.questionId ?? step.questionId,
               evidenceSnapshotId: localRes.evidenceSnapshotId,
+              documentVersions: confirmedContract?.documentVersions,
               policyVersion: "policy-v3.6",
               retrievalMode: localRes.retrievalMode,
               evaluatedAt: new Date().toISOString(),
@@ -480,6 +500,7 @@ export function createLearningService(
         {
           evaluationSource: "live_user",
           provider: "gemini",
+          modelName: evaluation.modelName,
           policyVersion: "policy-v3.6",
           evaluatedAt: new Date().toISOString(),
         },

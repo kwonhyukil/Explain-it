@@ -110,7 +110,6 @@ export function LearningResult({
   const sourceSummary = getSessionSourceSummary(session);
 
   if (
-    session.materialId &&
     session.attempts.some((attempt) => attempt.provider === "gemini") &&
     import.meta.env.VITE_LEGACY_OLLAMA !== "true"
   ) {
@@ -157,6 +156,9 @@ export function LearningResult({
         </div>
         <section className="surface v42-stage" aria-label="복습할 부분">
           <h2>다음에 복습할 부분</h2>
+          {growth.resolvedMisconceptionItems.length > 0 && (
+            <p>바로잡은 오개념 · {growth.resolvedMisconceptionItems.join(", ")}</p>
+          )}
           {weaknesses.length ? <ul>{weaknesses.map((item) => (
             <li key={item.criterionId}><strong>{item.title}</strong>: {item.reason}</li>
           ))}</ul> : <p>{currentEvaluation && currentEvaluation.passed !== null

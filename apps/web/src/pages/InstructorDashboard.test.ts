@@ -49,7 +49,7 @@ describe("Gemini instructor dashboard", () => {
     const sample = getScenario("misconception").steps[0].sampleAnswer!;
     const session = submit(createSession("misconception"), sample, 90);
     expect(verifiedInstructorRecords({ ...initialState(), sessions: [session] })).toEqual({
-      recordCount: 0, hold: 0, transferCount: 0, transferPassed: 0, issues: [],
+      recordCount: 0, hold: 0, transferGroups: [], issues: [],
     });
   });
 });

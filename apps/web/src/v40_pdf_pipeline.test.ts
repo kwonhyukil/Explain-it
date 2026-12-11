@@ -419,6 +419,15 @@ describe("Explain-It v4.0 PDF Studio Pipeline & User Workspace Isolation", () =>
 
     expect(areAttemptsScoreComparable(baseAttempt, revisedSameV1, "concept-dl-1", "concept-dl-1")).toBe(true);
     expect(areAttemptsScoreComparable(baseAttempt, revisedNewV2, "concept-dl-1", "concept-dl-1")).toBe(false);
+
+    const source = [{ documentId: "doc-1", version: 1, contentHash: "pdf-v1" }];
+    const initialWithSource = { ...baseAttempt, documentVersions: source, questionId: "question-1" };
+    const revisedWithSource = { ...revisedSameV1, documentVersions: source, questionId: "question-1" };
+    expect(areAttemptsScoreComparable(initialWithSource, revisedWithSource, "concept-dl-1", "concept-dl-1")).toBe(true);
+    expect(areAttemptsScoreComparable(initialWithSource, { ...revisedWithSource, questionId: "question-2" }, "concept-dl-1", "concept-dl-1")).toBe(false);
+    expect(areAttemptsScoreComparable(initialWithSource, {
+      ...revisedWithSource, documentVersions: [{ ...source[0], version: 2, contentHash: "pdf-v2" }],
+    }, "concept-dl-1", "concept-dl-1")).toBe(false);
   });
 
   it("P0-04: prepareConceptContract는 AbortSignal 유무가 다른 동시 호출도 단일 요청으로 중복 제거한다", async () => {
