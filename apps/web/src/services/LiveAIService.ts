@@ -9,6 +9,7 @@ export interface LiveEvaluateOptions {
   questionId?: string;
   rubricId?: string;
   rubricScope?: RubricScope;
+  externalProcessingConfirmed?: true;
   /** Optional criterion IDs to emphasize in server-approved REVISE template. */
   revisionFocusCriterionIds?: string[];
 }
@@ -80,6 +81,7 @@ export async function evaluateLive(
     rubric_scope: contract.rubricScope,
     phase: contract.phase,
     answer,
+    external_processing_confirmed: options?.externalProcessingConfirmed === true,
   };
   if (
     contract.phase === "REVISE" &&

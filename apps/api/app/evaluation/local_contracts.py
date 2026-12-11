@@ -770,12 +770,16 @@ async def generate_local_contract_draft(
         and phase == "EXPLAIN" and rubric_scope == "full_explanation"
     )
     paired_instruction = (
-        " Also write a NEW case-based transferQuestion that explicitly names the concept"
-        " and asks the learner to apply it in a different situation."
+        " Write transferQuestion as a short hypothetical case in a setting never illustrated"
+        " in the supplied material or explanation question. Invent different actors and operations."
+        " Do not reuse or merely reword a worked example from the document. Explicitly name the"
+        " concept and ask what the learner would do in the new situation and why."
         " In transferCriteria supply 2 short, independent criteria tied specifically to the new scenario"
-        " and real exact sourceQuote strings from the supplied chunks. Keep criteria, descriptions and"
-        " quotes concise. If you cannot ground the transfer criteria, return an empty transferCriteria array."
+        " with exact sourceQuote strings for the underlying principle from the supplied chunks."
+        " The hypothetical details are not source quotations. Keep criteria, descriptions and quotes"
+        " concise. If you cannot ground the transfer criteria, return an empty transferCriteria array."
     )
+    schema_validation = {"response_model": DraftContractPayload} if isinstance(provider, GeminiProvider) else {}
     parsed, metrics = await provider.chat_json(
         model=model_name,
         system_prompt=DRAFT_SYSTEM_INSTRUCTION + (paired_instruction if include_transfer else ""),
@@ -786,6 +790,7 @@ async def generate_local_contract_draft(
         num_ctx=max(num_ctx, 8192),
         num_predict=max(max_output_tokens, 2048),
         keep_alive=keep_alive,
+        **schema_validation,
     )
 
     try:

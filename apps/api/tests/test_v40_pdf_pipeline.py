@@ -666,6 +666,7 @@ async def test_gemini_can_prepare_independent_transfer_rubric_in_one_call(valid_
 
         async def chat_json(self, **kwargs):
             assert "transferCriteria" in kwargs["json_schema"]["properties"]
+            kwargs.pop("response_model")
             return await self.stub.chat_json(**kwargs)
 
     doc_store = LocalDocumentStore(":memory:")

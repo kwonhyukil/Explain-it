@@ -572,3 +572,29 @@ Final code recheck: live synthetic Atomicity session also completed in 29.9 s wi
 - A real synthetic browser run passed in 13.9 s, with no Ollama calls and zero separate transfer preparation requests. Five logical generation/evaluation calls; six actual HTTP calls including one retry. Another run correctly stopped because its explanation rubric was not verified.
 - Scanned PDFs without extractable text can switch to typed or pasted notes without sending the scanned PDF. Notes are labeled as notes, not a quotation from the scan. No OCR was added.
 - PASS: 109 backend tests, 167 web tests, 4 focused desktop/mobile browser tests, TypeScript checks. No push or merge.
+
+### 2026-12-10 — v4.2 Phase 0 재확인 및 Phase 1 보완 (LIVE BLOCKED)
+
+1. 기존 Phase 1~5 커밋이 있는 `v42_gemini_conversational_learning`에서 이어서 작업했다. PDF 로드맵·기준 준비·답변 평가와 기존 개념 평가가 동일한 Gemini 요청 정책을 사용한다. HTTP 200의 구조 오류는 한 번 보정하고, 전송 재시도를 합쳐 논리적 작업당 최대 3회다.
+2. 주요 변경은 `apps/api/app/providers/gemini.py`, `apps/api/app/main.py`, `apps/api/app/evaluation/`의 로드맵·기준 생성, 웹의 `learningService.ts`와 `LiveAIService.ts`, 관련 테스트다.
+3. 기존 Pydantic 모델, 평가 계약 검증, `PolicyEngine`, PDF 원문 대조, 학습 이력과 출처를 재사용했다. Phase 1의 기존 실모델 검증 이력은 위에 보존했다.
+4. 기존 개념 평가의 별도 Gemini HTTP 구현을 제거했다. 기본 웹 경로의 Ollama 비의존성은 기존 구현을 사용한다. 이번 브라우저 fixture의 체험 경로는 외부 AI 요청 0건이었다.
+5. 근거 기반 설명·교정·응용 흐름과 비교 정책을 유지했다. 구조 보정 뒤에도 근거 및 평가 정책 검증이 적용된다.
+6. 기존 개념 학습에도 세션 단위 전송 확인을 적용했다. 거절하면 제출을 진행하지 않으며 API가 확인 없는 답변을 차단한다. 이번 작업에는 Phase 2 화면 변경이 없다.
+7. PASS: `npm run typecheck`, `npm test` 168건, `npm run build`, `npm run check:contracts` 53건, `npm run check:secrets`, `uv run --project apps/api --offline --frozen pytest -q -p no:cacheprovider --basetemp .qa/pytest-v42-consent apps/api/tests` 115건, 기존 dev 서버 대상 Playwright `test v42 --workers=2` 10건. 6개 너비에서 가로 넘침을 검사했다. 체험 경로 자동 조작은 데스크톱 5.019초, 모바일 4.509초였다. 추적 파일·웹 빌드·기존 HEAD 이력에서 실제 키 값 노출을 검사했다.
+8. pytest 초기 실행은 Windows의 uv 캐시와 시스템 임시 폴더 권한에 막혔다. `UV_NO_CACHE=1`과 작업 영역의 pytest 임시 폴더로 재실행했다. 테스트 대역에 신규 구조 검증 인자와 동의 동작을 반영했다.
+9. BLOCKED: 현재 키가 연결된 프로젝트의 과금 등급·한도 재확인 대기. 이번 변경 후 실제 Gemini 요청은 0건이다. 현재 단계의 전체 실모델 브라우저 흐름·토큰·비용, 전체 Playwright 회귀, 매칭 스크린샷, 사람의 3분 리허설은 NOT RUN이다.
+10. 기준은 로컬 `main`/`origin/main` `91fc4c1`, 작업 시작 HEAD는 `c8ce54b`였다. Phase 1 보완분의 실모델 검증과 CHECKPOINT 01이 남아 있다. 새 커밋·병합·푸시는 없다.
+
+### 2026-12-10 — CHECKPOINT 01 재검증 (실모델 PASS · 사용자 확인 대기)
+
+1. 자체 제작 합성 PDF 업로드 → Gemini 로드맵 → 원문 기반 설명·응용 기준 함께 준비 → 오개념 진단 → 선택 힌트 → 같은 기준으로 재설명 → 별도 기준으로 응용 평가 → 결과 저장을 한 브라우저 세션에서 재검증했다. 새로고침 뒤 결과가 유지됐다.
+2. `local_contracts.py`의 응용 문항 생성 지시를 보완했다. README·BACKLOG·시연 가이드를 검증 결과에 맞췄다. 합성 결과 화면은 `.qa/v42-live-recheck.png`에 저장했다.
+3. 기존 PDF.js 추출, FastAPI 프록시, PDF 실제 인용 검증, 평가 계약, `PolicyEngine`, 브라우저 학습 기록을 사용했다. 테스트용 API는 별도 SQLite 파일을 사용했다.
+4. 최종 브라우저 검사에서 Ollama 요청 0건이었다. 체험 경로의 외부 AI 요청도 기존 Playwright 검사에서 0건이었다.
+5. 최초 설명에는 힌트가 없었고, 교정에서 1단계 힌트를 요청했다. 응용에서는 힌트가 없었고 교재에 없는 온라인 서점 포인트 차감·쿠폰 발급 사례를 적용했다.
+6. 설명·교정·응용은 같은 세션 URL과 입력창에서 진행했다. 별도 UI 개편은 이 체크포인트 범위에 포함하지 않았다.
+7. PASS: 최종 합성 브라우저 경로 20.308초(자동 조작), Gemini HTTP 5건(전부 200), 입력 4,726·출력 1,949·총 토큰 6,675. 별도 `/api/v1/evaluate` 실모델 4종도 정답·오개념·불충분·무관을 예상대로 구별했다. 최종 `uv run --project apps/api --offline --frozen pytest -q -p no:cacheprovider --basetemp .qa/pytest-v42-live-final apps/api/tests` 115건 및 직전 웹 168건·v4.2 Playwright 10건 PASS.
+8. 기본 샌드박스의 외부 연결 실패 후 승인된 네트워크 실행으로 확인했다. 첫 번째 성공 실행에서 교재 사례를 재사용해 응용 생성 지시를 수정한 뒤 새 상황으로 다시 검증했다.
+9. AI Studio에서 현재 키의 마스킹 정보와 일치하는 무료 프로젝트를 확인했다. 표시 한도는 15 RPM, 입력 250K TPM, 500 RPD였다. 별도 청구 원장 대조, 다중 세션 집계, 동일 뷰포트의 기준 화면 비교와 사람의 3분 리허설은 미검증이다.
+10. Phase 1 보완분은 `v42_gemini_conversational_learning`의 `fix(v4.2): enforce Gemini consent and bounded recovery`에 기록한다. 다음은 사용자 확인 후 기존 Phase 2 구현 재검증이다.

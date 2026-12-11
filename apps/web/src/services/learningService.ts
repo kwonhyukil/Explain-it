@@ -101,6 +101,20 @@ export function countConsecutiveLiveRetries(
   return retriesSincePass;
 }
 
+function confirmGeminiAnswerTransfer(sessionId: string, includesMaterial: boolean): boolean {
+  const consentKey = "explain-it-gemini-transfer:" + sessionId;
+  let accepted = false;
+  try { accepted = sessionStorage.getItem(consentKey) === "1"; } catch { /* ask if unavailable */ }
+  if (!accepted) {
+    const notice = includesMaterial
+      ? "이 학습 세션의 답변과 현재 강의자료의 관련 텍스트를 Google Gemini에 전송해요. 개인정보를 빼고 계속할까요?"
+      : "이 학습 세션의 답변을 Google Gemini에 전송해요. 개인정보를 빼고 계속할까요?";
+    if (!window.confirm(notice)) return false;
+    try { sessionStorage.setItem(consentKey, "1"); } catch { /* do not persist */ }
+  }
+  return true;
+}
+
 export function createLearningService(
   getMode: () => AiMode,
   hooks?: LearningServiceHooks,
@@ -133,17 +147,7 @@ export function createLearningService(
         if (!step || !canSubmit(session) || !answer.trim()) {
           throw new Error("현재 답변을 제출할 수 없습니다.");
         }
-        if (geminiMaterial) {
-          const consentKey = "explain-it-gemini-transfer:" + session.id;
-          let accepted = false;
-          try { accepted = sessionStorage.getItem(consentKey) === "1"; } catch { /* ask if unavailable */ }
-          if (!accepted) {
-            if (!window.confirm(
-              "이 학습 세션의 답변과 현재 강의자료의 관련 텍스트를 Google Gemini에 전송해요. 개인정보를 빼고 계속할까요?",
-            )) return session;
-            try { sessionStorage.setItem(consentKey, "1"); } catch { /* do not persist */ }
-          }
-        }
+        if (geminiMaterial && !confirmGeminiAnswerTransfer(session.id, true)) return session;
         const settings = readLocalAiSettings();
         const model = geminiMaterial ? GEMINI_MATERIAL_MODEL : settings.selectedChatModel;
         const consent = geminiMaterial ? true as const : undefined;
@@ -439,6 +443,7 @@ export function createLearningService(
               .map((j) => j.criterionId || j.code)
           : undefined;
 
+      if (!confirmGeminiAnswerTransfer(session.id, false)) return session;
       const evaluation = await evaluateLive(
         session.conceptId,
         step.phase,
@@ -452,6 +457,7 @@ export function createLearningService(
           rubricId: step.rubricId,
           rubricScope: targetScope,
           revisionFocusCriterionIds,
+          externalProcessingConfirmed: true,
         },
       );
 

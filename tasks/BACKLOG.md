@@ -211,6 +211,9 @@
 - [x] Textless scan fallback: continue with learner notes, with accurate source labels and no scan upload.
 - [ ] Optional OCR or multimodal scan reading; not part of the manual notes fallback.
 - [x] Reuse a separately grounded transfer contract from the same Gemini preparation; five planned calls, with bounded fallback or retry when required.
+- [x] Share the three-attempt transport and schema-repair budget across PDF generation, rubric preparation, and both evaluation routes. Verify consent enforcement on both evaluation routes.
+- [x] Reconfirm the Gemini project's billing and quotas and rerun the synthetic browser flow on the revised provider with an application scenario absent from the sample PDF.
+- [ ] Confirm CHECKPOINT 01 before reviewing the existing Phase 2 implementation.
 - [ ] Meter quota/usage across simultaneous sessions and log aggregate token/cost diagnostics without prompts or secrets.
 - [ ] Capture before/after UI at matching viewports and run a timed human rehearsal on the presentation computer.
 - [ ] Extend screenshot, browser-storage, and live response secret audit coverage, and automate timeout/429 recovery through the browser.

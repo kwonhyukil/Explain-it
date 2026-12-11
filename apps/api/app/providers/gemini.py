@@ -7,11 +7,11 @@ import json
 import os
 import re
 import time
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 from fastapi import HTTPException, status
-from pydantic import ValidationError
+from pydantic import BaseModel
 
 from app.providers.base import (
     CANDIDATE_JSON_SCHEMA,
@@ -56,8 +56,9 @@ class GeminiProvider:
         num_predict: int = 1024,
         max_response_bytes: int = 65_536,
         keep_alive: str | None = None,
+        response_model: type[BaseModel] | None = None,
     ) -> tuple[dict[str, Any], ProviderMetrics]:
-        """Generate one structured response; callers retain validation and retry ownership."""
+        """Share one attempt budget across transport retries and schema repair."""
         require_gemini_project_confirmation()
         if not self.api_key or not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
             raise ProviderError("GEMINI_CONFIG", "Gemini key or model is not configured.", 503)
@@ -78,6 +79,7 @@ class GeminiProvider:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         headers = {"x-goog-api-key": self.api_key}
         started = time.perf_counter()
+
         async def request_once(client: httpx.AsyncClient) -> tuple[int, bytes, str]:
             response_headers: dict[str, str] = {}
             code, raw = await read_bounded_stream_response(
@@ -86,8 +88,58 @@ class GeminiProvider:
             )
             return code, raw, response_headers.get("retry-after", "")
 
-        async def bounded_request(client: httpx.AsyncClient) -> tuple[int, bytes]:
+        def reject_status(code: int) -> NoReturn:
+            error_code = {
+                400: "GEMINI_BAD_REQUEST", 401: "GEMINI_AUTH", 403: "GEMINI_FORBIDDEN",
+                404: "GEMINI_MODEL_NOT_FOUND", 429: "GEMINI_RATE_LIMIT",
+            }.get(code, "GEMINI_UPSTREAM")
+            http_status = code if code in (400, 401, 403, 404, 429) else 502
+            raise ProviderError(error_code, f"Gemini rejected the request (HTTP {code}).", http_status)
+
+        def parse_response(raw: bytes) -> tuple[dict[str, Any], ProviderMetrics]:
+            try:
+                data = json.loads(raw)
+                candidate = data["candidates"][0]
+                reason = candidate.get("finishReason")
+                if reason not in (None, "STOP"):
+                    raise ValueError("Incomplete result")
+                parts = candidate["content"]["parts"]
+                content = "".join(p["text"] for p in parts if "text" in p and not p.get("thought"))
+                parsed = json.loads(content)
+                if not isinstance(parsed, dict):
+                    raise ValueError("Expected a JSON object")
+                if response_model is not None:
+                    response_model.model_validate(parsed)
+                usage = data.get("usageMetadata") or {}
+                if not isinstance(usage, dict):
+                    usage = {}
+            except (KeyError, IndexError, AttributeError, TypeError, ValueError):
+                raise ProviderError("GEMINI_INVALID_RESPONSE", "Gemini returned invalid structured data.", 502) from None
+
+            def count(key: str) -> int | None:
+                value = usage.get(key)
+                return value if type(value) is int and value >= 0 else None
+
+            return parsed, ProviderMetrics(
+                provider="gemini",
+                model_name=model,
+                total_duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                prompt_eval_count=count("promptTokenCount"),
+                eval_count=count("candidatesTokenCount"),
+                done_reason=reason,
+            )
+
+        async def bounded_request(client: httpx.AsyncClient) -> tuple[dict[str, Any], ProviderMetrics]:
+            repaired = False
+            repair_pending = False
+            system_parts = body["systemInstruction"]["parts"]
             for attempt in range(3):
+                repairing = repair_pending
+                repair_pending = False
+                if repairing:
+                    system_parts.append({
+                        "text": "The last result failed structural validation. Return one JSON object matching the supplied schema, including all required fields."
+                    })
                 try:
                     code, raw, retry_after = await request_once(client)
                 except httpx.TimeoutException:
@@ -101,6 +153,15 @@ class GeminiProvider:
                 except HTTPException:
                     raise ProviderError("GEMINI_RESPONSE_LIMIT", "Gemini response exceeded the budget.", 502) from None
                 else:
+                    if code == 200:
+                        try:
+                            return parse_response(raw)
+                        except ProviderError:
+                            if repaired or attempt == 2:
+                                raise
+                            repaired = True
+                            repair_pending = True
+                            continue
                     if code == 429:
                         # Only a short, explicit retry window indicates a transient limit.
                         # Never repeatedly probe an exhausted daily quota or an unknown limit.
@@ -110,53 +171,19 @@ class GeminiProvider:
                         if attempt < 2 and retry_after.strip() in {"0", "1", "2", "3", "4", "5"}:
                             await asyncio.sleep(max(0.5 * (2 ** attempt), int(retry_after)))
                             continue
-                        return code, raw
+                        reject_status(code)
                     if code not in (500, 502, 503, 504) or attempt == 2:
-                        return code, raw
+                        reject_status(code)
+                finally:
+                    if repairing:
+                        system_parts.pop()
                 await asyncio.sleep(0.5 * (2 ** attempt))
             raise AssertionError("bounded retry loop exhausted")
 
         if self._http_client is not None:
-            code, raw = await bounded_request(self._http_client)
-        else:
-            async with httpx.AsyncClient(timeout=25.0, follow_redirects=False) as client:
-                code, raw = await bounded_request(client)
-        if code != 200:
-            error_code = {
-                400: "GEMINI_BAD_REQUEST", 401: "GEMINI_AUTH", 403: "GEMINI_FORBIDDEN",
-                404: "GEMINI_MODEL_NOT_FOUND", 429: "GEMINI_RATE_LIMIT",
-            }.get(code, "GEMINI_UPSTREAM")
-            http_status = code if code in (400, 401, 403, 404, 429) else 502
-            raise ProviderError(error_code, f"Gemini rejected the request (HTTP {code}).", http_status)
-        try:
-            data = json.loads(raw)
-            candidate = data["candidates"][0]
-            reason = candidate.get("finishReason")
-            if reason not in (None, "STOP"):
-                raise ValueError("Incomplete result")
-            parts = candidate["content"]["parts"]
-            content = "".join(p["text"] for p in parts if "text" in p and not p.get("thought"))
-            parsed = json.loads(content)
-            if not isinstance(parsed, dict):
-                raise ValueError("Expected a JSON object")
-            usage = data.get("usageMetadata") or {}
-            if not isinstance(usage, dict):
-                usage = {}
-        except (KeyError, IndexError, AttributeError, TypeError, ValueError, UnicodeDecodeError):
-            raise ProviderError("GEMINI_INVALID_RESPONSE", "Gemini returned invalid structured data.", 502) from None
-
-        def count(key: str) -> int | None:
-            value = usage.get(key)
-            return value if type(value) is int and value >= 0 else None
-
-        return parsed, ProviderMetrics(
-            provider="gemini",
-            model_name=model,
-            total_duration_ms=round((time.perf_counter() - started) * 1000, 2),
-            prompt_eval_count=count("promptTokenCount"),
-            eval_count=count("candidatesTokenCount"),
-            done_reason=reason,
-        )
+            return await bounded_request(self._http_client)
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=False) as client:
+            return await bounded_request(client)
 
     async def extract_candidate(
         self, request: CandidateExtractionRequest,
@@ -178,9 +205,8 @@ class GeminiProvider:
             num_ctx=request.num_ctx,
             num_predict=request.max_output_tokens,
             max_response_bytes=request.max_response_bytes,
+            response_model=CandidatePayload,
         )
-        try:
-            candidate = CandidatePayload.model_validate(parsed)
-        except ValidationError:
-            raise ProviderError("GEMINI_INVALID_CANDIDATE", "Gemini candidate failed schema validation.", 502) from None
-        return ProviderExtractionResult(candidate=candidate, metrics=metrics)
+        return ProviderExtractionResult(
+            candidate=CandidatePayload.model_validate(parsed), metrics=metrics,
+        )

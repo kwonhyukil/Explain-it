@@ -1,9 +1,11 @@
 """Offline tests for structured Gemini requests; all transport is in-memory."""
 import asyncio
+import json
 
 import httpx
 import pytest
 from fastapi import HTTPException
+from pydantic import BaseModel
 
 from app.providers.base import ProviderError
 from app.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiProvider
@@ -113,6 +115,44 @@ def test_transient_upstream_errors_stop_after_three_attempts(monkeypatch):
         generate(handler)
     assert error.value.code == "GEMINI_UPSTREAM"
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize(("statuses", "success"), [
+    ([200, 200], True),
+    ([200, 200], False),
+    ([503, 200, 200], True),
+    ([503, 503, 200], False),
+    ([200, 503, 200], True),
+])
+def test_invalid_structured_response_shares_the_transport_retry_budget(monkeypatch, statuses, success):
+    class Result(BaseModel):
+        complete: bool
+
+    monkeypatch.setenv("GEMINI_PROJECT_CONFIRMED", "true")
+    attempts = []
+
+    def handler(request):
+        index = len(attempts)
+        attempts.append(json.loads(request.content)["systemInstruction"]["parts"])
+        content = '{"complete":true}' if success and index == len(statuses) - 1 else '{}'
+        return httpx.Response(statuses[index], json={
+            "candidates": [{"content": {"parts": [{"text": content}]}}],
+        })
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await GeminiProvider("fake-key", client).chat_json(
+                model=DEFAULT_GEMINI_MODEL, system_prompt="Return JSON", user_payload={},
+                json_schema={"type": "object"}, response_model=Result,
+            )
+
+    if success:
+        assert asyncio.run(run())[0] == {"complete": True}
+    else:
+        with pytest.raises(ProviderError, match="invalid structured data"):
+            asyncio.run(run())
+    assert len(attempts) == len(statuses)
+    assert sum(len(parts) == 2 for parts in attempts) == (0 if statuses[:2] == [503, 503] else 1)
 
 
 @pytest.mark.parametrize(("detail", "expected", "count"), [

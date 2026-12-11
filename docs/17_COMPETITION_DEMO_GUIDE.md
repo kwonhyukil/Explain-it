@@ -105,6 +105,8 @@ Explain-It v4.1은 로컬 AI 서버가 켜져 있으면 최초 접속 시 자동
 
 ### 경로 A: 실제 Gemini
 
+리허설 전에 현재 백엔드 키가 연결된 프로젝트의 과금 등급과 한도를 Google AI Studio에서 확인합니다. 합성 PDF와 테스트 답변을 사용합니다.
+
 1. 홈에서 자체 제작 PDF를 선택하고 외부 처리 안내에 동의합니다.
 2. 로드맵에서 개념 하나를 열고, 일부 오개념을 포함한 첫 설명을 제출합니다.
 3. 필요할 때만 힌트를 열고 같은 기준으로 재설명합니다.
@@ -119,4 +121,6 @@ Explain-It v4.1은 로컬 AI 서버가 켜져 있으면 최초 접속 시 자동
 
 Tested with automated clicks: 4.983 seconds on desktop and 4.869 seconds on mobile. No browser API requests or external requests. If the generated Gemini rubric cannot be grounded in the PDF, keep the hold result and use this explicitly labeled demo route.
 
-Final code recheck: live synthetic Atomicity session also completed in 29.9 s with zero Ollama status requests, one composer, an available evidence disclosure, verified separate transfer rubric, and three result cards. The three evaluation responses reported 3,569 input tokens and 815 output tokens in total; this excludes roadmap/contract generation and any upstream retries.
+후속 합성 PDF 시연에서는 설명 기준과 응용 기준을 한 번에 준비했습니다. 브라우저 자동 조작 기준 13.9초, 논리적 작업 5개, HTTP 요청 6건(재시도 1건), Ollama 호출 0건이었습니다. 각 기준이 PDF 근거 검증을 통과한 경우에만 평가를 이어갑니다. 결과는 해당 실행의 실측입니다.
+
+최신 합성 PDF 재검증은 브라우저 자동 조작 기준 **20.308초**, Gemini 요청 5건(모두 HTTP 200), Ollama 요청 0건이었습니다. 응용에서는 교재에 없던 온라인 서점 포인트 차감·쿠폰 발급 사례를 사용했습니다. 입력 4,726개와 출력 1,949개 토큰을 기록했습니다. 무료 등급에서 실행했으며 별도 청구 원장은 확인하지 않았습니다.

@@ -307,6 +307,7 @@ async def generate_material_blueprint(
     effective_num_ctx = max(num_ctx, 8192)
     effective_num_predict = max(max_output_tokens, 2048)
 
+    schema_validation = {"response_model": _RawBlueprintPayload} if isinstance(provider, GeminiProvider) else {}
     parsed, metrics = await provider.chat_json(
         model=model_name,
         system_prompt=BLUEPRINT_SYSTEM_INSTRUCTION,
@@ -318,6 +319,7 @@ async def generate_material_blueprint(
         num_ctx=effective_num_ctx,
         num_predict=effective_num_predict,
         keep_alive=keep_alive,
+        **schema_validation,
     )
 
     try:
