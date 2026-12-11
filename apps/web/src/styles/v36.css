@@ -2121,3 +2121,32 @@ summary:focus-visible {
     font-size: 13px;
   }
 }
+
+.v42-mobile-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.v36-focus-main:has(> .v42-conversation) { padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.v42-conversation {
+  margin: 0 auto; max-width: 760px; min-width: 0;
+  height: max(390px, calc(100dvh - 24px - env(safe-area-inset-bottom, 0px)));
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px;
+}
+.v42-conversation-head { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; align-items: center; padding: 12px 16px; }
+.v42-conversation-head h1 { font-size: clamp(1.15rem, 3vw, 1.75rem); margin: 4px 0; overflow-wrap: anywhere; }
+.v42-criteria { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.v42-criteria progress { width: min(180px, 100%); }
+.v42-timeline, .v42-turn { display: grid; gap: 10px; min-width: 0; }
+.v42-timeline { min-height: 0; overflow-y: auto; align-content: start; padding: 2px; }
+.v42-chat-ai, .v42-chat-user { width: fit-content; max-width: min(100%, 640px); min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; padding: 12px 15px; border-radius: 14px; }
+.v42-chat-user { justify-self: end; background: color-mix(in srgb, var(--text, #132444) 10%, var(--surface, #fff)); }
+.v42-chat-ai p, .v42-chat-user p { margin: 4px 0 0; }
+.v42-composer { display: grid; gap: 8px; padding: 12px 16px; }
+.v42-composer textarea { width: 100%; min-width: 0; max-height: 34dvh; resize: vertical; padding: 9px; border: 1px solid var(--border, #cbd5e1); border-radius: 8px; background: var(--surface, #fff); color: inherit; font: inherit; }
+
+.v42-stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.v42-stage { min-width: 0; padding: 18px; overflow-wrap: anywhere; }
+.v42-stage blockquote { margin: 10px 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--border, #cbd5e1); white-space: pre-wrap; }
+@media (max-width: 767px) { .v42-stage-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  .v4-home-hero-actions { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+  .v4-home-hero-actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}

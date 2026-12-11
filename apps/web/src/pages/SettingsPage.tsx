@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useAppContext } from "../appContext";
 import { Icon, type IconName } from "../components/Icon";
 import { Badge, Button, Heading } from "../components/UiPrimitives";
@@ -21,7 +21,7 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; icon: IconName }[] = [
 ];
 
 export default function SettingsPage() {
-  const { aiMode } = useAppContext();
+  const { aiMode, setAiMode } = useAppContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab");
   const initialTab: SettingsTab =
@@ -44,6 +44,28 @@ export default function SettingsPage() {
     setTab(next);
     setSearchParams(next === "general" ? {} : { tab: next }, { replace: true });
   };
+
+  if (import.meta.env.VITE_LEGACY_OLLAMA !== "true") {
+    return (
+      <div className="v36-page-stack">
+        <Heading title="설정" detail="학습 모드와 화면 표시를 조절해요." />
+        <AccessibilitySettings />
+        <section className="surface v36-card" aria-label="학습 모드">
+          <h2>학습 모드</h2>
+          <p>현재 {aiMode === "mock" ? "체험 모드" : "Gemini 학습"}</p>
+          <p>실제 학습은 전송 확인 후 Google Gemini를 사용해요. 체험 기록은 실제 평가와 분리해요.</p>
+          <Button onClick={() => setAiMode(aiMode === "mock" ? "live" : "mock")}>
+            {aiMode === "mock" ? "Gemini 학습으로 전환" : "체험 모드로 전환"}
+          </Button>
+        </section>
+        <section className="surface v36-card">
+          <h2>교수자 분석</h2>
+          <p>학습 결과와 보강할 개념을 살펴보세요.</p>
+          <Link className="btn btn-secondary" to="/instructor">교수자 분석 열기</Link>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="v36-page-stack">

@@ -1,6 +1,7 @@
 import { liveRubricFor } from "../data/liveRubrics";
 import {
   canUseForLiveAnalytics,
+  getAttemptSource,
   getEffectiveEvaluation,
   getRubricScope,
 } from "../features/evaluationSource";
@@ -21,6 +22,7 @@ import type {
 import { evaluateLive } from "./LiveAIService";
 import {
   evaluateWithLocalAI,
+  GEMINI_MATERIAL_MODEL,
   getRunEvents,
   isDocumentPendingServerDelete,
   listLocalContracts,
@@ -100,6 +102,20 @@ export function countConsecutiveLiveRetries(
   return retriesSincePass;
 }
 
+function confirmGeminiAnswerTransfer(sessionId: string, includesMaterial: boolean): boolean {
+  const consentKey = "explain-it-gemini-transfer:" + sessionId;
+  let accepted = false;
+  try { accepted = sessionStorage.getItem(consentKey) === "1"; } catch { /* ask if unavailable */ }
+  if (!accepted) {
+    const notice = includesMaterial
+      ? "이 학습 세션의 답변과 현재 강의자료의 관련 텍스트를 Google Gemini에 전송해요. 개인정보를 빼고 계속할까요?"
+      : "이 학습 세션의 답변을 Google Gemini에 전송해요. 개인정보를 빼고 계속할까요?";
+    if (!window.confirm(notice)) return false;
+    try { sessionStorage.setItem(consentKey, "1"); } catch { /* do not persist */ }
+  }
+  return true;
+}
+
 export function createLearningService(
   getMode: () => AiMode,
   hooks?: LearningServiceHooks,
@@ -112,6 +128,13 @@ export function createLearningService(
       if (!session) throw new Error("학습 기록을 찾을 수 없습니다.");
       const step = currentStep(session);
       const mode = getMode();
+      const sources = session.attempts.map(getAttemptSource);
+      if (mode === "mock" && sources.some((source) => source === "live_user" || source === "local_ai_user")) {
+        throw new Error("이 실평가 기록은 보존됩니다. 체험을 하려면 시연 메뉴에서 별도 세션을 시작해 주세요.");
+      }
+      if (mode === "live" && sources.includes("local_ai_user")) {
+        throw new Error("기존 로컬 AI 기록을 보존했어요. 이 개념의 강의자료를 열고 새 Gemini 세션을 시작해 주세요.");
+      }
 
       if (mode === "mock") {
         return mockService.submitAnswer(sessionId, answer, selfScore);
@@ -127,11 +150,17 @@ export function createLearningService(
 
       // Local AI (Ollama) path: supports DB 4 static concepts AND confirmed user-material contracts!
       // NEVER falls back to Gemini on failure!
-      if (mode === "local_ai") {
+      const geminiMaterial = mode === "live" && Boolean(session.materialId);
+      if (mode === "local_ai" || geminiMaterial) {
         if (!step || !canSubmit(session) || !answer.trim()) {
           throw new Error("현재 답변을 제출할 수 없습니다.");
         }
+        if (geminiMaterial && !confirmGeminiAnswerTransfer(session.id, true)) return session;
         const settings = readLocalAiSettings();
+        const model = geminiMaterial ? GEMINI_MATERIAL_MODEL : settings.selectedChatModel;
+        const consent = geminiMaterial ? true as const : undefined;
+        const source = geminiMaterial ? "live_user" as const : "local_ai_user" as const;
+        const provider = geminiMaterial ? "gemini" as const : "ollama" as const;
         const previousAttempt =
           step.phase === "REVISE" ? session.attempts.at(-1) : undefined;
         const previousEval = previousAttempt
@@ -159,17 +188,33 @@ export function createLearningService(
           const contracts = await listLocalContracts({
             conceptId: session.conceptId,
           });
+          const original = geminiMaterial && step.phase !== "TRANSFER"
+            ? session.attempts.find((attempt) => attempt.phase === "EXPLAIN" && attempt.contractId)
+            : undefined;
           // P0-01: Strictly resolve matching contract (NEVER fall back to contracts[0]!)
-          let matched = resolveMatchingLocalContract(contracts, {
-            conceptId: session.conceptId,
-            phase: step.phase,
-            rubricScope: targetScope,
-            questionId: step.questionId,
-          });
+          const eligible = geminiMaterial
+            ? contracts.filter((contract) =>
+                contract.documentVersions.length > 0 &&
+                contract.documentVersions.every((ref) => ref.documentId === session.materialId) &&
+                (step.phase !== "TRANSFER" || contract.questionText.trim() === step.question.trim()) &&
+                (!original || (contract.contractId === original.contractId && contract.version === original.contractVersion)))
+            : contracts;
+          let matched = geminiMaterial && step.phase === "EXPLAIN" && !original
+            ? undefined
+            : resolveMatchingLocalContract(eligible, {
+                conceptId: session.conceptId,
+                phase: step.phase,
+                rubricScope: targetScope,
+                questionId: step.questionId,
+              });
+
+          if (original && !matched) {
+            throw new LocalAIError("ORIGINAL_CONTRACT_UNAVAILABLE", "이 설명의 기존 평가 기준을 찾을 수 없어요. 저장된 답변을 확인하거나 새 학습을 시작해 주세요.");
+          }
 
           // v4.0 Stage 2 On-Demand: If this is a PDF-backed concept and no contract exists yet,
           // prepare & ground-verify the contract automatically (sharing any in-flight prefetch)!
-          if (!matched && settings.selectedChatModel.trim()) {
+          if (!matched && model.trim()) {
             const ws = readWorkspaceState();
             const conceptObj = resolveConcept(session.conceptId, ws, {
               title: session.conceptTitleSnapshot,
@@ -178,7 +223,7 @@ export function createLearningService(
             });
             const docIds = [
               ...(session.materialId ? [session.materialId] : []),
-              ...(conceptObj.linkedMaterialIds ?? []),
+              ...(geminiMaterial ? [] : (conceptObj.linkedMaterialIds ?? [])),
             ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
 
             if (docIds.length > 0 && (session.subjectId || conceptObj.subjectId)) {
@@ -192,15 +237,18 @@ export function createLearningService(
                 );
               }
               const prepRes = await prepareConceptContractWithAutoIndex({
-                modelName: settings.selectedChatModel,
-                embeddingModel: settings.selectedEmbedModel || undefined,
+                modelName: model,
+                geminiConsent: consent,
+                embeddingModel: geminiMaterial ? undefined : settings.selectedEmbedModel || undefined,
                 conceptId: session.conceptId,
                 conceptTitle: conceptObj.title,
                 subjectId: session.subjectId ?? conceptObj.subjectId ?? "db",
                 documentIds: docIds,
                 learningGoal: conceptObj.learningGoal ?? conceptObj.description,
                 explainQuestion:
-                  session.customQuestionText ?? conceptObj.explainQuestion ?? step.question,
+                  step.phase === "TRANSFER"
+                    ? session.customTransferQuestionText ?? conceptObj.transferQuestion ?? step.question
+                    : session.customQuestionText ?? conceptObj.explainQuestion ?? step.question,
                 sourcePages: conceptObj.sourcePages,
                 phase: step.phase === "REVISE" ? "EXPLAIN" : step.phase,
                 rubricScope: targetScope,
@@ -214,7 +262,9 @@ export function createLearningService(
                   "원문 근거 인용 또는 질문 일치를 자동으로 확인하지 못했습니다.";
                 throw new LocalAIError(
                   "CONTRACT_GROUNDING_FAILED",
-                  `PDF 원문 기반 AI 평가 기준 자동 검증을 통과하지 못해 임의 평가를 중단했습니다 (${reason}). 강의자료 상세 화면에서 기준을 검토하거나 자기점검으로 학습해 주세요.`,
+                  geminiMaterial
+                    ? "평가 기준을 원문에서 충분히 확인하기 어려웠어요. 답변은 저장했으니 다시 시도하거나 별도 체험을 시작해 주세요."
+                    : `PDF 원문 기반 AI 평가 기준 자동 검증을 통과하지 못했습니다 (${reason}). 강의자료 상세 화면에서 기준을 검토하거나 자기점검으로 학습해 주세요.`,
                 );
               }
             }
@@ -253,9 +303,9 @@ export function createLearningService(
           session.conceptId,
           targetScope,
           {
-            evaluationSource: "local_ai_user",
-            provider: "ollama",
-            modelName: settings.selectedChatModel || undefined,
+            evaluationSource: source,
+            provider,
+            modelName: model || undefined,
             contractId: expectedContractId,
             contractVersion: expectedContractVersion,
           },
@@ -292,9 +342,10 @@ export function createLearningService(
             answer,
             selfScore,
             attemptCount: priorRetries + 1,
-            modelName: settings.selectedChatModel,
-            embeddingModel: settings.selectedEmbedModel || undefined,
-            useReranker: settings.useReranker,
+            modelName: model,
+            geminiConsent: consent,
+            embeddingModel: geminiMaterial ? undefined : settings.selectedEmbedModel || undefined,
+            useReranker: !geminiMaterial && settings.useReranker,
             numCtx: settings.numCtx,
             maxOutputTokens: settings.maxOutputTokens,
             confirmedContract,
@@ -324,14 +375,24 @@ export function createLearningService(
             throw new Error("학습 상태가 변경되었습니다. 다시 확인해 주세요.");
           }
 
+          const activeSession = latest.sessions[index];
+          const proposedTransfer = geminiMaterial && step.phase === "EXPLAIN"
+            ? confirmedContract?.transferQuestion?.trim()
+            : undefined;
+          const conceptLabel = activeSession.conceptTitleSnapshot?.trim();
+          const verifiedTransfer = proposedTransfer && conceptLabel &&
+            !proposedTransfer.toLocaleLowerCase().includes(conceptLabel.toLocaleLowerCase())
+            ? "[" + conceptLabel + "] " + proposedTransfer : proposedTransfer;
           const next = submit(
-            latest.sessions[index],
+            verifiedTransfer && !activeSession.customTransferQuestionText
+              ? { ...activeSession, customTransferQuestionText: verifiedTransfer }
+              : activeSession,
             answer,
             selfScore,
             localRes.evaluation,
             {
-              evaluationSource: "local_ai_user",
-              provider: "ollama",
+              evaluationSource: source,
+              provider,
               modelName: localRes.modelName,
               modelDigest: localRes.modelDigest,
               contractId: localRes.contractId,
@@ -341,6 +402,7 @@ export function createLearningService(
                 localRes.questionText ?? confirmedContract?.questionText,
               evaluatedQuestionId: confirmedContract?.questionId ?? step.questionId,
               evidenceSnapshotId: localRes.evidenceSnapshotId,
+              documentVersions: confirmedContract?.documentVersions,
               policyVersion: "policy-v3.6",
               retrievalMode: localRes.retrievalMode,
               evaluatedAt: new Date().toISOString(),
@@ -401,6 +463,7 @@ export function createLearningService(
               .map((j) => j.criterionId || j.code)
           : undefined;
 
+      if (!confirmGeminiAnswerTransfer(session.id, false)) return session;
       const evaluation = await evaluateLive(
         session.conceptId,
         step.phase,
@@ -414,6 +477,7 @@ export function createLearningService(
           rubricId: step.rubricId,
           rubricScope: targetScope,
           revisionFocusCriterionIds,
+          externalProcessingConfirmed: true,
         },
       );
 
@@ -436,6 +500,7 @@ export function createLearningService(
         {
           evaluationSource: "live_user",
           provider: "gemini",
+          modelName: evaluation.modelName,
           policyVersion: "policy-v3.6",
           evaluatedAt: new Date().toISOString(),
         },

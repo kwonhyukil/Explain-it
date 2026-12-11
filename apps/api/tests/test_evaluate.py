@@ -33,6 +33,38 @@ from app.security import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _allow_gemini_in_mock_tests(monkeypatch):
+    monkeypatch.setenv("GEMINI_PROJECT_CONFIRMED", "true")
+
+
+def test_unconfirmed_project_never_calls_gemini(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_PROJECT_CONFIRMED", raising=False)
+    contract = contract_registry.bundle.contracts[0]
+    payload = _contract_payload(contract.conceptId, contract.questionId, contract.phase)
+
+    def fail_if_called(_request):
+        pytest.fail("An unconfirmed project must not send an upstream request")
+
+    app.state.http_client = _install_mock_transport(fail_if_called)
+    response = client.post("/api/v1/evaluate", json=payload)
+    assert response.status_code == 503
+    assert "billing and quota" in response.json()["detail"]
+
+
+def test_unconfirmed_answer_transfer_never_calls_gemini(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    payload = _contract_payload("acid", "acid-quick-Q1", "EXPLAIN")
+    payload.pop("external_processing_confirmed")
+
+    def fail_if_called(_request):
+        pytest.fail("An answer without consent must not be sent upstream")
+
+    _install_mock_transport(fail_if_called)
+    assert client.post("/api/v1/evaluate", json=payload).status_code == 403
+
+
 def _contract_payload(
     concept_id: str,
     question_id: str,
@@ -54,6 +86,7 @@ def _contract_payload(
         "rubric_scope": contract.rubricScope,
         "phase": contract.phase,
         "answer": answer,
+        "external_processing_confirmed": True,
     }
 
 
@@ -290,7 +323,7 @@ def test_upstream_429_returns_api_429_without_blind_retry(client, monkeypatch):
 
 
 @pytest.mark.parametrize("upstream_status", [500, 502, 503])
-def test_upstream_5xx_returns_api_502_without_blind_retry(
+def test_upstream_5xx_retries_at_most_twice_before_returning_502(
     client, monkeypatch, upstream_status
 ):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -307,7 +340,7 @@ def test_upstream_5xx_returns_api_502_without_blind_retry(
         json=_contract_payload("acid", "acid-quick-Q1", "EXPLAIN"),
     )
     assert resp.status_code == 502
-    assert calls == 1
+    assert calls == 3
 
 
 @pytest.mark.parametrize(
@@ -317,7 +350,7 @@ def test_upstream_5xx_returns_api_502_without_blind_retry(
         lambda req: httpx.ConnectError("connection refused", request=req),
     ],
 )
-def test_upstream_network_errors_return_api_502(client, monkeypatch, exc_factory):
+def test_upstream_network_errors_return_sanitized_status(client, monkeypatch, exc_factory):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
     def _handler(req: httpx.Request) -> httpx.Response:
@@ -328,7 +361,7 @@ def test_upstream_network_errors_return_api_502(client, monkeypatch, exc_factory
         "/api/v1/evaluate",
         json=_contract_payload("acid", "acid-quick-Q1", "EXPLAIN"),
     )
-    assert resp.status_code == 502
+    assert resp.status_code == (504 if isinstance(exc_factory(None), httpx.TimeoutException) else 502)
 
 
 @pytest.mark.parametrize(

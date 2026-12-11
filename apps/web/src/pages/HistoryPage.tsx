@@ -245,7 +245,7 @@ export default function HistoryPage() {
             customQuestionText: targetConcept.explainQuestion,
             customTransferQuestionText: targetConcept.transferQuestion,
             sessionEvaluationMode:
-              aiMode === "local_ai" ? "live_ai" : "self_check",
+              aiMode !== "mock" ? "live_ai" : "self_check",
           },
     );
   };
@@ -276,7 +276,7 @@ export default function HistoryPage() {
             customQuestionText: targetConcept.explainQuestion,
             customTransferQuestionText: targetConcept.transferQuestion,
             sessionEvaluationMode:
-              aiMode === "local_ai" ? "live_ai" : "self_check",
+              aiMode !== "mock" ? "live_ai" : "self_check",
           },
     );
   };

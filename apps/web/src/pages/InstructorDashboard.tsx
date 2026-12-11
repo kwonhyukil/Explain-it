@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { concepts } from "../data/catalog";
 import { mockClassRecords, type ClassRecord } from "../data/mockClassRecords";
 import { rubrics, allCriteriaList } from "../data/rubrics";
@@ -7,9 +8,10 @@ import {
   getEffectiveEvaluation,
   getEvaluationScorePercent,
   isHoldAttempt,
+  isIndependentAttempt,
   isUngradedAttempt,
 } from "../features/evaluationSource";
-import type { DemoState } from "../types";
+import type { Attempt, DemoState } from "../types";
 import { classifyMetacognitiveGap } from "../services/PolicyEngine";
 
 export type InstructorRecordSource = "synthetic" | "live_user" | "mock_sample";
@@ -152,7 +154,137 @@ export function classReport(state: DemoState) {
   };
 }
 
+export function verifiedInstructorRecords(state: DemoState, selectedConceptId = "") {
+  const availableConcepts = new Map<string, string>();
+  const phases = new Map<string, Attempt>();
+  const transferGroups = new Map<string, { concept: string; question: string; count: number; passed: number }>();
+  const issues = new Map<string, {
+    title: string;
+    concept: string;
+    label: string;
+    phase: Attempt["phase"];
+    count: number;
+  }>();
+  for (const session of state.sessions) {
+    if (session.origin === "sample") continue;
+    const latest = new Map<Attempt["phase"], Attempt>();
+    for (const attempt of session.attempts) {
+      if (attempt.provider === "gemini" && canUseForLiveAnalytics(attempt) && isIndependentAttempt(attempt)) {
+        latest.set(attempt.phase, attempt);
+      }
+    }
+    if (latest.size === 0) continue;
+    const concept = session.conceptTitleSnapshot ?? concepts.find(({ id }) => id === session.conceptId)?.title ?? session.conceptId;
+    availableConcepts.set(session.conceptId, concept);
+    if (selectedConceptId && session.conceptId !== selectedConceptId) continue;
+    for (const [phase, attempt] of latest) {
+      phases.set(JSON.stringify([session.id, phase]), attempt);
+      const evaluation = getEffectiveEvaluation(attempt);
+      if (!evaluation) continue;
+      // An unidentified rubric is never combined with another session.
+      const grouping = attempt.contractId && attempt.contractVersion != null && attempt.modelName && attempt.policyVersion && attempt.questionId
+        ? [attempt.contractId, attempt.contractVersion, attempt.modelName, attempt.policyVersion, attempt.questionId,
+          (attempt.documentVersions ?? []).map(({ documentId, version, contentHash }) => JSON.stringify([documentId, version, contentHash])).sort()]
+        : [session.id];
+      if (phase === "TRANSFER") {
+        const key = JSON.stringify([session.conceptId, ...grouping, evaluation.rubricId, evaluation.rubricVersion]);
+        const group = transferGroups.get(key) ?? { concept, question: attempt.question, count: 0, passed: 0 };
+        group.count++;
+        if (evaluation.passed === true && !isHoldAttempt(attempt)) group.passed++;
+        transferGroups.set(key, group);
+      }
+      if (evaluation.passed === null || isHoldAttempt(attempt)) continue;
+      const seenCriteria = new Set<string>();
+      for (const item of evaluation.judgments) {
+        if (item.verdict !== "MISCONCEPTION" && item.verdict !== "MISSING") continue;
+        if (seenCriteria.has(item.criterionId)) continue;
+        seenCriteria.add(item.criterionId);
+        const key = JSON.stringify([session.conceptId, ...grouping, evaluation.rubricId,
+          evaluation.rubricVersion, phase, item.criterionId, item.verdict]);
+        const aggregate = issues.get(key) ?? {
+          title: item.title,
+          concept,
+          label: item.verdict === "MISCONCEPTION" ? "오개념" : "빠진 개념",
+          phase,
+          count: 0,
+        };
+        issues.set(key, { ...aggregate, count: aggregate.count + 1 });
+      }
+    }
+  }
+  const records = [...phases.values()];
+  return {
+    availableConcepts: [...availableConcepts.entries()].sort((a, b) => a[1].localeCompare(b[1], "ko")),
+    recordCount: records.length,
+    hold: records.filter(isHoldAttempt).length,
+    transferGroups: [...transferGroups.entries()],
+    issues: [...issues.entries()].sort((a, b) => b[1].count - a[1].count),
+  };
+}
+
+const instructorPhaseLabels: Partial<Record<Attempt["phase"], string>> = {
+  EXPLAIN: "첫 설명", REVISE: "재설명 후", TRANSFER: "응용",
+};
+
+function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
+  const [selectedConcept, setSelectedConcept] = useState("");
+  const report = verifiedInstructorRecords(state, selectedConcept);
+  const sampleTop = classReport({ ...state, sessions: [] }).top;
+  const reteach = report.issues.find(([, item]) => item.phase === "REVISE")?.[1]
+    ?? report.issues.find(([, item]) => item.phase === "EXPLAIN")?.[1];
+  return (
+    <div className="instructor-page">
+      <header className="page-heading">
+        <span className="eyebrow">교수자 보기</span>
+        <h1>교수자 리포트</h1>
+        <p>현재 브라우저에 저장된 설명 기록입니다. 실제 학급 통계가 아닙니다.</p>
+      </header>
+      <section className="surface v42-stage" aria-label="실제 Gemini 평가 기록">
+        <h2>실제 Gemini 평가 기록</h2>
+        <p>체험 예시 답안과 미평가 입력은 제외합니다. 반복 설명은 세션과 단계별 최신 평가만 집계합니다.</p>
+        {report.availableConcepts.length > 0 && (
+          <label className="ws-field">
+            <span>개념별 기록 보기</span>
+            <select value={selectedConcept} onChange={(event) => setSelectedConcept(event.target.value)}>
+              <option value="">모든 개념</option>
+              {report.availableConcepts.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+            </select>
+          </label>
+        )}
+        {!report.recordCount ? <p>아직 실제 평가 기록이 없어요.</p> : (
+          <>
+            <p>실제 평가 기록 {report.recordCount}건 · 판정 보류 {report.hold}건</p>
+            <h3>신규 문제 적용 결과</h3>
+            {report.transferGroups.length ? <ul>{report.transferGroups.map(([key, item]) => (
+              <li key={key}><strong>{item.concept}</strong> · 기준 통과 {item.passed}/{item.count}건<p>{item.question}</p></li>
+            ))}</ul> : <p>아직 응용 평가 기록이 없어요.</p>}
+            <h3>개념별 오개념과 빠진 설명</h3>
+            {report.issues.length ? <ul>{report.issues.slice(0, 12).map(([key, item]) => (
+              <li key={key}>{item.concept} · {instructorPhaseLabels[item.phase] ?? item.phase} · {item.label}: {item.title} ({item.count}건)</li>
+            ))}</ul> : <p>확정된 오개념이나 누락 항목이 없어요.</p>}
+            <h3>수업 보강에 활용하기</h3>
+            <p>{reteach
+              ? `‘${reteach.title}’의 원리와 그 원리가 적용되지 않는 경우를 짧은 예제로 비교해 보세요.`
+              : "새로운 상황을 제시해 학생이 같은 개념을 적용할 수 있는지 확인해 보세요."}</p>
+          </>
+        )}
+      </section>
+      <section className="surface v42-stage" aria-label="체험용 예시 데이터">
+        <h2>체험용 예시 데이터</h2>
+        <p>가상의 평가 예시 {mockClassRecords.length}건입니다. 실제 기록에 포함되지 않아요.</p>
+        <h3>예시 기록에서 반복된 오개념</h3>
+        <ul>{sampleTop.map((item) => (
+          <li key={item.id}>{item.title} ({item.count}건)</li>
+        ))}</ul>
+      </section>
+    </div>
+  );
+}
+
 export default function InstructorDashboard({ state }: { state: DemoState }) {
+  if (import.meta.env.VITE_LEGACY_OLLAMA !== "true") {
+    return <VerifiedInstructorDashboard state={state} />;
+  }
   const report = classReport(state);
   const top = report.top[0];
   return (

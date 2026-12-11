@@ -266,6 +266,12 @@ export function areAttemptsScoreComparable(
     if ((before.contractVersion ?? 0) !== (after.contractVersion ?? 0)) {
       return false;
     }
+    if (before.documentVersions || after.documentVersions) {
+      const versionKeys = (attempt: Attempt) => (attempt.documentVersions ?? [])
+        .map(({ documentId, version, contentHash }) => JSON.stringify([documentId, version, contentHash])).sort();
+      if (!before.questionId || before.questionId !== after.questionId ||
+          JSON.stringify(versionKeys(before)) !== JSON.stringify(versionKeys(after))) return false;
+    }
     if (
       before.policyVersion &&
       after.policyVersion &&
@@ -357,7 +363,8 @@ export function compareMisconceptionsByCriterion(
     !evA ||
     !evB ||
     evA.passed === null ||
-    evB.passed === null
+    evB.passed === null ||
+    ((before.documentVersions || after.documentVersions) && !areAttemptsScoreComparable(before, after, conceptId, conceptId))
   ) {
     return {
       resolvedCriterionIds: [],
@@ -369,7 +376,6 @@ export function compareMisconceptionsByCriterion(
       comparable: false,
     };
   }
-  void conceptId;
   const beforeMap = new Map(
     evA.judgments.map((j) => [j.criterionId || j.code, j]),
   );

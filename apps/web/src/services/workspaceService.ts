@@ -1194,6 +1194,17 @@ export const workspaceService = {
     return withWorkspaceLock(() => workspaceService.createConcept(input));
   },
 
+  async findOrCreateKeywordConceptLocked(subjectId: string, title: string): Promise<LearningConcept> {
+    const keyword = title.trim();
+    return withWorkspaceLock(() => {
+      const { customConcepts } = readWorkspaceState();
+      const existing = customConcepts.find((concept) =>
+        concept.subjectId === subjectId && concept.title.toLowerCase() === keyword.toLowerCase(),
+      );
+      return existing ?? workspaceService.createConcept({ subjectId, title: keyword }).concept;
+    });
+  },
+
   async updateConceptLocked(
     conceptId: string,
     input: Partial<
@@ -1327,6 +1338,7 @@ export const workspaceService = {
     summaryOneLine?: string;
     blueprintStatus: NonNullable<LearningMaterial["blueprintStatus"]>;
     samplingStrategy?: LearningMaterial["samplingStrategy"];
+    sampledSourcePages?: number[];
     lowTextSlideWarning?: string;
     isSampleMaterial?: boolean;
     sampleDisclaimer?: string;
@@ -1420,6 +1432,7 @@ export const workspaceService = {
         summaryOneLine: input.summaryOneLine ?? mat.summaryOneLine,
         blueprintStatus: input.blueprintStatus,
         samplingStrategy: input.samplingStrategy ?? mat.samplingStrategy,
+        sampledSourcePages: input.sampledSourcePages ?? mat.sampledSourcePages,
         lowTextSlideWarning: input.lowTextSlideWarning ?? mat.lowTextSlideWarning,
         isSampleMaterial: input.isSampleMaterial ?? mat.isSampleMaterial,
         sampleDisclaimer: input.sampleDisclaimer ?? mat.sampleDisclaimer,

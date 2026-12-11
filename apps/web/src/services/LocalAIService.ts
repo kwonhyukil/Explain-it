@@ -322,6 +322,17 @@ export class LocalAIError extends Error {
   }
 }
 
+const geminiErrorMessages: Readonly<Record<string, string>> = {
+  GEMINI_AUTH: "Gemini 인증에 실패했어요. 관리자에게 연결 설정을 확인해 달라고 요청해 주세요.",
+  GEMINI_FORBIDDEN: "이 Gemini 프로젝트에 요청 권한이 없어요. 관리자에게 설정을 확인해 달라고 요청해 주세요.",
+  GEMINI_MODEL_NOT_FOUND: "설정된 Gemini 모델을 이 프로젝트에서 사용할 수 없어요.",
+  GEMINI_DAILY_QUOTA: "Gemini 일일 사용량 한도를 모두 사용했어요. 한도가 초기화되면 다시 시도해 주세요.",
+  GEMINI_RATE_LIMIT: "Gemini 요청이 제한됐어요. 잠시 후 다시 시도해 주세요.",
+  GEMINI_NETWORK: "Gemini에 연결할 수 없어요. 네트워크를 확인하고 다시 시도해 주세요.",
+  GEMINI_TIMEOUT: "Gemini 응답 시간이 초과됐어요. 저장된 답변으로 다시 시도할 수 있어요.",
+  GEMINI_INVALID_RESPONSE: "이번 설명을 충분히 확인하기 어려웠어요. 조금 더 구체적으로 설명하거나 다시 시도해 주세요.",
+};
+
 function extractApiError(body: unknown, fallback: string): { code: string; message: string } {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
@@ -330,9 +341,11 @@ function extractApiError(body: unknown, fallback: string): { code: string; messa
     }
     if (detail && typeof detail === "object") {
       const obj = detail as { code?: string; message?: string };
+      const code = typeof obj.code === "string" ? obj.code : "LOCAL_API_ERROR";
       return {
-        code: typeof obj.code === "string" ? obj.code : "LOCAL_API_ERROR",
-        message: typeof obj.message === "string" ? obj.message : fallback,
+        code,
+        message: Object.hasOwn(geminiErrorMessages, code) ? geminiErrorMessages[code]
+          : typeof obj.message === "string" ? obj.message : fallback,
       };
     }
   }
@@ -621,17 +634,20 @@ function raceWithAbortSignal<T>(
   });
 }
 
+export const GEMINI_MATERIAL_MODEL = "gemini-3.5-flash-lite";
+
 export async function generateMaterialBlueprint(
   input: {
     documentId: string;
     modelName: string;
+    geminiConsent?: true;
     titleHint?: string;
     maxConcepts?: number;
     signal?: AbortSignal;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<MaterialBlueprintResponse> {
-  const dedupKey = `${input.documentId}|${input.modelName}|${input.maxConcepts ?? 5}`;
+  const dedupKey = (input.geminiConsent ? "gemini|" : "local|") + `${input.documentId}|${input.modelName}|${input.maxConcepts ?? 5}`;
   const existing = inflightBlueprintMap.get(dedupKey);
   if (existing) {
     return raceWithAbortSignal(existing, input.signal);
@@ -646,6 +662,7 @@ export async function generateMaterialBlueprint(
       body: JSON.stringify({
         document_id: input.documentId,
         model_name: input.modelName,
+        ...(input.geminiConsent ? { ai_engine: "gemini", external_processing_confirmed: true } : {}),
         title_hint: input.titleHint,
         max_concepts: input.maxConcepts ?? 5,
         num_ctx: settings.numCtx,
@@ -673,6 +690,7 @@ export async function generateMaterialBlueprint(
 export async function prepareConceptContract(
   input: {
     modelName: string;
+    geminiConsent?: true;
     embeddingModel?: string;
     conceptId: string;
     conceptTitle: string;
@@ -688,7 +706,12 @@ export async function prepareConceptContract(
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<PrepareConceptResponse> {
-  const dedupKey = `${input.conceptId}|${[...input.documentIds].sort().join("+")}|${input.phase ?? "EXPLAIN"}|${input.rubricScope ?? "full_explanation"}`;
+  const dedupKey = JSON.stringify([
+    input.geminiConsent === true, input.modelName, input.embeddingModel, input.conceptId,
+    input.subjectId, input.conceptTitle, input.documentIds, input.learningGoal ?? "",
+    input.explainQuestion ?? "", input.sourcePages, input.phase ?? "EXPLAIN",
+    input.rubricScope ?? "full_explanation", input.autoConfirm ?? true,
+  ]);
   const existing = inflightPrepareConceptMap.get(dedupKey);
   if (existing) {
     // P0-04: Share in-flight prefetch even when a caller provides an AbortSignal
@@ -702,7 +725,8 @@ export async function prepareConceptContract(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model_name: input.modelName,
-        embedding_model: input.embeddingModel || settings.selectedEmbedModel || undefined,
+        ...(input.geminiConsent ? { ai_engine: "gemini", external_processing_confirmed: true } : {}),
+        embedding_model: input.geminiConsent ? undefined : input.embeddingModel || settings.selectedEmbedModel || undefined,
         concept_id: input.conceptId,
         concept_title: input.conceptTitle,
         subject_id: input.subjectId,
@@ -893,6 +917,7 @@ export async function evaluateWithLocalAI(input: {
   selfScore: number | null;
   attemptCount: number;
   modelName: string;
+  geminiConsent?: true;
   embeddingModel?: string;
   useReranker?: boolean;
   numCtx?: number;
@@ -976,6 +1001,11 @@ export async function evaluateWithLocalAI(input: {
     };
   }
 
+  if (input.geminiConsent) {
+    requestBody.ai_engine = "gemini";
+    requestBody.external_processing_confirmed = true;
+  }
+
   let res: Response;
   try {
     res = await fetchFn(`${API_BASE}/local/evaluate`, {
@@ -993,7 +1023,9 @@ export async function evaluateWithLocalAI(input: {
     }
     throw new LocalAIError(
       "LOCAL_API_UNREACHABLE",
-      "로컬 백엔드 서버(FastAPI)에 연결할 수 없습니다. 답변은 보존되었으며 자기점검 또는 체험 모드로 전환할 수 있습니다.",
+      input.geminiConsent
+        ? "평가 서버에 연결할 수 없어요. 네트워크를 확인한 뒤 저장된 답변으로 다시 시도해 주세요."
+        : "로컬 백엔드 서버(FastAPI)에 연결할 수 없습니다. 답변은 보존되었으며 자기점검 또는 체험 모드로 전환할 수 있습니다.",
     );
   }
 

@@ -13,6 +13,8 @@ import {
 import { Icon } from "../Icon";
 import { Badge, Button } from "../UiPrimitives";
 
+const LEGACY_DEMO = import.meta.env.VITE_LEGACY_OLLAMA === "true";
+
 export function DemoSettings() {
   const { aiMode, setAiMode, start, reset, loadSamples, clearSamples } =
     useAppContext();
@@ -66,7 +68,7 @@ export function DemoSettings() {
   };
 
   useEffect(() => {
-    void checkReadiness();
+    if (LEGACY_DEMO) void checkReadiness();
   }, []);
 
   useEffect(() => {
@@ -116,21 +118,22 @@ export function DemoSettings() {
           <div>
             <h2>경진대회 3분 대표 시연 준비</h2>
             <p className="v36-subcopy">
-              실제 Local AI 시연과 비상용 Mock 시연을 명시적으로 선택합니다.
-              Local AI 실패 시 Mock으로 조용히 대체하지 않습니다.
+              {LEGACY_DEMO
+                ? "실제 Local AI 시연과 비상용 Mock 시연을 명시적으로 선택합니다."
+                : "실제 Gemini 시연과 API를 호출하지 않는 체험 시연을 선택할 수 있어요."}
             </p>
           </div>
-          <Button
+          {LEGACY_DEMO && <Button
             kind="secondary"
             disabled={readinessLoading}
             onClick={() => void checkReadiness()}
           >
             <Icon name="refresh" size={15} />
             {readinessLoading ? "점검 중..." : "상태 다시 확인"}
-          </Button>
+          </Button>}
         </div>
 
-        <div className="v36-readiness-grid">
+        {LEGACY_DEMO && <div className="v36-readiness-grid">
           <div className="v36-readiness-item">
             <span>로컬 서버 · Ollama</span>
             <Badge tone={ollamaReady ? "green" : "amber"}>
@@ -157,25 +160,25 @@ export function DemoSettings() {
               색인 {indexedCount}건 · 확정 계약 {contractCount}건
             </Badge>
           </div>
-        </div>
+        </div>}
 
         <div className="v36-demo-actions-row">
           <Button
             onClick={() => {
-              setAiMode("local_ai");
+              setAiMode(LEGACY_DEMO ? "local_ai" : "live");
               navigate("/");
             }}
           >
             <Icon name="upload" size={16} /> A. PDF 실시간 업로드 시연 (홈)
           </Button>
-          <Button
+          {LEGACY_DEMO && <Button
             kind="secondary"
             disabled={!modelReady || warmingUp}
             onClick={() => void handleWarmup()}
           >
             <Icon name="spark" size={15} />{" "}
             {warmingUp ? "모델 워밍업 중..." : "로컬 모델 사전 워밍업"}
-          </Button>
+          </Button>}
           <Button
             kind="secondary"
             onClick={() => {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getScenario } from "../data/catalog";
+import { evaluationFor } from "../data/evaluations";
 import { createSession, initialState, submit } from "../scenarioEngine";
-import { classReport } from "./InstructorDashboard";
+import { classReport, verifiedInstructorRecords } from "./InstructorDashboard";
 
 describe("교수자 리포트 병합", () => {
   it("가상 29명에 평가된 체험 예시 오개념 기록을 반영하고 미평가 자유 입력은 제외한다", () => {
@@ -41,5 +42,34 @@ describe("교수자 리포트 병합", () => {
     const comparable = report.records.filter(record => record.score !== null && !record.hold && record.selfScore !== null);
     expect(report.overconfident).toBe(Math.round(100 * report.highRisk / comparable.length));
     expect(report.highRisk).toBe(comparable.filter(record => record.selfScore! - record.score! >= 25).length);
+  });
+});
+
+describe("Gemini instructor dashboard", () => {
+  it("does not count fixtures or mock sample submissions as real evaluations", () => {
+    const sample = getScenario("misconception").steps[0].sampleAnswer!;
+    const session = submit(createSession("misconception"), sample, 90);
+    expect(verifiedInstructorRecords({ ...initialState(), sessions: [session] })).toEqual({
+      availableConcepts: [], recordCount: 0, hold: 0, transferGroups: [], issues: [],
+    });
+  });
+
+  it("filters real records by concept while retaining all available choices", () => {
+    const makeSession = (conceptId: "acid" | "index") => {
+      const session = createSession("misconception", conceptId, "free");
+      const answer = "학생이 직접 작성한 설명입니다.";
+      return submit(session, answer, null, {
+        ...evaluationFor("misconception", session.id, conceptId),
+        origin: "live",
+        citations: [],
+        decision: "RETRY",
+      }, { provider: "gemini", evaluationSource: "live_user" });
+    };
+    const state = { ...initialState(), sessions: [makeSession("acid"), makeSession("index")] };
+    expect(verifiedInstructorRecords(state).recordCount).toBe(2);
+    const filtered = verifiedInstructorRecords(state, "index");
+    expect(filtered.recordCount).toBe(1);
+    expect(filtered.availableConcepts.map(([id]) => id).sort()).toEqual(["acid", "index"]);
+    expect(verifiedInstructorRecords(state, "unknown").recordCount).toBe(0);
   });
 });

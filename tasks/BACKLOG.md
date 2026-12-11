@@ -205,3 +205,19 @@
 | V41-P5 | 5 | P0 | `docs/19_V4_1_COMPETITION_FINAL.md`, `docs/17_COMPETITION_DEMO_GUIDE.md`, `README`/`STATUS`/`BACKLOG` 및 최종 보고서 아티팩트 | DONE | 최종 제출 준비 완료 |
 | V41-LIVE | - | P3 | 외부 유료 Gemini API 실모델 Smoke Test | BLOCKED | 무비용 원칙 · 외부 키 미사용 |
 | V41-PILOT | - | P3 | 실제 대학생 사용성 파일럿 및 외부 대학 배포 PDF 실전 테스트 | SKIP | 경진대회 이후 과제 |
+
+## v4.2 release follow-ups
+
+- [x] Textless scan fallback: continue with learner notes, with accurate source labels and no scan upload.
+- [x] Phase 6: start offline self-check from a keyword when a scan has no readable text, show curated review notes separately from thin PDF evidence, and filter verified instructor records by concept.
+- [ ] Optional OCR or multimodal scan reading; not part of the manual notes fallback.
+- [x] Reuse a separately grounded transfer contract from the same Gemini preparation; five planned calls, with bounded fallback or retry when required.
+- [x] Share the three-attempt transport and schema-repair budget across PDF generation, rubric preparation, and both evaluation routes. Verify consent enforcement on both evaluation routes.
+- [x] Reconfirm the Gemini project's billing and quotas and rerun the synthetic browser flow on the revised provider with an application scenario absent from the sample PDF.
+- [x] Continue through CHECKPOINT 01 and CHECKPOINT 02 under the user's 10.6 instruction to report together.
+- [x] Meter actual Gemini HTTP calls across sessions in one FastAPI process, including retries, and record per-call token metadata and status without prompts, answers, or secrets.
+- [x] Capture matching v4.1/v4.2 home, settings, and instructor screens at 390px and 1440px. Capture the v4.2 live session and three-part result.
+- [x] Verify that 429, timeout, and browser disconnect recovery preserve the draft and that an explicit Mock run starts a separate session.
+- [ ] Compare separate billing records and run a timed human rehearsal on the presentation computer. Automated paths A and B were timed.
+- [x] Inspect app API responses, LocalStorage, SessionStorage, and synthetic PDF IndexedDB records for the exact configured key.
+- [ ] Extend secret checks to historical screenshots and any deployed production logs.

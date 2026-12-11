@@ -29,6 +29,7 @@ from app.providers.base import (
     ProviderError,
     ProviderMetrics,
 )
+from app.providers.gemini import GeminiProvider
 from app.providers.ollama import OllamaProvider
 from app.retrieval.context_builder import build_bounded_evaluation_context
 from app.retrieval.document_store import LocalDocumentStore
@@ -118,8 +119,8 @@ async def run_local_evaluation_workflow(
     static_registry: EvaluationContractRegistry,
     local_contract_store: LocalContractStore,
     doc_store: LocalDocumentStore,
-    ollama_provider: OllamaProvider,
-    embedding_service: LocalEmbeddingService,
+    ollama_provider: OllamaProvider | GeminiProvider,
+    embedding_service: LocalEmbeddingService | None,
     reranker: CrossEncoderReranker | None,
     run_store: RunEventStore,
     metrics_tracker: SystemMetricsTracker,
@@ -544,7 +545,7 @@ async def run_local_evaluation_workflow(
                 rubric_version=rubric_version,
                 rubric_scope=rubric_scope,
                 provider_metrics=ProviderMetrics(
-                    provider="ollama",
+                    provider="gemini" if isinstance(ollama_provider, GeminiProvider) else "ollama",
                     model_name=payload.model_name,
                     total_duration_ms=round((time.perf_counter() - total_started) * 1000.0, 2),
                 ),
@@ -555,8 +556,8 @@ async def run_local_evaluation_workflow(
 
         _check_cancelled(run)
 
-        # Stage 10: Local Ollama Candidate Extraction (NEVER falls back to Gemini!)
-        run.emit("model_loading_and_extract", "running", summary=f"Ollama {payload.model_name} 추론 중")
+        # Stage 10: configured provider only; never fall back to another engine.
+        run.emit("model_loading_and_extract", "running", summary=f"{payload.model_name}: extracting candidate")
         try:
             extraction = await ollama_provider.extract_candidate(
                 CandidateExtractionRequest(

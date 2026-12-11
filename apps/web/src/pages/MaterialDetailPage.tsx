@@ -39,7 +39,10 @@ interface DetailLocationState {
   fallbackNotice?: string;
   usedLocalAi?: boolean;
   reusedExisting?: boolean;
+  geminiMaterialApproved?: boolean;
 }
+
+const LEGACY_OLLAMA = import.meta.env.VITE_LEGACY_OLLAMA === "true";
 
 export default function MaterialDetailPage() {
   const { documentId } = useParams();
@@ -117,7 +120,7 @@ export default function MaterialDetailPage() {
 
   // Load contracts & kick off non-blocking Stage-2 background prefetch for the first unstudied concept
   useEffect(() => {
-    if (!material) return;
+    if (!material || !LEGACY_OLLAMA) return;
     let active = true;
     void refreshContracts().then((map) => {
       if (!active || !map) return;
@@ -165,7 +168,10 @@ export default function MaterialDetailPage() {
 
   const handleStartConcept = (concept: LearningConcept) => {
     if (!material) return;
-    const useLocalAi = aiMode === "local_ai";
+    if (aiMode === "live" && routeState?.geminiMaterialApproved) {
+      prefetchConceptContractInBackground({ material, concept, geminiConsent: true });
+    }
+    const useLocalAi = aiMode === "local_ai" || aiMode === "live";
     void start(
       "misconception",
       concept.id,
@@ -407,14 +413,16 @@ export default function MaterialDetailPage() {
               >
                 <Icon name="plus" size={14} /> 개념 추가
               </Button>
-              <Button
-                kind="secondary"
-                disabled={reanalyzing}
-                onClick={() => void handleReanalyze()}
-              >
-                <Icon name="refresh" size={14} />
-                {reanalyzing ? "AI 재분석 중..." : "AI로 다시 분석"}
-              </Button>
+              {import.meta.env.VITE_LEGACY_OLLAMA === "true" && (
+                <Button
+                  kind="secondary"
+                  disabled={reanalyzing}
+                  onClick={() => void handleReanalyze()}
+                >
+                  <Icon name="refresh" size={14} />
+                  {reanalyzing ? "AI 재분석 중..." : "AI로 다시 분석"}
+                </Button>
+              )}
             </div>
           </details>
         </div>
@@ -445,6 +453,15 @@ export default function MaterialDetailPage() {
             </Badge>
           )}
         </div>
+
+        {material.samplingStrategy === "toc_and_stratified" && (
+          <p className="v4-detail-meta-copy">
+            {material.sampledSourcePages?.length
+              ? `본문 발췌를 분석한 쪽 · ${material.sampledSourcePages.join(", ")}쪽. `
+              : "전체 목차와 구간별 본문 발췌를 분석했어요. "}
+            발췌에 포함되지 않은 본문은 로드맵에 빠질 수 있어요.
+          </p>
+        )}
 
         {editingMeta ? (
           <div className="ws-inline-edit-box" style={{ marginTop: "10px" }}>
@@ -758,7 +775,7 @@ export default function MaterialDetailPage() {
                         {isRecommended && !isMastered && (
                           <Badge tone="violet">추천 순서</Badge>
                         )}
-                        {aiMode === "local_ai" ? (
+                        {LEGACY_OLLAMA && (aiMode === "local_ai" ? (
                           <Badge tone={contract ? "teal" : "slate"}>
                             {contract
                               ? contract.trustLevel === "user_reviewed_material"
@@ -768,7 +785,7 @@ export default function MaterialDetailPage() {
                           </Badge>
                         ) : (
                           <Badge tone="slate">자기점검 모드</Badge>
-                        )}
+                        ))}
                       </div>
 
                       <h3>{concept.title}</h3>
@@ -777,7 +794,7 @@ export default function MaterialDetailPage() {
                       </p>
 
                       {/* Spoiler-protected collapsible inspection & editing */}
-                      <details className="v4-roadmap-details">
+                      {LEGACY_OLLAMA && <details className="v4-roadmap-details">
                         <summary>
                           질문 · 평가 기준 확인 및 수정 (스포일러 주의)
                         </summary>
@@ -896,7 +913,7 @@ export default function MaterialDetailPage() {
                             </>
                           )}
                         </div>
-                      </details>
+                      </details>}
                     </div>
                   </div>
 

@@ -3,29 +3,37 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.contracts import EvaluationContractRegistry, Phase, RubricScope
 from app.evaluation.local_contracts import (
     LocalContractCriterion,
     LocalContractError,
     LocalContractStore,
+    PrepareConceptResult,
     generate_local_contract_draft,
     prepare_concept_contract,
 )
 from app.evaluation.pdf_blueprint import (
     BlueprintGenerationError,
     generate_material_blueprint,
+    MaterialBlueprintResponse,
 )
 from app.monitoring.gpu import build_system_telemetry_payload, query_nvidia_gpu
 from app.monitoring.metrics import SystemMetricsTracker
 from app.providers.base import ProviderError
+from app.providers.gemini import (
+    DEFAULT_GEMINI_MODEL,
+    GeminiProvider,
+    require_gemini_project_confirmation,
+)
 from app.providers.ollama import OllamaProvider, default_ollama_base_url
 from app.retrieval.document_store import (
     DocumentChunk,
@@ -62,7 +70,12 @@ class IndexMaterialRequest(BaseModel):
     unload_after_embed: bool = False
 
 
-class MaterialBlueprintRequest(BaseModel):
+class MaterialAIRequest(BaseModel):
+    ai_engine: Literal["legacy_local", "gemini"] = "legacy_local"
+    external_processing_confirmed: StrictBool = False
+
+
+class MaterialBlueprintRequest(MaterialAIRequest):
     document_id: str = Field(min_length=1, max_length=120)
     model_name: str = Field(min_length=1, max_length=120)
     title_hint: str | None = Field(default=None, max_length=300)
@@ -71,7 +84,7 @@ class MaterialBlueprintRequest(BaseModel):
     max_output_tokens: int = Field(default=1024, ge=256, le=2048)
 
 
-class PrepareConceptRequest(BaseModel):
+class PrepareConceptRequest(MaterialAIRequest):
     model_name: str = Field(min_length=1, max_length=120)
     embedding_model: str | None = Field(default=None, max_length=120)
     concept_id: str = Field(min_length=1, max_length=120)
@@ -128,7 +141,7 @@ class ConfirmContractRequest(BaseModel):
     transfer_question: str = Field(default="", max_length=1200)
 
 
-class LocalEvaluateRequest(BaseModel):
+class LocalEvaluateRequest(MaterialAIRequest):
     run_id: str | None = Field(default=None, max_length=100)
     model_name: str = Field(min_length=1, max_length=120)
     embedding_model: str | None = Field(default=None, max_length=120)
@@ -170,8 +183,10 @@ class LocalServicesContainer:
             max_concurrent=int(os.environ.get("LOCAL_AI_MAX_CONCURRENT", "1"))
         )
         self._ollama_http_client: Any = None
-        # In-flight deduplication for Stage-1 blueprint & Stage-2 concept prep
-        self._inflight_prep: dict[str, asyncio.Task[Any]] = {}
+        self._inflight_prep: dict[tuple[Any, ...], asyncio.Task[PrepareConceptResult]] = {}
+        self._prepared_cache: dict[tuple[Any, ...], PrepareConceptResult] = {}
+        self._inflight_blueprint: dict[tuple[Any, ...], asyncio.Task[MaterialBlueprintResponse]] = {}
+        self._blueprint_cache: dict[tuple[Any, ...], MaterialBlueprintResponse] = {}
 
     def get_ollama_provider(self) -> OllamaProvider:
         timeout = float(os.environ.get("LOCAL_AI_TIMEOUT_SECONDS", "90"))
@@ -397,6 +412,12 @@ def create_local_router(
     ) -> dict[str, Any]:
         _guard_local(request)
         deleted = services.doc_store.delete_document(document_id)
+        for key in tuple(services._blueprint_cache):
+            if key[0] == document_id:
+                services._blueprint_cache.pop(key, None)
+        for key in tuple(services._prepared_cache):
+            if any(ref[0] == document_id for ref in key[0]):
+                services._prepared_cache.pop(key, None)
         return {"document_id": document_id, "deleted": deleted}
 
     @router.post("/retrieval/search")
@@ -447,34 +468,93 @@ def create_local_router(
             ],
         }
 
+    def _material_generation_provider(
+        request: Request, payload: MaterialAIRequest, local_model: str, stage: str,
+    ) -> tuple[GeminiProvider | OllamaProvider, str]:
+        if payload.ai_engine != "gemini":
+            return services.get_ollama_provider(), local_model
+        if not payload.external_processing_confirmed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "GEMINI_CONSENT_REQUIRED",
+                        "message": "Confirm external processing before sending material to Gemini."},
+            )
+        require_gemini_project_confirmation()
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "GEMINI_KEY_MISSING", "message": "Gemini is not configured."},
+            )
+        configured_model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+        provider = GeminiProvider(
+            api_key, getattr(request.app.state, "http_client", None),
+            budget=getattr(request.app.state, "gemini_budget", None), stage=stage,
+        )
+        return provider, configured_model
+
     @router.post("/materials/blueprint")
     async def material_blueprint(
         request: Request,
         payload: MaterialBlueprintRequest,
     ) -> dict[str, Any]:
         _guard_local(request)
-        if not await services.local_concurrency.try_acquire():
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "code": "LOCAL_AI_BUSY",
-                    "message": "로컬 AI가 다른 분석 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.",
-                },
-            )
-        services.metrics_tracker.on_request_started()
+        provider, model = _material_generation_provider(request, payload, payload.model_name, "roadmap")
+        document = services.doc_store.get_document_status(payload.document_id)
+        key = (
+            payload.document_id, document.content_hash, document.document_version,
+            document.preprocessing_version, model, "blueprint-prompt-v2", "blueprint-schema-v2",
+            payload.title_hint, payload.max_concepts, payload.num_ctx, payload.max_output_tokens,
+        ) if payload.ai_engine == "gemini" and document is not None else None
+        if key is not None and key in services._blueprint_cache:
+            return {"blueprint": services._blueprint_cache[key].model_dump()}
+
+        async def run() -> MaterialBlueprintResponse:
+            if not await services.local_concurrency.try_acquire():
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "code": "LOCAL_AI_BUSY",
+                        "message": "로컬 AI가 다른 분석 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                    },
+                )
+            services.metrics_tracker.on_request_started()
+            try:
+                return await generate_material_blueprint(
+                    provider=provider,
+                    doc_store=services.doc_store,
+                    document_id=payload.document_id,
+                    model_name=model,
+                    title_hint=payload.title_hint,
+                    max_concepts=payload.max_concepts,
+                    num_ctx=payload.num_ctx,
+                    max_output_tokens=payload.max_output_tokens,
+                    keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
+                )
+            finally:
+                services.metrics_tracker.on_request_finished()
+                await services.local_concurrency.release()
+
         try:
-            bp = await generate_material_blueprint(
-                provider=services.get_ollama_provider(),
-                doc_store=services.doc_store,
-                document_id=payload.document_id,
-                model_name=payload.model_name,
-                title_hint=payload.title_hint,
-                max_concepts=payload.max_concepts,
-                num_ctx=payload.num_ctx,
-                max_output_tokens=payload.max_output_tokens,
-                keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
-            )
-            return {"blueprint": bp.model_dump()}
+            if key is None:
+                blueprint = await run()
+            else:
+                existing = services._inflight_blueprint.get(key)
+                if existing is None:
+                    existing = asyncio.create_task(run())
+                    services._inflight_blueprint[key] = existing
+                    def clear(completed: asyncio.Task[MaterialBlueprintResponse]) -> None:
+                        services._inflight_blueprint.pop(key, None)
+                        if not completed.cancelled():
+                            completed.exception()  # Retrieve failures even when all callers disconnect.
+                    existing.add_done_callback(clear)
+                blueprint = await asyncio.shield(existing)
+                current = services.doc_store.get_document_status(payload.document_id)
+                if current is not None and (current.content_hash, current.document_version) == (key[1], key[2]):
+                    if len(services._blueprint_cache) >= 24:
+                        services._blueprint_cache.pop(next(iter(services._blueprint_cache)))
+                    services._blueprint_cache[key] = blueprint
+            return {"blueprint": blueprint.model_dump()}
         except BlueprintGenerationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -486,9 +566,6 @@ def create_local_router(
                 status_code=exc.http_status,
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
-        finally:
-            services.metrics_tracker.on_request_finished()
-            await services.local_concurrency.release()
 
     @router.post("/materials/prepare-concept")
     async def prepare_concept(
@@ -496,11 +573,24 @@ def create_local_router(
         payload: PrepareConceptRequest,
     ) -> dict[str, Any]:
         _guard_local(request)
-        dedup_key = f"{payload.concept_id}|{'+'.join(sorted(dict.fromkeys(payload.document_ids)))}|{payload.phase}|{payload.rubric_scope}"
+        provider, model = _material_generation_provider(request, payload, payload.model_name, "prepare_concept")
+        def document_versions() -> tuple[tuple[str, str | None, int | None], ...]:
+            return tuple(
+                (doc_id, entry.content_hash if entry else None, entry.document_version if entry else None)
+                for doc_id in payload.document_ids
+                for entry in [services.doc_store.get_document_status(doc_id)]
+            )
+
+        versions = document_versions() if payload.ai_engine == "gemini" else ()
+        inputs = payload.model_dump_json(exclude={"external_processing_confirmed", "model_name"})
+        digest = hashlib.sha256(inputs.encode("utf-8")).hexdigest()
+        dedup_key = (versions, model, "concept-prompt-v2", "contract-schema-v1", digest)
+        cached = services._prepared_cache.get(dedup_key)
+        if cached is not None:
+            return cached.model_dump()
         existing_task = services._inflight_prep.get(dedup_key)
-        if existing_task is not None and not existing_task.done():
-            result = await asyncio.shield(existing_task)
-            return result.model_dump()
+        if existing_task is not None:
+            return (await asyncio.shield(existing_task)).model_dump()
 
         if not await services.local_concurrency.try_acquire():
             raise HTTPException(
@@ -512,56 +602,57 @@ def create_local_router(
             )
         services.metrics_tracker.on_request_started()
         embed_model = (
-            payload.embedding_model
-            or os.environ.get("LOCAL_EMBED_DEFAULT_MODEL", "").strip()
-            or None
-        )
+            payload.embedding_model or os.environ.get("LOCAL_EMBED_DEFAULT_MODEL", "").strip() or None
+        ) if payload.ai_engine == "legacy_local" else None
 
-        async def _run_prepare():
-            return await prepare_concept_contract(
-                provider=services.get_ollama_provider(),
-                doc_store=services.doc_store,
-                contract_store=services.contract_store,
-                static_concept_ids=set(services.static_registry.supported_concept_ids),
-                model_name=payload.model_name,
-                concept_id=payload.concept_id,
-                concept_title=payload.concept_title,
-                subject_id=payload.subject_id,
-                document_ids=payload.document_ids,
-                phase=payload.phase,
-                rubric_scope=payload.rubric_scope,
-                learning_goal=payload.learning_goal,
-                explain_question=payload.explain_question,
-                source_pages=payload.source_pages,
-                embedding_service=services.get_embedding_service() if embed_model else None,
-                embedding_model=embed_model,
-                auto_confirm=payload.auto_confirm,
-                num_ctx=payload.num_ctx,
-                max_output_tokens=payload.max_output_tokens,
-                keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
-            )
+        async def _run_prepare() -> PrepareConceptResult:
+            try:
+                result = await prepare_concept_contract(
+                    provider=provider,
+                    doc_store=services.doc_store,
+                    contract_store=services.contract_store,
+                    static_concept_ids=set(services.static_registry.supported_concept_ids),
+                    model_name=model,
+                    concept_id=payload.concept_id,
+                    concept_title=payload.concept_title,
+                    subject_id=payload.subject_id,
+                    document_ids=payload.document_ids,
+                    phase=payload.phase,
+                    rubric_scope=payload.rubric_scope,
+                    learning_goal=payload.learning_goal,
+                    explain_question=payload.explain_question,
+                    source_pages=payload.source_pages,
+                    embedding_service=services.get_embedding_service() if embed_model else None,
+                    embedding_model=embed_model,
+                    auto_confirm=payload.auto_confirm,
+                    num_ctx=payload.num_ctx,
+                    max_output_tokens=payload.max_output_tokens,
+                    keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
+                )
+                if versions and result.autoConfirmed and result.contract is not None and versions == document_versions():
+                    if len(services._prepared_cache) >= 64:
+                        services._prepared_cache.pop(next(iter(services._prepared_cache)))
+                    services._prepared_cache[dedup_key] = result
+                return result
+            except LocalContractError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={"code": exc.code, "message": exc.message},
+                ) from exc
+            except ProviderError as exc:
+                services.metrics_tracker.record_failure("prepare_concept", exc.code, exc.message)
+                raise HTTPException(
+                    status_code=exc.http_status,
+                    detail={"code": exc.code, "message": exc.message},
+                ) from exc
+            finally:
+                services._inflight_prep.pop(dedup_key, None)
+                services.metrics_tracker.on_request_finished()
+                await services.local_concurrency.release()
 
         task = asyncio.create_task(_run_prepare())
         services._inflight_prep[dedup_key] = task
-        try:
-            result = await task
-            return result.model_dump()
-        except LocalContractError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"code": exc.code, "message": exc.message},
-            ) from exc
-        except ProviderError as exc:
-            services.metrics_tracker.record_failure("prepare_concept", exc.code, exc.message)
-            raise HTTPException(
-                status_code=exc.http_status,
-                detail={"code": exc.code, "message": exc.message},
-            ) from exc
-        finally:
-            if services._inflight_prep.get(dedup_key) is task:
-                services._inflight_prep.pop(dedup_key, None)
-            services.metrics_tracker.on_request_finished()
-            await services.local_concurrency.release()
+        return (await asyncio.shield(task)).model_dump()
 
     @router.post("/local/warmup")
     async def warmup_local_model(
@@ -684,6 +775,8 @@ def create_local_router(
         payload: LocalEvaluateRequest,
     ) -> dict[str, Any]:
         _guard_local(request)
+        provider, model = _material_generation_provider(request, payload, payload.model_name, payload.phase or "material_evaluation")
+        legacy = payload.ai_engine == "legacy_local"
         if not await services.local_concurrency.try_acquire():
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -697,8 +790,8 @@ def create_local_router(
             result = await run_local_evaluation_workflow(
                 payload=LocalEvaluateInput(
                     run_id=payload.run_id,
-                    model_name=payload.model_name,
-                    embedding_model=payload.embedding_model,
+                    model_name=model,
+                    embedding_model=payload.embedding_model if legacy else None,
                     answer=payload.answer,
                     contract_id=payload.contract_id,
                     contract_version=payload.contract_version,
@@ -709,7 +802,7 @@ def create_local_router(
                     rubric_scope=payload.rubric_scope,
                     phase=payload.phase,
                     revision_focus_criterion_ids=payload.revision_focus_criterion_ids,
-                    use_reranker=payload.use_reranker,
+                    use_reranker=payload.use_reranker if legacy else False,
                     num_ctx=payload.num_ctx,
                     max_output_tokens=payload.max_output_tokens,
                     keep_alive=os.environ.get("OLLAMA_KEEP_ALIVE"),
@@ -717,9 +810,9 @@ def create_local_router(
                 static_registry=services.static_registry,
                 local_contract_store=services.contract_store,
                 doc_store=services.doc_store,
-                ollama_provider=services.get_ollama_provider(),
-                embedding_service=services.get_embedding_service(),
-                reranker=services.reranker,
+                ollama_provider=provider,
+                embedding_service=services.get_embedding_service() if legacy else None,
+                reranker=services.reranker if legacy else None,
                 run_store=services.run_store,
                 metrics_tracker=services.metrics_tracker,
             )

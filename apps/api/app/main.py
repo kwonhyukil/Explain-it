@@ -20,7 +20,7 @@ import httpx
 import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, StrictBool, StrictStr, ValidationError
+from pydantic import BaseModel, Field, StrictBool, StrictStr
 
 from app.contracts import (
     ContractViolationError,
@@ -28,6 +28,8 @@ from app.contracts import (
     EvaluationContractRegistry,
 )
 from app.local_routes import LocalServicesContainer, create_local_router
+from app.providers.base import ProviderError
+from app.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiProvider, GeminiRequestBudget, require_gemini_project_confirmation
 from app.security import (
     ConcurrencyGuard,
     SlidingWindowRateLimiter,
@@ -104,6 +106,7 @@ class EvaluateRequest(BaseModel):
     ]
     phase: Literal["EXPLAIN", "REVISE", "TRANSFER"]
     answer: str = Field(min_length=1, max_length=4000)
+    external_processing_confirmed: StrictBool = False
     revision_focus_criterion_ids: list[str] | None = Field(default=None, max_length=10)
     # Deprecated legacy fields: NEVER trusted for Gemini prompt construction.
     # If supplied by an older client, verified strictly against the server contract and rejected on mismatch.
@@ -128,6 +131,7 @@ class CandidatePayload(BaseModel):
 
 class EvaluateResponse(BaseModel):
     candidate: CandidatePayload
+    modelName: str
 
 
 def _env_int(name: str, default: int, minimum: int = 1) -> int:
@@ -249,11 +253,16 @@ async def lifespan(application: FastAPI):
         trust_env=False,
     ) as ollama_client:
         application.state.http_client = gemini_client
+        application.state.gemini_budget = GeminiRequestBudget(
+            per_minute=_env_int("GEMINI_MAX_REQUESTS_PER_MINUTE", 15),
+            per_day=_env_int("GEMINI_MAX_REQUESTS_PER_DAY", 500),
+        )
         local_services._ollama_http_client = ollama_client
         try:
             yield
         finally:
             application.state.http_client = None
+            application.state.gemini_budget = None
             local_services._ollama_http_client = None
 
 
@@ -340,16 +349,13 @@ def ready(response: Response) -> dict[str, str]:
 
 
 def _gemini_api_key() -> str:
-    return (
-        os.environ.get("GEMINI_API_KEY") or os.environ.get("LLM_API_KEY") or ""
-    ).strip()
+    return os.environ.get("GEMINI_API_KEY", "").strip()
 
 
 def _gemini_model() -> str:
     return (
         os.environ.get("GEMINI_MODEL")
-        or os.environ.get("LLM_MODEL")
-        or "gemini-2.5-flash"
+        or DEFAULT_GEMINI_MODEL
     ).strip()
 
 
@@ -442,101 +448,6 @@ def validate_candidate_against_contract(
     return candidate
 
 
-def _build_gemini_request_body(
-    contract: EvaluationContract,
-    effective_question: str,
-    answer: str,
-) -> dict:
-    """Builds the Gemini payload strictly from server-owned EvaluationContract data."""
-    return {
-        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {
-                        "text": json.dumps(
-                            {
-                                "question": effective_question,
-                                "questionId": contract.questionId,
-                                "rubricId": contract.rubricId,
-                                "rubricVersion": contract.rubricVersion,
-                                "rubricScope": contract.rubricScope,
-                                "approvedSources": [
-                                    {
-                                        "id": ev.id,
-                                        "page": ev.page,
-                                        "text": ev.text,
-                                    }
-                                    for ev in contract.evidence
-                                ],
-                                "rubricItems": [
-                                    {
-                                        "id": c.id,
-                                        "keyword": c.keyword,
-                                        "weight": c.weight,
-                                        "required": c.required,
-                                        "evidenceIds": c.evidenceIds,
-                                    }
-                                    for c in contract.criteria
-                                ],
-                                "answer": answer,
-                            },
-                            ensure_ascii=False,
-                        )
-                    }
-                ],
-            }
-        ],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseJsonSchema": GEMINI_RESPONSE_SCHEMA,
-            "temperature": 0,
-            "maxOutputTokens": _max_output_tokens(),
-        },
-    }
-
-
-async def _read_bounded_stream_response(
-    client: httpx.AsyncClient,
-    method: str,
-    url: str,
-    max_bytes: int,
-    *,
-    headers: dict[str, str] | None = None,
-    json_body: dict | None = None,
-) -> tuple[int, bytes]:
-    """Streams an upstream HTTP response and aborts immediately if cumulative bytes exceed `max_bytes`."""
-    async with client.stream(
-        method,
-        url,
-        headers=headers,
-        json=json_body,
-    ) as upstream:
-        status_code = upstream.status_code
-        content_length = upstream.headers.get("content-length")
-        if content_length:
-            try:
-                if int(content_length) > max_bytes:
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail="Upstream model response exceeded maximum allowed size.",
-                    )
-            except ValueError:
-                pass
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in upstream.aiter_bytes():
-            total += len(chunk)
-            if total > max_bytes:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="Upstream model response exceeded maximum allowed size.",
-                )
-            chunks.append(chunk)
-        return status_code, b"".join(chunks)
-
-
 async def _call_gemini(
     api_key: str,
     model: str,
@@ -544,70 +455,42 @@ async def _call_gemini(
     effective_question: str,
     answer: str,
     http_client: httpx.AsyncClient | None = None,
+    budget: GeminiRequestBudget | None = None,
 ) -> CandidatePayload:
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    request_body = _build_gemini_request_body(contract, effective_question, answer)
-    max_bytes = _max_upstream_response_bytes()
-    headers = {
-        "Content-Type": "application/json",
-        "x-goog-api-key": api_key,
+    user_payload = {
+        "question": effective_question,
+        "questionId": contract.questionId,
+        "rubricId": contract.rubricId,
+        "rubricVersion": contract.rubricVersion,
+        "rubricScope": contract.rubricScope,
+        "approvedSources": [{"id": ev.id, "page": ev.page, "text": ev.text} for ev in contract.evidence],
+        "rubricItems": [
+            {
+                "id": criterion.id,
+                "keyword": criterion.keyword,
+                "weight": criterion.weight,
+                "required": criterion.required,
+                "evidenceIds": criterion.evidenceIds,
+            }
+            for criterion in contract.criteria
+        ],
+        "answer": answer,
     }
-
     try:
-        if http_client is not None:
-            upstream_status, raw_bytes = await _read_bounded_stream_response(
-                http_client,
-                "POST",
-                endpoint,
-                max_bytes,
-                headers=headers,
-                json_body=request_body,
-            )
-        else:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                upstream_status, raw_bytes = await _read_bounded_stream_response(
-                    client,
-                    "POST",
-                    endpoint,
-                    max_bytes,
-                    headers=headers,
-                    json_body=request_body,
-                )
-    except HTTPException:
-        raise
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Upstream Gemini network failure.",
-        ) from exc
-
-    if upstream_status == status.HTTP_429_TOO_MANY_REQUESTS:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Upstream Gemini rate limit exceeded.",
+        parsed, _ = await GeminiProvider(api_key, http_client, budget=budget, stage=contract.phase).chat_json(
+            model=model,
+            system_prompt=SYSTEM_INSTRUCTION,
+            user_payload=user_payload,
+            json_schema=GEMINI_RESPONSE_SCHEMA,
+            num_ctx=8192,
+            num_predict=_max_output_tokens(),
+            max_response_bytes=_max_upstream_response_bytes(),
+            response_model=CandidatePayload,
         )
-    if upstream_status >= 400:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Upstream Gemini returned status {upstream_status}.",
-        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=exc.http_status, detail=exc.message) from None
 
-    try:
-        data = json.loads(raw_bytes.decode("utf-8"))
-        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-        if not isinstance(raw_text, str):
-            raise ValueError("Missing candidate text")
-        if len(raw_text.encode("utf-8")) > max_bytes:
-            raise ValueError("Candidate text exceeded maximum allowed size")
-        parsed = json.loads(raw_text)
-        candidate = CandidatePayload.model_validate(parsed)
-    except (KeyError, IndexError, TypeError, ValueError, UnicodeDecodeError, ValidationError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Invalid structured candidate returned by Gemini.",
-        ) from exc
-
-    return validate_candidate_against_contract(candidate, contract)
+    return validate_candidate_against_contract(CandidatePayload.model_validate(parsed), contract)
 
 
 @app.post("/api/v1/evaluate", response_model=EvaluateResponse)
@@ -637,6 +520,12 @@ async def evaluate(request: Request, payload: EvaluateRequest) -> EvaluateRespon
             detail=str(exc),
         ) from exc
 
+    if not payload.external_processing_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Confirm external processing before sending an answer to Gemini.",
+        )
+
     client_ip = resolve_client_ip(request, _trusted_proxies())
     if not rate_limiter.check(client_ip):
         raise HTTPException(
@@ -650,6 +539,7 @@ async def evaluate(request: Request, payload: EvaluateRequest) -> EvaluateRespon
             detail="Server-wide AI evaluation quota exceeded. Please try again shortly.",
         )
 
+    require_gemini_project_confirmation()
     api_key = _gemini_api_key()
     if not api_key:
         raise HTTPException(
@@ -663,17 +553,19 @@ async def evaluate(request: Request, payload: EvaluateRequest) -> EvaluateRespon
             detail="Too many concurrent AI evaluation requests. Please try again shortly.",
         )
 
+    model = _gemini_model()
     try:
         http_client = getattr(request.app.state, "http_client", None)
         candidate = await _call_gemini(
             api_key,
-            _gemini_model(),
+            model,
             contract,
             effective_question,
             payload.answer,
             http_client=http_client,
+            budget=getattr(request.app.state, "gemini_budget", None),
         )
     finally:
         await concurrency_guard.release()
 
-    return EvaluateResponse(candidate=candidate)
+    return EvaluateResponse(candidate=candidate, modelName=model)

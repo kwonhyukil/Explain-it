@@ -497,3 +497,133 @@
   - 실제 대학생 파일럿 및 외부 대학 배포 실전 PDF 검증: **SKIP** (미제공 · 경진대회 이후 과제)
 - 남은 위험 및 제한사항:
   - 단일 브라우저/로컬 PC 저장 및 클라이언트 `PolicyEngine` 한계(공식 성적 평가 불가), 소형 4B 모델의 `studentQuote` 선택적 누락·오개념/누락 혼재 가능성, 이미지 스캔 OCR 및 수식 전용 PDF 미지원.
+
+## 2026-12-10 - v4.2 Phase 1 (IN_PROGRESS / LIVE BLOCKED)
+
+- Baseline: main 91fc4c1; branch v42_gemini_conversational_learning. No merge, push, or Phase 1 commit before the validation checkpoint.
+- Implemented: backend Gemini transport and server-side billing gate; opt-in PDF blueprint, rubric preparation and answer evaluation; local-only upload preservation on Gemini errors; evaluation provenance and original policy retained.
+- Verified without a Gemini key: API pytest 103 passed; web typecheck and 166 tests passed; production build and frontend secret/endpoint scan passed; targeted desktop/mobile Playwright run: 18 passed, including the consent/cost-gate test using HTTP fixtures.
+- Live Gemini: not run (0 calls). No GEMINI_API_KEY was configured in the checked local shell and .env; the Google project billing tier and quota still require confirmation. Do not enable GEMINI_PROJECT_CONFIRMED until checked.
+- Pending: real sample-only Gemini end-to-end validation, Phase 1 completion/commit and user checkpoint, remaining Gemini-only migration and Phase 2+ design work.
+
+### 2026-12-10 - Phase 1 live synthetic verification
+
+- AI Studio: free-tier project; 3.5 Flash Lite displayed 15 RPM / 250K TPM / 500 RPD. New Google auth-key format accepted by live requests. No credential printed, stored in test files, or committed. Existing local .env was not edited by the test.
+- PASS: actual Gemini generated three concepts from indexed synthetic lecture pages. Correct and revised answers matched both criteria; misconception was flagged; incomplete and unrelated answers missed both criteria.
+- PASS: dedicated synthetic application contract grounded and approved; correct application answer matched both criteria. An earlier ungrounded contract was blocked; transient upstream failures were observed. Bounded retry now caps each transport operation at three attempts; backend offline suite 104 passed.
+- BLOCKED/NOT RUN: browser-to-real-Gemini full PDF upload and 3-minute live rehearsal not verified (live smoke used synthetic extracted pages via the backend); default app still includes legacy Ollama behavior. Phase 1 not marked complete; no commit, merge, or push.
+
+### Phase 1 browser verification update
+
+- Default v4.2 uses Gemini and does not probe Ollama; legacy mode remains available to explicit compatibility builds with VITE_LEGACY_OLLAMA=true. Explicit Mock does not probe Ollama in the v4.2 build.
+- PASS: desktop/mobile consent E2E (2); real browser uploaded a newly generated synthetic PDF and opened the resulting Gemini roadmap (two and three concepts on separate runs, zero Ollama status requests).
+- BLOCKED: browser-driven rubric generation returned upstream 502; the separate synthetic backend rubric, explanation, revision, and transfer smoke runs passed. No 3-minute browser rehearsal or Phase 2 approval yet.
+- Latest typecheck and 166 frontend tests passed; production build and bundle check passed before the last explicit-Mock probe change. No branch commit or remote write.
+
+### Phase 1 browser retest
+
+- PASS twice: new synthetic PDF -> Gemini roadmap (3 concepts) -> grounded rubric -> first answer evaluation (HTTP 200), with zero Ollama status requests.
+- PASS: reload of the same browser session retained the Gemini attempt, live_user source, evaluation timestamp, and contract ID/version. On the persistence run the evaluation returned 1,275 input and 332 output tokens.
+- The earlier HTTP 502 did not reproduce; the original upstream status is not known. These browser checks exercised the first answer. Revision and transfer were verified separately against the real backend; their browser together-flow and the timed demonstration have not been verified.
+- Local paid settings and secrets remain unchanged. No merge or push.
+
+### Phase 1 browser acceptance checkpoint
+
+- PASS: synthetic PDF -> 3 Gemini concepts -> grounded rubric -> initial misconception -> corrected explanation (same contract version; 3/3 matched) -> new applied question (separate transfer rubric; Gemini HTTP 200) in a single browser session. History survived reload. Zero Ollama status requests in the test; no real student files sent.
+- Regression: backend 104 tests; frontend typecheck and 166 tests; prior targeted browser run 18 passed, and Gemini-default consent E2E passed on desktop and mobile. The earlier upstream 502 did not recur on this run.
+- No paid settings were changed. Phase 1 core path verified; exact representative call optimization, final demo timing and later UI work remain. Continue based on the user's instruction to run through 10.6 without pausing at routine checkpoints.
+
+### Phase 2 checkpoint
+
+- Gemini-default learner navigation is Home, History and Settings. Materials are linked from Home; instructor analysis is linked separately from Settings. Learner Settings and roadmap no longer expose Ollama troubleshooting actions. Existing routes and legacy build remain.
+- PASS: Vite production build and four responsive navigation/consent browser tests. No external Gemini call in these browser fixtures.
+
+### Phase 3 checkpoint
+
+- The Gemini PDF session renders a single conversation, common input, grounded progress counts, hold messaging, collapsible evidence, and requested correction-only hints without changing the evaluation policy.
+- PASS: live synthetic PDF browser session rendered one composer, revealed a requested hint, and completed revision with the same rubric and transfer with a separate rubric. Build and all 166 unit tests passed after the per-session consent change. Screenshots and final overflow/timing QA remain.
+
+### Phase 4 checkpoint
+
+- Gemini PDF results show BEFORE, AFTER, and TRANSFER separately. Only comparable explanation stages are described as a before/after comparison.
+- Remaining explanation criteria and review recommendations link back to learning. Non-Mock review actions retain the selected live engine.
+- The instructor report lists real independent Gemini attempts separately from bundled sample examples, excludes mock/no-score attempts, and never reports a synthetic student headcount.
+- Web production build and 167 web unit tests passed.
+
+### Phase 5 checkpoint and final QA (10.6)
+
+- Implemented: default demo no longer queries Ollama or local readiness endpoints; the Gemini CTA returns to the PDF-first home. Fixed home action wrapping at 360px. Results keep their next-concept action and evidence disclosures clearly say when no textbook quotation is available.
+- Reused: existing PDF extraction and indexing, policy/contract validators, session history, demo fixtures and Playwright infrastructure. The Gemini roadmap now shares in-flight work, caches only completed results keyed by document/pipeline version, and removes cached results when the index is deleted. Temporary quota retries honor short explicit retry hints; confirmed daily exhaustion stops without retry.
+- Proposal alignment: independent first explanation, guided re-explanation, uncued transfer and separately labeled instructor evidence remain intact. No extra database/authentication or new execution engine.
+- PASS: `npm run typecheck`, `npm test` (167), `npm run build`, `npm run check:contracts` (53 contracts), `npm run check:secrets`, API venv `python -B -m pytest -p no:cacheprovider` (107), v4.2 Playwright desktop/mobile (8); 360/390/768/1024/1440/1920px checked in a browser, including all six widths on the live result screen.
+- PASS (observed): real Gemini browser path A, synthetic PDF to verified before/after/transfer, 21.4 s and zero Ollama status requests; persisted provenance verified after reload. The four independent input categories were previously verified against real Gemini using synthetic inputs. The displayed judgments are not measured educational outcomes.
+- PASS: explicit Mock path B, synthetic sample run 4.983 s desktop / 4.869 s mobile, no browser API or external requests. Times are automated, not a timed human talk. Instructor samples and browser's actual records rendered in separate sections.
+- PASS (scope): scanned the exact configured key value against tracked paths, generated web build and all Git objects reachable from the tested branch head. No value printed. NOT RUN: exhaustive production log, browser storage/response and historical screenshot audit.
+- Observed limitation: a subsequent real run did not auto-confirm the generated criterion set; the app correctly did not issue an unverified evaluation. Don't promise every PDF will evaluate. The representative successful run made six application-level analysis/preparation/evaluation requests; Stage 2 transfer reuse (five-call target), end-to-end token/retry accounting and final billing ledger verification remain open. Verified at the configured free project; no billing changes. See `tasks/BACKLOG.md`.
+- Screenshot: after-state exists for the successful synthetic browser run. Matching baseline image and timed human rehearsal NOT RUN. Optional Phase 6 (OCR/sparse-text fallback) deferred.
+- Git: local `v42_gemini_conversational_learning` from baseline `91fc4c1`; phases 1–4 `505c96b`, `ea3cc02`, `b9f36ec`, `9d729ea`. No push or merge.
+
+Final code recheck: live synthetic Atomicity session also completed in 29.9 s with zero Ollama status requests, one composer, an available evidence disclosure, verified separate transfer rubric, and three result cards. The three evaluation responses reported 3,569 input tokens and 815 output tokens in total; this excludes roadmap/contract generation and any upstream retries.
+
+
+### Follow-up: paired Gemini evaluation prep and scanned PDF recovery
+
+- A single Gemini preparation can now produce independent explanation and transfer rubrics. Both must pass the existing grounding gates and have separate immutable contract IDs; the browser reuses a transfer rubric only when it matches the actual transfer question. If the paired rubric cannot be verified, prepare it separately instead of skipping validation.
+- A real synthetic browser run passed in 13.9 s, with no Ollama calls and zero separate transfer preparation requests. Five logical generation/evaluation calls; six actual HTTP calls including one retry. Another run correctly stopped because its explanation rubric was not verified.
+- Scanned PDFs without extractable text can switch to typed or pasted notes without sending the scanned PDF. Notes are labeled as notes, not a quotation from the scan. No OCR was added.
+- PASS: 109 backend tests, 167 web tests, 4 focused desktop/mobile browser tests, TypeScript checks. No push or merge.
+
+### 2026-12-10 — v4.2 Phase 0 재확인 및 Phase 1 보완 (LIVE BLOCKED)
+
+1. 기존 Phase 1~5 커밋이 있는 `v42_gemini_conversational_learning`에서 이어서 작업했다. PDF 로드맵·기준 준비·답변 평가와 기존 개념 평가가 동일한 Gemini 요청 정책을 사용한다. HTTP 200의 구조 오류는 한 번 보정하고, 전송 재시도를 합쳐 논리적 작업당 최대 3회다.
+2. 주요 변경은 `apps/api/app/providers/gemini.py`, `apps/api/app/main.py`, `apps/api/app/evaluation/`의 로드맵·기준 생성, 웹의 `learningService.ts`와 `LiveAIService.ts`, 관련 테스트다.
+3. 기존 Pydantic 모델, 평가 계약 검증, `PolicyEngine`, PDF 원문 대조, 학습 이력과 출처를 재사용했다. Phase 1의 기존 실모델 검증 이력은 위에 보존했다.
+4. 기존 개념 평가의 별도 Gemini HTTP 구현을 제거했다. 기본 웹 경로의 Ollama 비의존성은 기존 구현을 사용한다. 이번 브라우저 fixture의 체험 경로는 외부 AI 요청 0건이었다.
+5. 근거 기반 설명·교정·응용 흐름과 비교 정책을 유지했다. 구조 보정 뒤에도 근거 및 평가 정책 검증이 적용된다.
+6. 기존 개념 학습에도 세션 단위 전송 확인을 적용했다. 거절하면 제출을 진행하지 않으며 API가 확인 없는 답변을 차단한다. 이번 작업에는 Phase 2 화면 변경이 없다.
+7. PASS: `npm run typecheck`, `npm test` 168건, `npm run build`, `npm run check:contracts` 53건, `npm run check:secrets`, `uv run --project apps/api --offline --frozen pytest -q -p no:cacheprovider --basetemp .qa/pytest-v42-consent apps/api/tests` 115건, 기존 dev 서버 대상 Playwright `test v42 --workers=2` 10건. 6개 너비에서 가로 넘침을 검사했다. 체험 경로 자동 조작은 데스크톱 5.019초, 모바일 4.509초였다. 추적 파일·웹 빌드·기존 HEAD 이력에서 실제 키 값 노출을 검사했다.
+8. pytest 초기 실행은 Windows의 uv 캐시와 시스템 임시 폴더 권한에 막혔다. `UV_NO_CACHE=1`과 작업 영역의 pytest 임시 폴더로 재실행했다. 테스트 대역에 신규 구조 검증 인자와 동의 동작을 반영했다.
+9. BLOCKED: 현재 키가 연결된 프로젝트의 과금 등급·한도 재확인 대기. 이번 변경 후 실제 Gemini 요청은 0건이다. 현재 단계의 전체 실모델 브라우저 흐름·토큰·비용, 전체 Playwright 회귀, 매칭 스크린샷, 사람의 3분 리허설은 NOT RUN이다.
+10. 기준은 로컬 `main`/`origin/main` `91fc4c1`, 작업 시작 HEAD는 `c8ce54b`였다. Phase 1 보완분의 실모델 검증과 CHECKPOINT 01이 남아 있다. 새 커밋·병합·푸시는 없다.
+
+### 2026-12-10 — CHECKPOINT 01 재검증 (실모델 PASS · 사용자 확인 대기)
+
+1. 자체 제작 합성 PDF 업로드 → Gemini 로드맵 → 원문 기반 설명·응용 기준 함께 준비 → 오개념 진단 → 선택 힌트 → 같은 기준으로 재설명 → 별도 기준으로 응용 평가 → 결과 저장을 한 브라우저 세션에서 재검증했다. 새로고침 뒤 결과가 유지됐다.
+2. `local_contracts.py`의 응용 문항 생성 지시를 보완했다. README·BACKLOG·시연 가이드를 검증 결과에 맞췄다. 합성 결과 화면은 `.qa/v42-live-recheck.png`에 저장했다.
+3. 기존 PDF.js 추출, FastAPI 프록시, PDF 실제 인용 검증, 평가 계약, `PolicyEngine`, 브라우저 학습 기록을 사용했다. 테스트용 API는 별도 SQLite 파일을 사용했다.
+4. 최종 브라우저 검사에서 Ollama 요청 0건이었다. 체험 경로의 외부 AI 요청도 기존 Playwright 검사에서 0건이었다.
+5. 최초 설명에는 힌트가 없었고, 교정에서 1단계 힌트를 요청했다. 응용에서는 힌트가 없었고 교재에 없는 온라인 서점 포인트 차감·쿠폰 발급 사례를 적용했다.
+6. 설명·교정·응용은 같은 세션 URL과 입력창에서 진행했다. 별도 UI 개편은 이 체크포인트 범위에 포함하지 않았다.
+7. PASS: 최종 합성 브라우저 경로 20.308초(자동 조작), Gemini HTTP 5건(전부 200), 입력 4,726·출력 1,949·총 토큰 6,675. 별도 `/api/v1/evaluate` 실모델 4종도 정답·오개념·불충분·무관을 예상대로 구별했다. 최종 `uv run --project apps/api --offline --frozen pytest -q -p no:cacheprovider --basetemp .qa/pytest-v42-live-final apps/api/tests` 115건 및 직전 웹 168건·v4.2 Playwright 10건 PASS.
+8. 기본 샌드박스의 외부 연결 실패 후 승인된 네트워크 실행으로 확인했다. 첫 번째 성공 실행에서 교재 사례를 재사용해 응용 생성 지시를 수정한 뒤 새 상황으로 다시 검증했다.
+9. AI Studio에서 현재 키의 마스킹 정보와 일치하는 무료 프로젝트를 확인했다. 표시 한도는 15 RPM, 입력 250K TPM, 500 RPD였다. 별도 청구 원장 대조, 다중 세션 집계, 동일 뷰포트의 기준 화면 비교와 사람의 3분 리허설은 미검증이다.
+10. Phase 1 보완분은 `v42_gemini_conversational_learning`의 `fix(v4.2): enforce Gemini consent and bounded recovery`에 기록한다. 다음은 사용자 확인 후 기존 Phase 2 구현 재검증이다.
+
+### 2026-12-11 — v4.2 Phase 2~5 통합 마무리
+
+10.6까지 연속 진행하라는 사용자 지시에 따라 두 체크포인트의 검증을 한 번에 기록한다. 기준 `91fc4c1`, Phase 1 보완 `ed21004`, 작업 브랜치 `v42_gemini_conversational_learning`.
+
+| Phase | 1. 기능 · 2. 주요 파일 · 3. 재사용 | 4. 실행 의존성 · 5. 제안서 · 6. UX | 7. 검증 · 8. 수정 내용 | 9. 제한 · 10. 커밋과 다음 단계 |
+| --- | --- | --- | --- | --- |
+| 2 | PDF 홈, 3개 메뉴, 로드맵 및 선택한 개념의 백그라운드 준비. `DashboardPage`, `MaterialDetailPage`, `PdfUploadDropzone`, `pdfStudioPipeline`; 기존 PDF.js와 학습자료 저장소를 재사용. | 기본 화면에서 평가 기준과 로컬 AI 관리 기능을 숨겼다. 긴 자료는 분석에 사용한 본문 쪽과 발췌 한계를 표시한다. | v4.2 기본 Playwright 데스크톱·모바일에서 메뉴·자료 이동·동의·기준 비노출을 확인했다. 모바일에서 파일 선택 버튼이 먼저 보이도록 중복 안내를 줄였다. | 기존 자료에 쪽 메타데이터가 없으면 발췌 방식만 표시한다. `refactor(v4.2): streamline the PDF home and roadmap`. |
+| 3 | 단일 스크롤 대화, 상단 개념과 핵심 요소 바, 하단 입력창, 첨부 근거·선택 힌트. `SessionPage`, `styles/v36.css`; 기존 평가 결과와 힌트 이력을 재사용. | 최초와 응용에는 힌트를 표시하지 않는다. 교정과 응용을 한 세션 URL에서 이어간다. | 실모델로 설명·재설명·응용을 실행했다. 모바일 입력창의 카드 겹침을 고쳤고 두 브라우저에서 429·타임아웃·단절 뒤 초안 보존과 별도 Mock 이동을 확인했다. | 390px와 1440px 캡처. v4.1 기준 화면은 체험 교정, v4.2 화면은 합성 PDF의 실제 교정이다. `feat(v4.2): stabilize the conversational learning layout`. |
+| 4 | BEFORE·AFTER·TRANSFER, 바로잡은 오개념, 다음 복습, 교수자 보강 항목. `LearningResult`, `InstructorDashboard`, `evaluationSource`, `learningService`; 기존 이력과 검증 규칙을 사용. | 출처·실제 모델·질문·평가 기준·자료 버전을 보존한다. 교수자 리포트의 실제 응용 결과는 호환 기준끼리만 집계하며 예시 오개념과 따로 보여준다. | 실모델 3단계 기록을 새로고침한 뒤 출처·버전·시각과 확신도 null을 확인했다. 기존 기록·자료 버전 및 출처 비교 테스트를 통과했다. | 실제 리포트의 데이터 범위는 현재 브라우저다. `feat(v4.2): preserve assessment provenance and instructor reporting`. |
+| 5 | 검증된 준비 결과 캐시, 동시 요청 중복 제어, Gemini 실제 요청 상한과 사용량 로그, 오류 복구 및 회귀 검증. `local_routes.py`, `providers/gemini.py`, `main.py`, `playwright.config.ts`; 기존 FastAPI·SQLite·브라우저 저장소를 사용. | 상한은 단일 FastAPI 프로세스에서 분당 15건·최근 24시간 500건이며 재시도도 센다. 로그에 요청 ID·단계·상태·시간·모델·토큰을 남긴다. | 실모델 4종 및 PDF 전체 경로 PASS. 초안과 기존 Ollama·Gemini 기록이 체험 평가로 바뀌지 않게 막았다. 기본과 호환 모드의 E2E 테스트를 분리했다. | 청구 원장, 발표자 리허설, 운영 배포는 별도로 확인한다. `fix(v4.2): cap Gemini usage and verify competition routes`. |
+
+- **PASS** `npm run typecheck`, `npm test` 170건, `npm run build`, `npm run check:contracts` 53건, `npm run check:secrets`, `docker compose config --quiet`, `uv run --project apps/api --offline --frozen pytest -q -p no:cacheprovider --basetemp .qa/pytest-v42-release-2 apps/api/tests` 118건. Playwright 기본 12건, 레거시 108건. 360·390·768·1024·1440·1920px에서 기본 화면의 가로 넘침을 검사했다.
+- **PASS 경로 A** 14.587초 자동 조작. Gemini 모델 `gemini-3.5-flash-lite`의 HTTP 5건 모두 성공, 입력 5,107개·출력 1,953개·총 7,060개 토큰, 재시도와 Ollama 요청 0건. 별도의 실행에서는 두 번의 로드맵 `503`을 복구해 7건·21.508초로 완료했다. 근거 불일치가 발생한 실행은 평가를 중단했다. 무료 등급 확인 후 자체 제작 PDF와 테스트 답변만 사용했다.
+- **PASS 경로 B** 데스크톱 4.985초·모바일 4.859초 자동 조작, AI 요청 0건. `.qa/screens-v42/`에 동일 너비(390/1440px)의 홈·설정·교수자 및 기준 교정 캡처를 저장했다. `.qa/v42-conversation-390.png`, `.qa/v42-conversation-1440.png`, `.qa/v42-live-recheck.png`는 실제 합성 PDF 세션이다.
+- **PASS 시크릿 검사 범위** 실제 설정 키와 추적 파일·웹 빌드·Git 이력 및 실모델 시연 중 앱 API 응답·LocalStorage·SessionStorage를 대조했다. 별도 합성 PDF로 IndexedDB 레코드 8건을 검사했다. 로그 테스트는 키·본문·답변·원문 오류가 기록되지 않음을 검사했다. **NOT RUN** 전체 과거 이미지·배포 로그 검사, 별도 청구 원장 대조, 현장 발표자 리허설, 선택형 OCR.
+
+### 2026-12-11 — v4.2 Phase 6 선택 기능
+
+1. 스캔 PDF 복구 화면에서 키워드만 입력해 자기설명·자기점검 세션을 시작할 수 있다. 본문이 적은 PDF는 사전에서 제목이 일치할 때만 평가 후 복습 설명을 제공한다. 교수자 실제 기록은 개념별로 필터링한다.
+2. 주요 변경 파일은 `PdfUploadDropzone.tsx`, `workspaceService.ts`, `SessionPage.tsx`, `InstructorDashboard.tsx` 및 관련 테스트다.
+3. 기존 작업 공간의 과목·개념 저장, 자기점검 세션, 개념 사전과 실제 평가 집계를 재사용했다.
+4. 키워드 세션은 로컬 자기점검으로 실행된다. 신규 의존성과 서버 변경은 없다.
+5. 원문을 추출하지 못한 스캔이나 개념 사전 설명을 Gemini 평가 근거로 사용하지 않는다. 교수자 필터는 체험용 통계에 적용되지 않는다.
+6. 스캔 복구에서 노트 입력과 키워드 연습을 모두 제공하고, 본문이 적은 자료의 사전 보충은 교재 인용과 분리된 토글로 보여준다.
+7. PASS `npm run typecheck`, `npm test` 171건, `npm run build`, `npm run check:secrets`, v4.2 Playwright 12건. 데스크톱·모바일에서 스캔 이후 자기점검 답변이 점수 없이 기록되고 API 요청이 0건임을 확인했다.
+8. 390px에서 키워드 선택지가 긴 필기 입력 영역 아래에 묻혀 입력 순서를 조정했다. 화면 캡처는 `.qa/v42-keyword-390.png`, `.qa/v42-keyword-1440.png`에 저장했다.
+9. NOT RUN OCR·멀티모달 분석과 추가 실모델 요청. 사전에 일치하는 개념이 없으면 보충 설명을 제공하지 않는다.
+10. Phase 6 커밋 메시지는 `feat(v4.2): 스캔 복구와 개념별 학습 지원`이다.

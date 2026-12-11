@@ -234,6 +234,7 @@ export interface MaterialBlueprintResponse {
   summaryOneLine: string;
   concepts: BlueprintConceptItem[];
   samplingStrategy: "full_document" | "toc_and_stratified";
+  sampledSourcePages?: number[];
   includedChunkCount: number;
   totalChunkCount: number;
   totalPages: number;
@@ -312,6 +313,7 @@ export interface LearningMaterial {
   summaryOneLine?: string;
   blueprintStatus?: "pending" | "ready" | "fallback_rule" | "failed";
   samplingStrategy?: "full_document" | "toc_and_stratified";
+  sampledSourcePages?: number[];
   lowTextSlideWarning?: string;
   isSampleMaterial?: boolean;
   sampleDisclaimer?: string;
@@ -646,6 +648,7 @@ export interface Attempt {
   contractVersion?: number;
   contractTrustLevel?: "static_db" | "auto_verified_from_pdf" | "user_reviewed_material";
   evidenceSnapshotId?: string;
+  documentVersions?: LocalEvaluationContract["documentVersions"];
   policyVersion?: string;
   retrievalMode?: RetrievalExecutionMode;
   evaluatedAt?: string;

@@ -9,6 +9,7 @@ export interface LiveEvaluateOptions {
   questionId?: string;
   rubricId?: string;
   rubricScope?: RubricScope;
+  externalProcessingConfirmed?: true;
   /** Optional criterion IDs to emphasize in server-approved REVISE template. */
   revisionFocusCriterionIds?: string[];
 }
@@ -51,7 +52,7 @@ export async function evaluateLive(
   attemptCount = 1,
   timeoutMs = DEFAULT_LIVE_TIMEOUT_MS,
   options?: LiveEvaluateOptions,
-): Promise<LiveEvaluation> {
+): Promise<LiveEvaluation & { modelName?: string }> {
   if (!answer.trim()) {
     throw new LiveAIError("EMPTY_OR_SHORT", "설명을 입력한 뒤 제출해 주세요.");
   }
@@ -80,6 +81,7 @@ export async function evaluateLive(
     rubric_scope: contract.rubricScope,
     phase: contract.phase,
     answer,
+    external_processing_confirmed: options?.externalProcessingConfirmed === true,
   };
   if (
     contract.phase === "REVISE" &&
@@ -159,9 +161,9 @@ export async function evaluateLive(
   }
 
   try {
-    const data = (await response.json()) as { candidate?: Candidate };
+    const data = (await response.json()) as { candidate?: Candidate; modelName?: unknown };
     if (!data || !data.candidate) throw new Error("empty");
-    return evaluatePolicy({
+    const evaluation = evaluatePolicy({
       candidate: data.candidate,
       rubric,
       answerLength: answer.trim().length,
@@ -169,6 +171,7 @@ export async function evaluateLive(
       phase,
       attemptCount,
     });
+    return typeof data.modelName === "string" ? { ...evaluation, modelName: data.modelName } : evaluation;
   } catch {
     throw new LiveAIError(
       "INVALID_RESPONSE",

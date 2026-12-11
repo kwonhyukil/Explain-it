@@ -319,6 +319,7 @@ export interface SubmitProvenance {
   evaluatedQuestionText?: string;
   evaluatedQuestionId?: string;
   evidenceSnapshotId?: string;
+  documentVersions?: Attempt["documentVersions"];
   policyVersion?: string;
   retrievalMode?: import("./types").RetrievalExecutionMode;
   evaluatedAt?: string;
@@ -546,6 +547,7 @@ export function submit(
     contractVersion: provenance?.contractVersion,
     contractTrustLevel: provenance?.contractTrustLevel,
     evidenceSnapshotId: provenance?.evidenceSnapshotId,
+    documentVersions: provenance?.documentVersions?.map((reference) => ({ ...reference })),
     policyVersion: isLive ? (provenance?.policyVersion ?? "policy-v3.5") : undefined,
     retrievalMode: provenance?.retrievalMode,
     evaluatedAt: isLive ? (provenance?.evaluatedAt ?? now()) : undefined,
@@ -611,7 +613,8 @@ export function effectiveScenarioSteps(session: LearningSession): ScenarioStep[]
     const explainQ =
       session.customQuestionText?.trim() ||
       `'${session.conceptTitleSnapshot ?? session.conceptId}'의 핵심 원리를 자신의 언어로 설명해 주세요.`;
-    return [
+    const transferQ = session.customTransferQuestionText?.trim();
+    const steps: ScenarioStep[] = [
       {
         questionId: `${session.conceptId}-pdf-explain`,
         rubricId: `${session.conceptId}-pdf-rubric`,
@@ -633,8 +636,22 @@ export function effectiveScenarioSteps(session: LearningSession): ScenarioStep[]
           "앞선 AI 진단과 원문 근거를 바탕으로, 다르게 이해했거나 빠뜨린 핵심 개념을 보완해 다시 설명해 주세요.",
         sampleAnswer: "",
         evaluationKey: "revise_pass",
+        nextPhase: transferQ ? "TRANSFER" : undefined,
       },
     ];
+    if (transferQ) {
+      steps.push({
+        questionId: session.conceptId + "-pdf-transfer",
+        rubricId: session.conceptId + "-pdf-rubric-transfer",
+        rubricScope: "transfer",
+        targetCriterionIds: [],
+        phase: "TRANSFER",
+        question: transferQ,
+        sampleAnswer: "",
+        evaluationKey: "transfer_pass",
+      });
+    }
+    return steps;
   }
 
   const isIsolationLiveJourney =

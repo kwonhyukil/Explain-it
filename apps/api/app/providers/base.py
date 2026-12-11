@@ -209,6 +209,7 @@ async def read_bounded_stream_response(
     *,
     headers: dict[str, str] | None = None,
     json_body: dict | None = None,
+    response_headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Streams an upstream HTTP response and aborts immediately when cumulative bytes exceed `max_bytes` (FIX-04)."""
     async with client.stream(
@@ -218,6 +219,8 @@ async def read_bounded_stream_response(
         json=json_body,
     ) as upstream:
         status_code = upstream.status_code
+        if response_headers is not None and "retry-after" in upstream.headers:
+            response_headers["retry-after"] = upstream.headers["retry-after"]
         content_length = upstream.headers.get("content-length")
         if content_length:
             try:

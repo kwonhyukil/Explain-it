@@ -533,7 +533,7 @@ test.describe("Explain-It v4.0 — PDF-First Personal AI Learning Studio (V4-01 
       buffer: buildBlankPdfBuffer(),
     });
     await expect(page.getByRole("alert")).toContainText(/OCR\(이미지 문자 인식\)을 지원하지 않습니다/);
-    await page.getByRole("button", { name: "텍스트 붙여넣기로 전환" }).click();
+    await page.getByRole("button", { name: "필기나 요약으로 학습하기" }).click();
     await expect(page.getByPlaceholder(/공부한 강의 노트나 PDF/)).toBeVisible();
   });
 

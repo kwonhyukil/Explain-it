@@ -22,6 +22,8 @@ import {
   resolveConcept,
 } from "../services/workspaceService";
 
+const LEGACY_OLLAMA = import.meta.env.VITE_LEGACY_OLLAMA === "true";
+
 function reviewSourceBadge(source: ReviewRecommendation["source"]): {
   label: string;
   tone: string;
@@ -120,7 +122,7 @@ export default function DashboardPage() {
             customQuestionText: targetConcept.explainQuestion,
             customTransferQuestionText: targetConcept.transferQuestion,
             sessionEvaluationMode:
-              aiMode === "local_ai" ? "live_ai" : "self_check",
+              aiMode === "mock" ? "self_check" : "live_ai",
           },
     );
   };
@@ -137,12 +139,14 @@ export default function DashboardPage() {
             </span>
             <h1>읽었다고, 이해한 것은 아닙니다.</h1>
             <p className="v36-hero-sub">
-              수업에서 받은 강의자료 PDF를 올려 보세요. AI가 핵심 개념과 역설명
-              질문을 구성하고, 내 설명 속 오개념과 빠진 부분을 원문 근거로
-              진단해 스스로 교정하도록 도와드립니다.
+              강의자료를 올리고 핵심 개념을 내 말로 설명해 보세요.
+              원문 근거를 확인하며 설명을 보완할 수 있어요.
             </p>
           </div>
           <div className="v4-home-hero-actions">
+            {!LEGACY_OLLAMA && recentMaterials.length === 0 && (
+              <Button kind="ghost" onClick={() => navigate("/materials")}>내 강의자료 전체 보기</Button>
+            )}
             <button
               ref={guideTriggerRef}
               type="button"
@@ -207,11 +211,11 @@ export default function DashboardPage() {
         <section aria-label="최근 등록한 강의자료">
           <div className="v36-section-head">
             <div>
-              <h2>최근 등록한 강의자료</h2>
+            <h2>내 강의자료</h2>
               <p>자료를 선택하면 핵심 개념 로드맵에서 바로 역설명을 시작할 수 있어요.</p>
             </div>
             <Button kind="ghost" onClick={() => navigate("/materials")}>
-              내 강의실 전체 보기 <Icon name="arrow" size={15} />
+              내 강의자료 전체 보기 <Icon name="arrow" size={15} />
             </Button>
           </div>
           <div className="v4-material-grid">
@@ -312,7 +316,7 @@ export default function DashboardPage() {
       )}
 
       {/* First-Visit Simple 3-Step Guide (zero fake stats, zero hardcoded DB catalog) */}
-      {isFirstVisit && (
+      {LEGACY_OLLAMA && isFirstVisit && (
         <section className="v36-onboarding-strip" aria-label="Explain-It 학습 3단계">
           <div className="v36-section-head">
             <div>
@@ -386,7 +390,9 @@ export default function DashboardPage() {
                 <strong>1. PDF 강의자료 올리기</strong>
                 <p>
                   수업 PDF를 드래그해 올리거나 홈의 체험용 제작 PDF를 클릭하세요.
-                  브라우저에서 텍스트를 추출하고 내 PC 로컬 AI가 핵심 개념과 질문을 구성합니다.
+                  {LEGACY_OLLAMA
+                    ? "브라우저에서 텍스트를 추출하고 내 PC 로컬 AI가 핵심 개념과 질문을 구성합니다."
+                    : "외부 전송 안내를 확인하면 Gemini가 추출된 텍스트로 개념과 질문을 구성해요."}
                 </p>
               </li>
               <li>

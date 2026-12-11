@@ -38,6 +38,10 @@ test("체험 모드 기본값: 미평가 자유 입력은 제외하고 평가된
 });
 
 test("키가 없는 실제 AI는 안내와 체험 모드 복귀 옵션을 제공", async ({ page }) => {
+  await page.route("**/api/v1/evaluate", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ external_processing_confirmed: true });
+    await route.fulfill({ status: 503, json: { detail: "Gemini is not configured." } });
+  });
   await page.goto("/settings?tab=ai");
   await page.getByRole("radio", { name: /외부 AI/ }).click();
 
@@ -50,6 +54,7 @@ test("키가 없는 실제 AI는 안내와 체험 모드 복귀 옵션을 제공
   await page
     .getByRole("textbox", { name: "나의 설명" })
     .fill("트랜잭션 원자성과 일관성을 설명하는 실제 입력입니다.");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: /설명 제출하기/ }).click();
   await expect(
     page.getByRole("button", { name: "체험 모드로 전환" }),

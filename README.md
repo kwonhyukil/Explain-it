@@ -2,7 +2,16 @@
 
 > **읽었다고, 이해한 것은 아닙니다.** — *AI에게 배우는 것에서, AI에게 설명하는 것으로.*
 
-## v4.1 Competition Final Edition (최신 · `v4_competition_final_polish`)
+## v4.2 Gemini Conversational Learning Edition
+
+- `v42_gemini_conversational_learning`의 기본 경로는 홈 → PDF 업로드 → 개념 선택 → 한 화면에서 첫 설명·힌트·재설명·응용 → 학습 결과입니다. 실제 평가는 FastAPI를 경유해 Gemini를 사용합니다.
+- 실모델을 켜기 전에 Google AI Studio에서 백엔드 키가 속한 프로젝트의 과금 등급과 사용량 한도를 확인합니다. 서버 환경에서 `GEMINI_API_KEY`와 `GEMINI_PROJECT_CONFIRMED=true`를 설정합니다. 기본 모델은 `gemini-3.5-flash-lite`입니다. PDF 관련 텍스트와 답변의 외부 전송에는 사용자 확인이 필요합니다.
+- FastAPI 프로세스는 실제 Gemini 요청을 기본 분당 15건, 최근 24시간 500건으로 제한합니다. 재시도와 구조 보정도 포함하며 `GEMINI_MAX_REQUESTS_PER_MINUTE`, `GEMINI_MAX_REQUESTS_PER_DAY`로 설정할 수 있습니다. 프로젝트 전체 한도와 토큰·과금 내역은 Google AI Studio에서 확인합니다.
+- `/demo`의 **B. 비상용 Mock 시연**은 명시적으로 선택하는 체험 경로입니다. 설정의 교수자 리포트는 현재 브라우저에서 얻은 Gemini 기록과 체험용 예시를 따로 표시합니다.
+- 텍스트를 읽을 수 없는 스캔은 필기를 붙여넣거나 키워드만으로 자기점검을 시작할 수 있습니다. PDF 본문이 적을 때는 개념 사전에 일치하는 항목의 복습 설명을 본문 근거와 별도로 표시합니다.
+- [3분 시연 안내](docs/17_COMPETITION_DEMO_GUIDE.md) · [구현 및 검증 상태](tasks/STATUS.md)
+
+## v4.1 Competition Final Edition (`v4_competition_final_polish`)
 
 **Feature Freeze · UI/UX Polish · Demo Stabilization** 원칙에 따라 v4.0의 PDF-First AI 역설명 기능을 100% 보존하면서, **Premium AI Learning Studio** 시각 완성도와 P0 안정화 4건, 실제 로컬 Ollama 다중 문서 실측 및 3분 시연 안정화를 완료한 경진대회 최종 제출 버전입니다.
 
@@ -104,15 +113,9 @@
 - **이해 중심 진단 결과 & 접근성**: 결과 화면에서 정확히 설명한 개념·오개념·빠진 개념 3블록을 먼저 보여주고, 원클릭 큰 글씨 모드, 브라우저 한국어 음성 입출력(STT/TTS, 환경에 따라 네트워크 필요), `/guide`(이용 방법·접근성 설정) 보조 메뉴, Live AI 미지원 개념 사전 안내 및 타임아웃·오류 복구 행동을 제공합니다.
 - **현재 한계 및 향후 확장(P3)**: 등록된 학습 개념은 데이터베이스 4개(트랜잭션 3, 인덱스 1)이며, AI/프로그래밍 확장 과목·실제 PDF 파싱·RAG 기반 동적 루브릭·계정 동기화·실제 교수자 검토 전송은 미구현(준비 중) 상태입니다.
 
-## 선택형 Live AI 시연 (서버 프록시 방식)
+## Gemini 실행
 
-기본 모드는 Mock이며 외부 호출이 없습니다. 로컬에서 Live AI를 시험하려면 백엔드 서버 환경 변수에 `GEMINI_API_KEY=...`를 설정한 뒤 FastAPI 서버(`apps/api`, `uv run uvicorn app.main:app --port 8000`)와 웹 개발 서버(`npm run dev`)를 함께 실행하고 상단 `실제 AI`를 선택합니다. 브라우저는 `/api/v1/evaluate` 프록시로만 통신하며 API 키는 브라우저 번들에 포함되지 않습니다. **데이터베이스 4개 개념(`ACID 트랜잭션`, `트랜잭션 격리`, `COMMIT과 ROLLBACK`, `데이터베이스 인덱스`)**의 빠른 확인·설명·교정·응용·항목 복습에서 서버 권위 계약(`contracts/evaluation_contracts.v1.json`)을 바탕으로 Gemini 후보를 수신하고, 결정론적 `PolicyEngine`(80점/8점 · 핵심 항목 충족 · 오개념 0건 기준)이 점수와 분기를 결정합니다. Rate Limit·신뢰 프록시·본문/응답 크기 제한 환경 변수는 [`.env.example`](.env.example)을 참고하세요. 서버가 꺼져 있거나 키가 없으면 화면의 `체험 모드로 전환`으로 돌아갈 수 있습니다.
-
-화면의 강의자료 근거는 실제 승인 PDF 인용이 아니라 시연용 로컬 개념 카드 fixture입니다. 교수자 리포트는 가상 29명과 현재 브라우저의 로컬 기록만 합산합니다. 실제 학생 개인정보 입력에는 사용하지 마세요.
-
-2026 X+AI 융합 아이디어 창의경진대회 시연용 **Demo First 프론트엔드 프로토타입**입니다. 학생이 전공 개념을 스스로 설명하고, 근거 기반 진단을 확인하고, 교정한 뒤 새로운 상황에 적용하는 학습 흐름을 보여줍니다.
-
-기본 **Mock 모드**는 실제 AI 평가가 아닙니다. 자유 입력은 저장만 하며, 진단은 별도의 사전 등록 예시 답변에 연결됩니다. 판정·점수·근거·분기는 시나리오 fixture입니다. 답변과 학습 기록은 브라우저 LocalStorage에 저장됩니다. 선택형 Live AI 모드에서는 제출한 답변이 Gemini API로 전송됩니다.
+서버 환경에 Gemini 설정을 적용한 뒤 `apps/api`에서 `uv run uvicorn app.main:app --port 8000`을 실행합니다. 프로젝트 루트에서 `npm run dev`를 실행하고 홈에서 PDF를 등록합니다. 기본 웹 빌드는 FastAPI 프록시를 사용하며 키는 서버 환경에만 둡니다. 핵심 개념별 질문과 설명·응용 기준을 준비한 뒤 `PolicyEngine`이 검증된 후보로 학습 분기를 결정합니다. [서버 설정 예시](.env.example)
 
 ## 실행
 
@@ -123,7 +126,7 @@ npm ci
 npm run dev
 ```
 
-브라우저에서 `http://localhost:5173/`을 엽니다. API Key, Docker, DB가 필요하지 않습니다.
+브라우저에서 `http://localhost:5173/`을 엽니다. 외부 API 없이 시연하려면 `/demo`에서 **B. 비상용 Mock 시연**을 선택합니다.
 
 개발 서버가 5174 등 다른 포트를 표시하면 이전 5173 서버가 남아 있을 수 있습니다. 이전 서버를 실행한 터미널에서 `Ctrl+C`로 종료한 뒤 `npm run dev`를 다시 실행하고, 터미널에 표시된 주소를 엽니다. `tsc` 또는 `vite` 명령을 찾지 못하면 루트 폴더에서 `npm install`을 다시 실행한 뒤 `npm ls --depth=0`으로 의존성을 확인합니다.
 
@@ -140,7 +143,9 @@ uv run pytest -v
 
 실행 명령과 최신 pass/fail/skip 결과는 [tasks/STATUS.md](tasks/STATUS.md)에 기록합니다. 설치 후 로컬 서버와 정적 자산만으로 주요 시연 경로를 실행할 수 있습니다.
 
-## 시연 흐름
+`npm run test:e2e`는 Gemini 기본 화면을 검증합니다. 레거시 회귀는 `$env:EXPLAIN_IT_E2E_SUITE = 'legacy'`를 설정하고 같은 명령으로 실행합니다.
+
+## 이전 Demo First 시연 흐름
 
 1. **학습 시작**에서 `데이터베이스_07주차.pdf`를 선택하고 로컬 미리보기를 확인합니다.
 2. **샘플 개념 추출 시뮬레이션**을 누른 뒤 ACID 학습 미션을 시작합니다. 임의 PDF는 분석되지 않습니다.
