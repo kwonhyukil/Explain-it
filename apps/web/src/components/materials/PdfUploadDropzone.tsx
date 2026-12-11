@@ -81,6 +81,7 @@ export function PdfUploadDropzone({
           fallbackNotice: res.fallbackNotice,
           usedLocalAi: res.usedLocalAi,
           reusedExisting: res.reusedExisting,
+          geminiMaterialApproved: useGemini && Boolean(res.blueprint),
         },
       });
     } catch (err) {
@@ -298,10 +299,7 @@ export function PdfUploadDropzone({
             handleFilePick(file);
           }}
         >
-          {aiMode === "live" && (
-          <p className="v36-subcopy" role="note">Gemini 분석은 확인 후에만 자료 텍스트를 Google에 전송해요. 개인정보는 제거해 주세요.</p>
-        )}
-        <input
+          <input
             ref={fileInputRef}
             type="file"
             accept=".pdf,application/pdf"
@@ -320,7 +318,7 @@ export function PdfUploadDropzone({
             <strong>수업 강의자료 PDF를 끌어다 놓거나 선택해 주세요</strong>
             <p>
               최대 20MB · {aiMode === "live"
-                ? "원본 PDF를 보내지 않으며, 동의 후 추출한 텍스트만 Gemini에 전송합니다."
+                ? "동의 후 추출된 텍스트만 Google Gemini에 전송해요. 개인정보는 제거해 주세요."
                 : "이 모드에서는 Gemini로 자료를 전송하지 않습니다."}
             </p>
           </div>
@@ -365,11 +363,8 @@ export function PdfUploadDropzone({
       <div className="v4-sample-strip" aria-label="체험용 제작 샘플 PDF">
         <div className="v4-sample-strip-head">
           <span>
-            <Icon name="book" size={14} /> 지금 PDF가 없으신가요?{" "}
-            <strong>체험용 제작 강의노트 PDF</strong>로 실제 분석 흐름을 바로
-            확인해 보세요.
+            <Icon name="book" size={14} /> <strong>샘플 강의노트로 시작하기</strong>
           </span>
-          <Badge tone="slate">실제 PDF 파이프라인 실행</Badge>
         </div>
         <div className="v4-sample-grid">
           {BUNDLED_SAMPLE_PDFS.map((sample) => (

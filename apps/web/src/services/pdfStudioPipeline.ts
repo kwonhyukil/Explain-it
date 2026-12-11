@@ -222,14 +222,17 @@ export async function prepareConceptContractWithAutoIndex(
 export function prefetchConceptContractInBackground(input: {
   material: LearningMaterial;
   concept: LearningConcept;
+  geminiConsent?: true;
   fetchImpl?: typeof fetch;
 }): void {
   const settings = readLocalAiSettings();
-  if (!settings.selectedChatModel.trim()) return;
+  const modelName = input.geminiConsent ? GEMINI_MATERIAL_MODEL : settings.selectedChatModel;
+  if (!modelName.trim()) return;
   void prepareConceptContractWithAutoIndex(
     {
-      modelName: settings.selectedChatModel,
-      embeddingModel: settings.selectedEmbedModel || undefined,
+      modelName,
+      geminiConsent: input.geminiConsent,
+      embeddingModel: input.geminiConsent ? undefined : settings.selectedEmbedModel || undefined,
       conceptId: input.concept.id,
       conceptTitle: input.concept.title,
       subjectId: input.material.subjectId,
@@ -647,6 +650,7 @@ export async function runPdfStudioUploadPipeline(input: {
       `${extraction.pageCount}쪽 강의자료에서 핵심 개념 ${conceptsInput.length}개를 정리했습니다.`,
     blueprintStatus: blueprint ? "ready" : "fallback_rule",
     samplingStrategy: blueprint?.samplingStrategy,
+    sampledSourcePages: blueprint?.sampledSourcePages,
     lowTextSlideWarning: extraction.lowTextSlideWarning,
     isSampleMaterial: isSample,
     sampleDisclaimer,
@@ -759,6 +763,7 @@ export async function reanalyzeMaterialWithLocalAi(
     summaryOneLine: blueprint.summaryOneLine,
     blueprintStatus: "ready",
     samplingStrategy: blueprint.samplingStrategy,
+    sampledSourcePages: blueprint.sampledSourcePages,
     replaceLinkedConcepts: true,
     concepts: blueprint.concepts.map((c) => ({
       order: c.order,

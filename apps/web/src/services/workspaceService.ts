@@ -1327,6 +1327,7 @@ export const workspaceService = {
     summaryOneLine?: string;
     blueprintStatus: NonNullable<LearningMaterial["blueprintStatus"]>;
     samplingStrategy?: LearningMaterial["samplingStrategy"];
+    sampledSourcePages?: number[];
     lowTextSlideWarning?: string;
     isSampleMaterial?: boolean;
     sampleDisclaimer?: string;
@@ -1420,6 +1421,7 @@ export const workspaceService = {
         summaryOneLine: input.summaryOneLine ?? mat.summaryOneLine,
         blueprintStatus: input.blueprintStatus,
         samplingStrategy: input.samplingStrategy ?? mat.samplingStrategy,
+        sampledSourcePages: input.sampledSourcePages ?? mat.sampledSourcePages,
         lowTextSlideWarning: input.lowTextSlideWarning ?? mat.lowTextSlideWarning,
         isSampleMaterial: input.isSampleMaterial ?? mat.isSampleMaterial,
         sampleDisclaimer: input.sampleDisclaimer ?? mat.sampleDisclaimer,

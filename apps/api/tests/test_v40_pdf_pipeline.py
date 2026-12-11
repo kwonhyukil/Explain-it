@@ -194,6 +194,7 @@ async def test_blueprint_generation_orders_by_page_and_validates_anchors() -> No
 
     assert bp.inferredSubjectName == "운영체제"
     assert bp.samplingStrategy == "full_document"
+    assert bp.sampledSourcePages == [1, 2, 3]
     assert len(bp.concepts) == 2
     # Sorted by earliest page number (page 1 before page 3)
     assert bp.concepts[0].order == 1
