@@ -123,6 +123,7 @@ export default function SessionPage() {
   const [voiceError, setVoiceError] = useState("");
   const voiceRef = useRef<VoiceSession | null>(null);
   const submittingRef = useRef(false);
+  const timelineRef = useRef<HTMLElement>(null);
   const draftRef = useRef(draft);
   const scoreRef = useRef(score);
 
@@ -130,6 +131,11 @@ export default function SessionPage() {
     draftRef.current = draft;
     scoreRef.current = score;
   }, [draft, score]);
+
+  useEffect(() => {
+    const timeline = timelineRef.current;
+    if (timeline) timeline.scrollTop = timeline.scrollHeight;
+  }, [session?.id, session?.status, session?.stepIndex, session?.attempts.length, session?.hintLevel]);
 
   useEffect(() => {
     if (!session) return;
@@ -639,7 +645,7 @@ export default function SessionPage() {
 
   const conversationalMode =
     import.meta.env.VITE_LEGACY_OLLAMA !== "true" &&
-    aiMode === "live" && Boolean(session.materialId) &&
+    aiMode === "live" && !isSelfCheckSession(session) &&
     (session.status === "WAITING_INPUT" || session.status === "SHOWING_RESULT");
 
   if (conversationalMode && step) {
@@ -651,10 +657,13 @@ export default function SessionPage() {
     const needs = evaluation?.judgments.filter((item) =>
       item.verdict === "MISCONCEPTION" || item.verdict === "MISSING").slice(0, 2) ?? [];
     const focus = needs[0]?.title;
+    const focusEvidence = needs[0]?.evidence?.find((item) => item.groundingKind === "verbatim_quote");
     const optionalHints = [
       "답변에서 원리와 결과를 나누어 보세요.",
-      focus ? focus + "이 답변의 어느 부분과 연결되는지 생각해 보세요." : "원문에서 관련 원리를 찾아 보세요.",
-      "한 가지 예를 들고, 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.",
+      focus ? `‘${focus}’이 답변의 어느 부분과 연결되는지 생각해 보세요.` : "자료에서 관련 원리를 찾아 보세요.",
+      focusEvidence?.locator
+        ? `${focusEvidence.locator}의 근거를 펼쳐 보고, 그 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.`
+        : "한 가지 예를 들고, 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.",
     ];
     const materialSource = workspace.materials.find((material) => material.id === session.materialId)?.sourceType;
     const verbatimLabel = materialSource === "pdf_upload" ? "PDF 원문 인용"
@@ -663,6 +672,7 @@ export default function SessionPage() {
     const evidence = evaluation?.origin === "live"
       ? evaluation.judgments.flatMap((judgment) => judgment.evidence || []) : [];
     const distinctEvidence = evidence.filter((item, i) => evidence.findIndex((other) => other.id === item.id) === i);
+    const evidencePage = distinctEvidence.find((item) => item.groundingKind === "verbatim_quote")?.locator;
     return (
       <div className="v42-conversation">
         <header className="v42-conversation-head surface">
@@ -680,9 +690,10 @@ export default function SessionPage() {
           </div>
           <Button kind="ghost" onClick={() => void handleSaveAndExit()}>저장하고 나가기</Button>
         </header>
-        <section className="v42-timeline" aria-label="학습 대화">
+        <section ref={timelineRef} className="v42-timeline" aria-label="학습 대화" tabIndex={0}>
           {session.attempts.map((attempt) => {
             const result = getEffectiveEvaluation(attempt);
+            const matched = result?.judgments.find((item) => item.verdict === "MATCH");
             return (
               <div className="v42-turn" key={attempt.id}>
                 <article className="v42-chat-ai surface"><small>{phaseName[attempt.phase]}</small><p>{attempt.question}</p></article>
@@ -693,6 +704,7 @@ export default function SessionPage() {
                     <p>{result.passed === null
                       ? "이번 설명을 충분히 확인하기 어려웠어요. 조금 더 구체적으로 설명하거나 다시 시도해 주세요."
                       : result.summary}</p>
+                    {result.passed === false && matched && <p>‘{matched.title}’은 설명에 잘 반영됐어요.</p>}
                     {attempt.id === latest?.id && result.passed === false && needs.length > 0 && (
                       <p>{needs.map((item) => item.title).join(", ")}을 답변과 어떻게 연결할 수 있을까요?</p>
                     )}
@@ -703,7 +715,7 @@ export default function SessionPage() {
           })}
           {evaluation && (
             <details className="v42-chat-ai surface">
-              <summary>교재 근거 보기</summary>
+              <summary>{evidencePage ? `교재 근거 보기 · ${evidencePage}` : "교재 근거 보기"}</summary>
               {!distinctEvidence.length && <p>이 답변에서 확인된 교재 인용이 아직 없어요.</p>}
               {distinctEvidence.slice(0, 4).map((item) => (
                 <blockquote key={item.id}>
@@ -738,12 +750,17 @@ export default function SessionPage() {
               }} disabled={busy} />
               <div className="v36-inline-actions">
                 <Button onClick={handleSubmit} disabled={busy || !draft.trim()}>
-                  {busy ? "평가 중..." : "설명 제출하기"}
+                  {busy ? "평가 중..." : error ? "다시 시도" : "설명 제출하기"}
                 </Button>
                 {busy && activeRunId && (
                   <Button kind="ghost" onClick={() => void cancelActiveEvaluation()}>평가 취소</Button>
                 )}
-                {error && !busy && <Button kind="ghost" onClick={() => setAiMode("mock")}>체험 모드로 전환</Button>}
+                {error && !busy && (
+                  <Button kind="ghost" onClick={async () => {
+                    await action(session.id, "pause", draft, score);
+                    navigate("/demo");
+                  }}>별도 체험 시작</Button>
+                )}
               </div>
             </>
           ) : nextTransition && (
