@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 from app.providers.base import ProviderError
-from app.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiProvider
+from app.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiProvider, GeminiRequestBudget
 
 
 def generate(handler):
@@ -117,6 +117,48 @@ def test_transient_upstream_errors_stop_after_three_attempts(monkeypatch):
     assert len(calls) == 3
 
 
+def test_project_budget_and_usage_logs_are_shared_without_logging_payload(monkeypatch, caplog):
+    monkeypatch.setenv("GEMINI_PROJECT_CONFIRMED", "true")
+    caplog.set_level("INFO", logger="uvicorn.error")
+    calls = []
+    budget = GeminiRequestBudget(per_minute=2, per_day=10)
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503, text="private upstream detail")
+        return httpx.Response(200, json={
+            "candidates": [{"content": {"parts": [{"text": "{}"}]}}],
+            "usageMetadata": {"promptTokenCount": 27, "totalTokenCount": 35},
+        })
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            for stage in ("roadmap", "prepare_concept"):
+                await GeminiProvider("secret-key", client, budget=budget, stage=stage).chat_json(
+                    model=DEFAULT_GEMINI_MODEL, system_prompt="private prompt", user_payload={"answer": "private answer"},
+                    json_schema={"type": "object"},
+                )
+
+    with pytest.raises(ProviderError) as error:
+        asyncio.run(run())
+    assert error.value.code == "GEMINI_RATE_LIMIT"
+    assert len(calls) == 2
+    audit = [record.message for record in caplog.records if record.message.startswith("Gemini request")]
+    assert len(audit) == 2
+    assert "HTTP_503" in audit[0]
+    assert "'totalTokenCount': 35" in audit[1]
+    assert not any(secret in " ".join(audit) for secret in ("secret-key", "private prompt", "private answer", "private upstream detail"))
+
+
+def test_project_budget_obeys_daily_window():
+    budget = GeminiRequestBudget(per_minute=15, per_day=1)
+    budget.reserve()
+    with pytest.raises(ProviderError) as error:
+        budget.reserve()
+    assert error.value.code == "GEMINI_DAILY_QUOTA"
+
+
 @pytest.mark.parametrize(("statuses", "success"), [
     ([200, 200], True),
     ([200, 200], False),
@@ -202,3 +244,50 @@ def test_blueprint_cache_is_versioned_and_respects_consent(monkeypatch):
         document.document_version += 1
         assert client.post(path, json=payload).json() == {"blueprint": {"version": 2}}
     assert calls == [1, 2]
+
+
+def test_preparation_cache_reuses_only_verified_matching_inputs(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from app.main import app, local_services
+    from app import local_routes
+
+    monkeypatch.setenv("GEMINI_PROJECT_CONFIRMED", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.setenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+    monkeypatch.delenv("LOCAL_API_TOKEN", raising=False)
+    monkeypatch.setattr(local_services, "_prepared_cache", {})
+    doc = SimpleNamespace(content_hash="content-v1", document_version=1)
+    monkeypatch.setattr(local_services.doc_store, "get_document_status", lambda _: doc)
+    monkeypatch.setattr(local_services.doc_store, "delete_document", lambda _: True)
+    calls = []
+
+    async def fake_prepare(**kwargs):
+        question = kwargs["explain_question"]
+        calls.append((doc.document_version, question, kwargs["model_name"]))
+        verified = question != "ungrounded"
+        return SimpleNamespace(autoConfirmed=verified, contract=object() if verified else None,
+                               model_dump=lambda: {"autoConfirmed": verified})
+
+    monkeypatch.setattr(local_routes, "prepare_concept_contract", fake_prepare)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+        path = "/api/v1/materials/prepare-concept"
+        payload = {"model_name": DEFAULT_GEMINI_MODEL, "ai_engine": "gemini", "external_processing_confirmed": True,
+                   "concept_id": "synthetic-concept", "concept_title": "Atomicity", "subject_id": "synthetic",
+                   "document_ids": ["prepare-cache-synthetic"], "explain_question": "initial"}
+        assert client.post(path, json=payload).json() == {"autoConfirmed": True}
+        assert client.post(path, json=payload).json() == {"autoConfirmed": True}
+        assert client.post(path, json={**payload, "external_processing_confirmed": False}).status_code == 403
+        for question in ("changed", "ungrounded", "ungrounded"):
+            assert client.post(path, json={**payload, "explain_question": question}).status_code == 200
+        doc.document_version = 2
+        assert client.post(path, json=payload).status_code == 200
+        monkeypatch.setenv("GEMINI_MODEL", "gemini-test-other")
+        assert client.post(path, json=payload).status_code == 200
+        assert calls[-1][-1] == "gemini-test-other"
+        assert client.delete("/api/v1/materials/prepare-cache-synthetic/index").status_code == 200
+        assert client.post(path, json=payload).status_code == 200
+    assert [request[:2] for request in calls] == [
+        (1, "initial"), (1, "changed"), (1, "ungrounded"), (1, "ungrounded"),
+        (2, "initial"), (2, "initial"), (2, "initial"),
+    ]

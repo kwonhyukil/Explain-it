@@ -598,3 +598,19 @@ Final code recheck: live synthetic Atomicity session also completed in 29.9 s wi
 8. 기본 샌드박스의 외부 연결 실패 후 승인된 네트워크 실행으로 확인했다. 첫 번째 성공 실행에서 교재 사례를 재사용해 응용 생성 지시를 수정한 뒤 새 상황으로 다시 검증했다.
 9. AI Studio에서 현재 키의 마스킹 정보와 일치하는 무료 프로젝트를 확인했다. 표시 한도는 15 RPM, 입력 250K TPM, 500 RPD였다. 별도 청구 원장 대조, 다중 세션 집계, 동일 뷰포트의 기준 화면 비교와 사람의 3분 리허설은 미검증이다.
 10. Phase 1 보완분은 `v42_gemini_conversational_learning`의 `fix(v4.2): enforce Gemini consent and bounded recovery`에 기록한다. 다음은 사용자 확인 후 기존 Phase 2 구현 재검증이다.
+
+### 2026-12-11 — v4.2 Phase 2~5 통합 마무리
+
+10.6까지 연속 진행하라는 사용자 지시에 따라 두 체크포인트의 검증을 한 번에 기록한다. 기준 `91fc4c1`, Phase 1 보완 `ed21004`, 작업 브랜치 `v42_gemini_conversational_learning`.
+
+| Phase | 1. 기능 · 2. 주요 파일 · 3. 재사용 | 4. 실행 의존성 · 5. 제안서 · 6. UX | 7. 검증 · 8. 수정 내용 | 9. 제한 · 10. 커밋과 다음 단계 |
+| --- | --- | --- | --- | --- |
+| 2 | PDF 홈, 3개 메뉴, 로드맵 및 선택한 개념의 백그라운드 준비. `DashboardPage`, `MaterialDetailPage`, `PdfUploadDropzone`, `pdfStudioPipeline`; 기존 PDF.js와 학습자료 저장소를 재사용. | 기본 화면에서 평가 기준과 로컬 AI 관리 기능을 숨겼다. 긴 자료는 분석에 사용한 본문 쪽과 발췌 한계를 표시한다. | v4.2 기본 Playwright 데스크톱·모바일에서 메뉴·자료 이동·동의·기준 비노출을 확인했다. 모바일에서 파일 선택 버튼이 먼저 보이도록 중복 안내를 줄였다. | 기존 자료에 쪽 메타데이터가 없으면 발췌 방식만 표시한다. `refactor(v4.2): streamline the PDF home and roadmap`. |
+| 3 | 단일 스크롤 대화, 상단 개념과 핵심 요소 바, 하단 입력창, 첨부 근거·선택 힌트. `SessionPage`, `styles/v36.css`; 기존 평가 결과와 힌트 이력을 재사용. | 최초와 응용에는 힌트를 표시하지 않는다. 교정과 응용을 한 세션 URL에서 이어간다. | 실모델로 설명·재설명·응용을 실행했다. 모바일 입력창의 카드 겹침을 고쳤고 두 브라우저에서 429·타임아웃·단절 뒤 초안 보존과 별도 Mock 이동을 확인했다. | 390px와 1440px 캡처. v4.1 기준 화면은 체험 교정, v4.2 화면은 합성 PDF의 실제 교정이다. `feat(v4.2): stabilize the conversational learning layout`. |
+| 4 | BEFORE·AFTER·TRANSFER, 바로잡은 오개념, 다음 복습, 교수자 보강 항목. `LearningResult`, `InstructorDashboard`, `evaluationSource`, `learningService`; 기존 이력과 검증 규칙을 사용. | 출처·실제 모델·질문·평가 기준·자료 버전을 보존한다. 교수자 리포트의 실제 응용 결과는 호환 기준끼리만 집계하며 예시 오개념과 따로 보여준다. | 실모델 3단계 기록을 새로고침한 뒤 출처·버전·시각과 확신도 null을 확인했다. 기존 기록·자료 버전 및 출처 비교 테스트를 통과했다. | 실제 리포트의 데이터 범위는 현재 브라우저다. `feat(v4.2): preserve assessment provenance and instructor reporting`. |
+| 5 | 검증된 준비 결과 캐시, 동시 요청 중복 제어, Gemini 실제 요청 상한과 사용량 로그, 오류 복구 및 회귀 검증. `local_routes.py`, `providers/gemini.py`, `main.py`, `playwright.config.ts`; 기존 FastAPI·SQLite·브라우저 저장소를 사용. | 상한은 단일 FastAPI 프로세스에서 분당 15건·최근 24시간 500건이며 재시도도 센다. 로그에 요청 ID·단계·상태·시간·모델·토큰을 남긴다. | 실모델 4종 및 PDF 전체 경로 PASS. 초안과 기존 Ollama·Gemini 기록이 체험 평가로 바뀌지 않게 막았다. 기본과 호환 모드의 E2E 테스트를 분리했다. | 청구 원장, 발표자 리허설, 운영 배포는 별도로 확인한다. `fix(v4.2): cap Gemini usage and verify competition routes`. |
+
+- **PASS** `npm run typecheck`, `npm test` 170건, `npm run build`, `npm run check:contracts` 53건, `npm run check:secrets`, `docker compose config --quiet`, `uv run --project apps/api --offline --frozen pytest -q -p no:cacheprovider --basetemp .qa/pytest-v42-release-2 apps/api/tests` 118건. Playwright 기본 12건, 레거시 108건. 360·390·768·1024·1440·1920px에서 기본 화면의 가로 넘침을 검사했다.
+- **PASS 경로 A** 14.587초 자동 조작. Gemini 모델 `gemini-3.5-flash-lite`의 HTTP 5건 모두 성공, 입력 5,107개·출력 1,953개·총 7,060개 토큰, 재시도와 Ollama 요청 0건. 별도의 실행에서는 두 번의 로드맵 `503`을 복구해 7건·21.508초로 완료했다. 근거 불일치가 발생한 실행은 평가를 중단했다. 무료 등급 확인 후 자체 제작 PDF와 테스트 답변만 사용했다.
+- **PASS 경로 B** 데스크톱 4.985초·모바일 4.859초 자동 조작, AI 요청 0건. `.qa/screens-v42/`에 동일 너비(390/1440px)의 홈·설정·교수자 및 기준 교정 캡처를 저장했다. `.qa/v42-conversation-390.png`, `.qa/v42-conversation-1440.png`, `.qa/v42-live-recheck.png`는 실제 합성 PDF 세션이다.
+- **PASS 시크릿 검사 범위** 실제 설정 키와 추적 파일·웹 빌드·Git 이력 및 실모델 시연 중 앱 API 응답·LocalStorage·SessionStorage를 대조했다. 별도 합성 PDF로 IndexedDB 레코드 8건을 검사했다. 로그 테스트는 키·본문·답변·원문 오류가 기록되지 않음을 검사했다. **NOT RUN** 전체 과거 이미지·배포 로그 검사, 별도 청구 원장 대조, 현장 발표자 리허설, 선택형 OCR.

@@ -213,7 +213,10 @@
 - [x] Reuse a separately grounded transfer contract from the same Gemini preparation; five planned calls, with bounded fallback or retry when required.
 - [x] Share the three-attempt transport and schema-repair budget across PDF generation, rubric preparation, and both evaluation routes. Verify consent enforcement on both evaluation routes.
 - [x] Reconfirm the Gemini project's billing and quotas and rerun the synthetic browser flow on the revised provider with an application scenario absent from the sample PDF.
-- [ ] Confirm CHECKPOINT 01 before reviewing the existing Phase 2 implementation.
-- [ ] Meter quota/usage across simultaneous sessions and log aggregate token/cost diagnostics without prompts or secrets.
-- [ ] Capture before/after UI at matching viewports and run a timed human rehearsal on the presentation computer.
-- [ ] Extend screenshot, browser-storage, and live response secret audit coverage, and automate timeout/429 recovery through the browser.
+- [x] Continue through CHECKPOINT 01 and CHECKPOINT 02 under the user's 10.6 instruction to report together.
+- [x] Meter actual Gemini HTTP calls across sessions in one FastAPI process, including retries, and record per-call token metadata and status without prompts, answers, or secrets.
+- [x] Capture matching v4.1/v4.2 home, settings, and instructor screens at 390px and 1440px. Capture the v4.2 live session and three-part result.
+- [x] Verify that 429, timeout, and browser disconnect recovery preserve the draft and that an explicit Mock run starts a separate session.
+- [ ] Compare separate billing records and run a timed human rehearsal on the presentation computer. Automated paths A and B were timed.
+- [x] Inspect app API responses, LocalStorage, SessionStorage, and synthetic PDF IndexedDB records for the exact configured key.
+- [ ] Extend secret checks to historical screenshots and any deployed production logs.

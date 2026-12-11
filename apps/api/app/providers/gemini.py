@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import time
+from collections import deque
 from typing import Any, NoReturn
+from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException, status
@@ -25,6 +28,29 @@ from app.providers.base import (
 
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+_usage_logger = logging.getLogger("uvicorn.error")
+
+
+class GeminiRequestBudget:
+    """Process-wide admission for actual requests, including retries and repairs."""
+
+    def __init__(self, per_minute: int, per_day: int) -> None:
+        self.per_minute = max(1, per_minute)
+        self.per_day = max(1, per_day)
+        self.minute: deque[float] = deque()
+        self.day: deque[float] = deque()
+
+    def reserve(self) -> None:
+        now = time.monotonic()
+        for entries, window in ((self.minute, 60), (self.day, 86_400)):
+            while entries and entries[0] <= now - window:
+                entries.popleft()
+        if len(self.day) >= self.per_day:
+            raise ProviderError("GEMINI_DAILY_QUOTA", "The server's daily Gemini request budget is exhausted.", 429)
+        if len(self.minute) >= self.per_minute:
+            raise ProviderError("GEMINI_RATE_LIMIT", "The server's Gemini request rate is limited.", 429)
+        self.minute.append(now)
+        self.day.append(now)
 
 
 def require_gemini_project_confirmation() -> None:
@@ -41,9 +67,14 @@ class GeminiProvider:
         self,
         api_key: str,
         http_client: httpx.AsyncClient | None = None,
+        *,
+        budget: GeminiRequestBudget | None = None,
+        stage: str = "evaluation",
     ) -> None:
         self.api_key = api_key
         self._http_client = http_client
+        self._budget = budget
+        self._stage = stage
 
     async def chat_json(
         self,
@@ -81,11 +112,32 @@ class GeminiProvider:
         started = time.perf_counter()
 
         async def request_once(client: httpx.AsyncClient) -> tuple[int, bytes, str]:
+            if self._budget is not None:
+                self._budget.reserve()
+            request_id = uuid4().hex
+            request_started = time.perf_counter()
             response_headers: dict[str, str] = {}
-            code, raw = await read_bounded_stream_response(
-                client, "POST", endpoint, max_response_bytes, headers=headers, json_body=body,
-                response_headers=response_headers,
-            )
+            code = None
+            error_code = None
+            tokens: dict[str, int] = {}
+            try:
+                code, raw = await read_bounded_stream_response(
+                    client, "POST", endpoint, max_response_bytes, headers=headers, json_body=body,
+                    response_headers=response_headers,
+                )
+                if code == 200:
+                    tokens = _gemini_usage(raw)
+                else:
+                    error_code = f"HTTP_{code}"
+            except (httpx.HTTPError, HTTPException) as exc:
+                error_code = type(exc).__name__
+                raise
+            finally:
+                _usage_logger.info("Gemini request %s", {
+                    "request_id": request_id, "stage": self._stage, "model": model,
+                    "status": code, "duration_ms": round((time.perf_counter() - request_started) * 1000, 2),
+                    "tokens": tokens, "error_code": error_code, "cached": False,
+                })
             return code, raw, response_headers.get("retry-after", "")
 
         def reject_status(code: int) -> NoReturn:
@@ -210,3 +262,17 @@ class GeminiProvider:
         return ProviderExtractionResult(
             candidate=CandidatePayload.model_validate(parsed), metrics=metrics,
         )
+
+
+def _gemini_usage(raw: bytes) -> dict[str, int]:
+    try:
+        usage = json.loads(raw).get("usageMetadata")
+    except (ValueError, AttributeError):
+        return {}
+    if not isinstance(usage, dict):
+        return {}
+    return {
+        field: usage[field]
+        for field in ("promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "totalTokenCount")
+        if type(usage.get(field)) is int and usage[field] >= 0
+    }

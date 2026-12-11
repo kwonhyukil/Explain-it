@@ -29,7 +29,7 @@ from app.contracts import (
 )
 from app.local_routes import LocalServicesContainer, create_local_router
 from app.providers.base import ProviderError
-from app.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiProvider, require_gemini_project_confirmation
+from app.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiProvider, GeminiRequestBudget, require_gemini_project_confirmation
 from app.security import (
     ConcurrencyGuard,
     SlidingWindowRateLimiter,
@@ -131,6 +131,7 @@ class CandidatePayload(BaseModel):
 
 class EvaluateResponse(BaseModel):
     candidate: CandidatePayload
+    modelName: str
 
 
 def _env_int(name: str, default: int, minimum: int = 1) -> int:
@@ -252,11 +253,16 @@ async def lifespan(application: FastAPI):
         trust_env=False,
     ) as ollama_client:
         application.state.http_client = gemini_client
+        application.state.gemini_budget = GeminiRequestBudget(
+            per_minute=_env_int("GEMINI_MAX_REQUESTS_PER_MINUTE", 15),
+            per_day=_env_int("GEMINI_MAX_REQUESTS_PER_DAY", 500),
+        )
         local_services._ollama_http_client = ollama_client
         try:
             yield
         finally:
             application.state.http_client = None
+            application.state.gemini_budget = None
             local_services._ollama_http_client = None
 
 
@@ -449,6 +455,7 @@ async def _call_gemini(
     effective_question: str,
     answer: str,
     http_client: httpx.AsyncClient | None = None,
+    budget: GeminiRequestBudget | None = None,
 ) -> CandidatePayload:
     user_payload = {
         "question": effective_question,
@@ -470,7 +477,7 @@ async def _call_gemini(
         "answer": answer,
     }
     try:
-        parsed, _ = await GeminiProvider(api_key, http_client).chat_json(
+        parsed, _ = await GeminiProvider(api_key, http_client, budget=budget, stage=contract.phase).chat_json(
             model=model,
             system_prompt=SYSTEM_INSTRUCTION,
             user_payload=user_payload,
@@ -546,17 +553,19 @@ async def evaluate(request: Request, payload: EvaluateRequest) -> EvaluateRespon
             detail="Too many concurrent AI evaluation requests. Please try again shortly.",
         )
 
+    model = _gemini_model()
     try:
         http_client = getattr(request.app.state, "http_client", None)
         candidate = await _call_gemini(
             api_key,
-            _gemini_model(),
+            model,
             contract,
             effective_question,
             payload.answer,
             http_client=http_client,
+            budget=getattr(request.app.state, "gemini_budget", None),
         )
     finally:
         await concurrency_guard.release()
 
-    return EvaluateResponse(candidate=candidate)
+    return EvaluateResponse(candidate=candidate, modelName=model)
