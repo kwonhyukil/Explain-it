@@ -646,3 +646,9 @@ Final code recheck: live synthetic Atomicity session also completed in 29.9 s wi
 - 변경 파일은 apps/web의 학습·자료·기록·분석 화면, 스타일, 평가 출처와 서비스 타입, E2E와 설정, 루트 package.json 및 dev-all.mjs, README와 [검증 자료](../docs/v44-ux-first/README.md)다.
 - npm.cmd run check:contracts 53개, npm.cmd run typecheck, npm.cmd test 195건, npm.cmd run build, npm.cmd run check:secrets 통과. apps/api에서 .venv/Scripts/python.exe -m pytest -q --tb=short -p no:cacheprovider 129건 통과, 경고 1건. EXPLAIN_IT_E2E_PREVIEW=1 및 EXPLAIN_IT_CAPTURE=1로 npm.cmd run test:e2e 18건 통과. 최종 기본 모음 실패 0, 건너뜀 0. 초기 실패와 수정 내역은 검증 자료에 기록.
 - npm.cmd run dev:all 실행. Gemini 합성 PDF 실세션 요청 8회 중 200 응답 6회, 503 응답 2회 후 재시도 성공. 최초 설명 6.7점 → 재설명 10점, 응용 별도 통과. 원문 전체 쪽과 저장 이력 재확인. 후속 교정 질문 보완은 단위 검증. 다음은 실제 발표 환경, 키보드, 사람 대상 사용성 검토다.
+
+## 2026-12-12 · 월요일 발표용 PDF 실검증 / FR-01·05·06·07·08·09·12, T03~06
+- 승인 범위는 제공 PDF 7종과 시연용 답변의 무료 Gemini 요청 최대 60회다. 비공개 로컬 실행과 녹화로 진행했고 외부 배포는 하지 않았다. 전용 프로세스에서 수정 전 3회, 수정 후 30회로 총 33회 요청했다. HTTP 200 26회와 503 7회이며 재시도로 복구했다. 전용 서버는 종료했다. 프로젝트 청구 내역은 미대조다.
+- IT 시험에서 정의는 맞고 동시 성립을 틀린 답을 통과시킨 사례가 있어 apps/api/app/evaluation/local_contracts.py 및 apps/api/app/providers/base.py의 관계 평가와 결론 대조 지시를 보완했다. 같은 오답을 새 질문·기준으로 시험해 오개념 판정을 확인했다. 모델 오판 가능성은 남는다. 기존 계약을 소급 변경하지 않았다.
+- apps/api에서 .venv/Scripts/python.exe -m pytest -q --tb=short -p no:cacheprovider 결과 129 pass, 0 fail, 0 skip, 경고 1건. 별도 Chromium 실검증은 PDF 7종 14쪽, 개념 26개, 최초 설명 및 인용 확인 7건. 교착 상태는 첫 설명 5점, 힌트 1회, 재설명 10점, 별도 응용 통과 및 새로고침 복원. 응용은 원문 사례와 장치 소재가 유사했다. 나머지 6종은 최초 진단까지 검증했고 전 과정은 미검증이다.
+- 로컬 발표 산출물은 presentation/의 MP4 본편·요약본 및 발표 노트 PDF다. 시연 문서와 녹화물은 원격 저장소에 공개하지 않는다. 다음은 발표 PC 리허설이다.
