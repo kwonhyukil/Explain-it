@@ -4,6 +4,7 @@ import { generateStableId } from "../infrastructure/id";
 import type {
   GroundingReport,
   LiveEvaluation,
+  LearningMaterial,
   LocalContractCriterion,
   LocalEvaluationContract,
   MaterialBlueprintResponse,
@@ -917,6 +918,8 @@ export interface LocalEvaluateResult {
  * NEVER falls back to Gemini or any external paid API on failure (AI-09).
  */
 export async function evaluateWithLocalAI(input: {
+  materials?: Pick<LearningMaterial, "id" | "title" | "fileName" | "version" | "contentHash">[];
+  materialSnapshot?: { id: string; title: string };
   conceptId: string;
   phase: Phase;
   answer: string;
@@ -1057,8 +1060,34 @@ export async function evaluateWithLocalAI(input: {
     throw new LocalAIError("CONTRACT_MISMATCH", "질문 또는 평가 기준 버전이 달라서 결과를 저장하지 않았어요. 자료에서 학습을 다시 시작해 주세요.");
   }
   const candidate = body.candidate as Candidate;
-  const approvedSources = (body.approvedSources as { id: string; page: string; text: string }[]) ?? [];
-  const rubricItems = (body.rubricItems as LiveRubric["rubricItems"]) ?? [];
+  const delivered = body.approvedSources as { id: string; page: string; text: string }[];
+  if (delivered.some(s => !s || typeof s.id !== "string" || !s.id ||
+      typeof s.text !== "string" || !s.text.trim() || typeof s.page !== "string") ||
+      new Set(delivered.map(s => s.id)).size !== delivered.length) {
+    throw new LocalAIError("INVALID_RESPONSE", "참고한 원문을 구분할 수 없어요. 저장된 답변으로 다시 시도해 주세요.");
+  }
+  // Join display-only metadata locally. Never send material names or file paths to the model.
+  const approvedSources = delivered.map(({ id, page, text }) => {
+    const refs = expected?.documentVersions ?? [];
+    const ref = refs.length === 1 ? refs[0] : refs.find(r =>
+      id.startsWith(r.documentId + "-") && /^-p\d+-c\d+$/.test(id.slice(r.documentId.length)));
+    if (!ref) return { id, page, text };
+    const material = input.materials?.find(m => m.id === ref.documentId &&
+      m.version === ref.version && m.contentHash === ref.contentHash);
+    const title = material?.fileName || material?.title ||
+      (input.materialSnapshot?.id === ref.documentId ? input.materialSnapshot.title : undefined);
+    const fragment = id.startsWith(ref.documentId + "-")
+      ? /^-p\d+-c(\d+)$/.exec(id.slice(ref.documentId.length))?.[1] : undefined;
+    return {
+      id, text, page: fragment ? page + " · 자료 구간 " + fragment : page,
+      materialTitle: title, documentId: ref.documentId, documentVersion: ref.version,
+    };
+  });
+  const rubricItems = (body.rubricItems as LiveRubric["rubricItems"]).map(item => {
+    if (!expected) return item;
+    const criterion = expected.criteria.find(c => c.id === item.id);
+    return { ...item, sourceQuote: item.sourceQuote ?? criterion?.sourceQuote ?? null };
+  });
 
   const liveRubric: LiveRubric = {
     rubricId: String(body.rubricId ?? ""),
@@ -1087,7 +1116,7 @@ export async function evaluateWithLocalAI(input: {
     phase: input.phase,
     attemptCount: input.attemptCount,
     evidenceSourceLabel: isPdfMaterialContract
-      ? "내 PDF 강의자료 원문"
+      ? "등록한 학습자료"
       : "시연용 개념 카드 fixture",
     evidenceKind: isPdfMaterialContract ? "verified" : "fixture",
   });

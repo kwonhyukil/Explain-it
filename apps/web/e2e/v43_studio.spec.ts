@@ -61,7 +61,7 @@ test("v4.3 합성 후보 · 세 단계 학습, 인용, 힌트, 응용과 집계"
   const shot = async (name:string,fullPage=false) => {
     if (!capture) return;
     await page.waitForTimeout(350);
-    await page.screenshot({path:path.resolve("../../docs/v43-competition-edition/polish/after",name+(mobile?"-mobile":"-desktop")+".png"),fullPage:fullPage && (!mobile || name.includes("growth")),animations:"disabled"});
+    await page.screenshot({path:path.resolve("../../docs/v44-ux-first/screens",name+(mobile?"-mobile":"-desktop")+".png"),fullPage:fullPage && (!mobile || name.includes("growth")),animations:"disabled"});
   };
   const btn=(name:RegExp)=>page.getByRole("button",{name}).first();
   const size=mobile?{width:390,height:844}:{width:1920,height:1080};
@@ -113,7 +113,7 @@ test("v4.3 합성 후보 · 세 단계 학습, 인용, 힌트, 응용과 집계"
   await expect(dialog.locator("mark")).toHaveCount(2);
   await expect(dialog.locator("footer button").last()).toBeInViewport({ratio:0.98});
   await shot("06-fixture-report");
-  await dialog.locator("summary").last().focus();
+  await dialog.getByText("참고한 원문과 근거 보기", {exact:true}).last().focus();
   await page.keyboard.press("Enter");
   await expect(dialog.locator("details[open]").last()).toBeVisible();
   await expect(dialog.locator("footer button").last()).toBeInViewport({ratio:0.98});
@@ -186,7 +186,7 @@ test("v4.3 합성 후보 · 세 단계 학습, 인용, 힌트, 응용과 집계"
 
 test("v4.3 강제 보류와 오개념이 겹쳐도 다음 단계 차단",async({page})=>{
   await fixture(page,true);
-  await page.goto("/");
+  await page.goto("/learn");
   await page.locator(".v4-sample-btn").last().click();
   await page.getByRole("button",{name:/선택한 개념 학습 시작/}).click();
   await page.getByLabel("내 말로 설명하기").fill(wrong);

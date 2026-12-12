@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { liveRubrics } from "../data/liveRubrics";
 import { evaluatePolicy, type Candidate } from "./PolicyEngine";
-import { diagnosticReason, priorityItems, verifiedQuote } from "./diagnostic43";
+import { correctionPrompt, diagnosticReason, priorityItems, verifiedQuote } from "./diagnostic43";
 
 const answer = "원자성은 동시 작업의 간섭을 막습니다. 이체는 전체 성공하거나 취소됩니다.";
 const rubric = liveRubrics.acid;
@@ -15,6 +15,16 @@ function evaluate(candidate:Candidate, forcedHold = false) {
   return evaluatePolicy({ candidate, rubric, answer, answerLength:answer.length, selfScore:90, phase:"EXPLAIN", forcedHold });
 }
 describe("v4.3 진단 표시와 강제 보류",()=>{
+  it("검증된 판정 이유에서 혼동한 두 개념만 교정 질문에 연결한다", () => {
+    const j = evaluate(make()).judgments[0];
+    const item = { ...j, title: "지속성", verdict: "MISCONCEPTION" as const,
+      reason: "지속성을 동시성 격리(Isolation)의 개념과 혼동하여 설명하였습니다.",
+      evidence: j.evidence.map(e => ({ ...e, kind: "verified" as const, quote: "자료" })) };
+    expect(correctionPrompt(item)).toContain("‘지속성’과 ‘동시성 격리(Isolation)’");
+    expect(correctionPrompt({ ...item, evidence: [] })).not.toContain("동시성");
+    expect(correctionPrompt({ ...item, reason: "지속성을 비밀번호와 혼동하였습니다." })).not.toContain("비밀번호");
+    expect(correctionPrompt({ ...item, title: "캐시", reason: "캐시가 맡는 응답 시간 단축을 암호화의 역할로 설명했습니다." })).toContain("‘암호화’");
+  });
   it("인용 위치를 추정하지 않는다",()=>{
     expect(verifiedQuote(answer,"동시 작업")).toBe("동시 작업");
     expect(verifiedQuote(answer,"동시작업")).toBeUndefined();

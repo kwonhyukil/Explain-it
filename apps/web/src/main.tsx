@@ -5,6 +5,7 @@ import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import App from "./App";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import "./styles.css";
+import "./styles/workspace44.css";
 
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const MaterialsLibraryPage = lazy(() => import("./pages/MaterialsLibraryPage"));

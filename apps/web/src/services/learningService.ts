@@ -367,6 +367,9 @@ export function createLearningService(
 
         try {
           const localRes = await evaluateWithLocalAI({
+            materials: confirmedContract ? readWorkspaceState().materials : undefined,
+            materialSnapshot: session.materialId && session.materialTitleSnapshot
+              ? { id: session.materialId, title: session.materialTitleSnapshot } : undefined,
             conceptId: session.conceptId,
             phase: step.phase,
             answer,

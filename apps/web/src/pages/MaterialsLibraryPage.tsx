@@ -158,7 +158,7 @@ export default function MaterialsLibraryPage() {
           workspace.materials.length > 0 ? (
             <Button onClick={() => setShowUploader((v) => !v)}>
               <Icon name={showUploader ? "close" : "upload"} size={16} />
-              {showUploader ? "업로드 닫기" : "새 PDF 추가"}
+              {showUploader ? "업로드 닫기" : "새 자료 추가"}
             </Button>
           ) : undefined
         }
@@ -290,10 +290,9 @@ export default function MaterialsLibraryPage() {
                     </div>
 
                     <h3>{mat.title}</h3>
-                    <p className="v4-material-summary">
-                      {mat.summaryOneLine ??
-                        `${mat.pageCount}쪽 강의자료에서 ${concepts.length}개 개념을 구성했습니다.`}
-                    </p>
+                    {unfinished && <p className="library-next44">
+                      이어서 공부할 개념 · {unfinished.conceptTitleSnapshot ?? concepts.find(c => c.id === unfinished.conceptId)?.title ?? "진행 중인 주제"}
+                    </p>}
 
                     <div className="v41-card-progress">
                       <div className="v41-card-progress-head">
@@ -337,6 +336,7 @@ export default function MaterialsLibraryPage() {
                                 관리
                               </summary>
                               <div className="v41-card-menu-popover">
+                                {mat.summaryOneLine && <p className="library-note44">{mat.summaryOneLine}</p>}
                                 <Button
                                   kind="ghost"
                                   onClick={() =>
@@ -358,7 +358,7 @@ export default function MaterialsLibraryPage() {
                             </details>
                             <Button onClick={() => navigate(unfinished
                               ? `/learn/session/${unfinished.id}` : `/materials/${encodeURIComponent(mat.id)}`)}>
-                              {unfinished ? "이어서 학습" : "자료 열기"} <Icon name="arrow" size={15} />
+                              {unfinished ? "이어서 학습하기" : "학습하기"} <Icon name="arrow" size={15} />
                             </Button>
                           </>
                         )}

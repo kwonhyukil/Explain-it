@@ -1,3 +1,5 @@
+import { Evidence44 } from "./Evidence44";
+import "../../styles/learning44.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, ChevronRight, Lightbulb, Send, Sparkles, X } from "lucide-react";
 import { useAppContext } from "../../appContext";
@@ -6,7 +8,7 @@ import { hintsFor } from "../../data/catalog";
 import { getAttemptSource, getEffectiveEvaluation, isHoldAttempt } from "../../features/evaluationSource";
 import { buildHighlightSegments } from "../../features/highlightSegments";
 import { correctionPrompt, diagnosticReason, priorityItems, verdictText, verifiedQuote } from "../../services/diagnostic43";
-import type { Attempt, Evidence, Judgment, LearningConcept, LearningSession, Phase, ScenarioStep } from "../../types";
+import type { Attempt, Judgment, LearningConcept, LearningSession, Phase, ScenarioStep } from "../../types";
 import { phaseName } from "../UiPrimitives";
 
 type Props = {
@@ -37,15 +39,6 @@ function Excerpt({ attempt, judgments }: { attempt: Attempt; judgments: Judgment
   )}</p>;
 }
 
-function EvidenceList({ items }: { items: Evidence[] }) {
-  if (!items.length) return <p>확인된 자료 근거가 없어요.</p>;
-  return <>{items.map((e, i) => <blockquote key={e.id + i}>
-    <small>{e.kind === "fixture" ? "예시 자료" : e.groundingKind === "verbatim_quote"
-      ? "등록 자료 원문" : e.groundingKind === "ai_summary" ? "AI 요약" : "관련 근거"} · {e.locator}</small>
-    <p>{e.quote}</p>
-  </blockquote>)}</>;
-}
-
 function Diagnosis({ attempt, title, items, close, revise }: {
   attempt: Attempt; title: string; items: Judgment[]; close: () => void; revise?: () => void;
 }) {
@@ -67,10 +60,10 @@ function Diagnosis({ attempt, title, items, close, revise }: {
       <small>초록 밑줄은 이해한 부분, 붉은 밑줄은 오개념이에요. 위치가 분명한 인용만 표시해요.</small>
     </section>
     <div className="fs43-cards">{[...gaps, ...matches, ...items.filter(j => j.verdict === "HOLD")].map(j =>
-      <article key={j.criterionId} data-verdict={j.verdict}><small>{verdictText[j.verdict]}</small>
+      <article key={j.criterionId} data-verdict={j.verdict}><small><span aria-hidden="true">{{ MATCH:"✓", MISSING:"＋", MISCONCEPTION:"!", HOLD:"?" }[j.verdict]}</span>{verdictText[j.verdict]}</small>
         <h3>{j.title}</h3><p>{sample ? j.reason : diagnosticReason(j)}</p>
         {gaps.includes(j) && <p className="fs43-prompt">{correctionPrompt(j)}</p>}
-        {!!j.evidence?.length && <details><summary>근거 확인하기</summary><EvidenceList items={j.evidence} /></details>}
+        {!!j.evidence?.length && <details><summary>참고한 원문과 근거 보기</summary><Evidence44 items={j.evidence} /></details>}
       </article>)}</div>
     <footer><button onClick={close}>집중 학습으로 돌아가기</button>
       {revise && <button className="fs43-primary" onClick={revise}>부족한 개념 다시 설명하기 <ArrowRight /></button>}</footer>
@@ -94,7 +87,7 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
   const gaps = priorityItems(items);
   const focus = gaps[0];
   const matched = items.filter(j => j.verdict === "MATCH");
-  const evidence = Array.from(new Map(items.flatMap(j => j.evidence ?? []).map(e => [e.id,e])).values());
+  const evidence = items.flatMap(j => j.evidence ?? []);
   const material = workspace.materials.find(m => m.id === session.materialId);
   const [panel, setPanel] = useState<"material" | "hints" | "diagnosis" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -135,8 +128,8 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
   const source = mock ? "체험 · 정해진 시나리오" : "Gemini · 외부 AI";
   const refPage = focus?.evidence?.find(e => e.groundingKind === "verbatim_quote");
   const hints = mock && evaluation ? hintsFor(session.conceptId) : [
-    "내 설명을 조건, 작동 원리, 결과로 나눠 생각해 보세요.",
-    focus ? "‘" + focus.title + "’이 성립하려면 어떤 조건이 필요할까요?" : "어떤 조건이 바뀌면 결론도 달라질까요?",
+    focus ? `‘${focus.title}’에 대한 문장을 찾아보세요. 처음 질문에서 어떤 상황을 설명해야 했나요?` : "내 설명을 조건, 작동 원리, 결과로 나눠 생각해 보세요.",
+    focus && active && verifiedQuote(active.answer, focus.highlight) ? `‘${verifiedQuote(active.answer, focus.highlight)}’에서 원인과 결과를 구분해 보세요. 이 연결은 ‘${focus.title}’의 역할과 맞나요?` : "어떤 조건이 바뀌면 결론도 달라질까요?",
     refPage ? refPage.locator + "의 조건과 반대 상황을 비교해 보세요." : "실제로 이 원리가 적용되지 않으면 무슨 일이 생길지 한 가지 예로 풀어 보세요.",
   ];
   const materialInfo = <>
@@ -147,7 +140,7 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
     <ul>{concepts.length ? concepts.map(c => <li key={c.id} aria-current={c.id === session.conceptId ? "step" : undefined}>
       {c.title}<small>{c.id === session.conceptId ? "현재 주제" : c.sourcePages?.length ? c.sourcePages.join(", ") + "쪽" : ""}</small>
     </li>) : <li aria-current="step">{title}<small>현재 주제</small></li>}</ul>
-    {evidence.length > 0 && <details><summary>자료 근거 보기 ({evidence.length})</summary><EvidenceList items={evidence} /></details>}
+    {evidence.length > 0 && <details><summary>자료 근거 보기</summary><Evidence44 items={evidence} /></details>}
     {supplement && !transfer && <details><summary>일반 전공 지식 보충</summary><p>{supplement}</p><small>개념 사전의 복습 참고 정보예요. 평가에는 사용하지 않아요.</small></details>}
   </>;
   const retryTransfer = transfer && transition?.kind === "RETRY_SAME_STEP";
@@ -162,8 +155,8 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
       <button disabled={busy} aria-label="저장하고 나가기" onClick={exit}><ArrowLeft /></button>
       <div className="fs43-title"><small>{source}</small><h1>{title}</h1></div>
       {!hold && <ol className="fs43-path" aria-label="학습 진행">
-        {["최초 설명", mock ? "체험 진단" : "AI 진단", "자기 교정", "신규 응용"].map((name,index) =>
-          <li key={name} aria-current={stage === index ? "step" : undefined}>{name}</li>)}
+        {["설명하기", "이해 확인", "다시 설명하기", "응용하기"].map((name,index) =>
+          <li key={name} aria-current={stage === index ? "step" : undefined}><span aria-hidden="true">{stage > index && (index !== 2 || session.attempts.some(a => a.phase === "REVISE")) ? <CheckCircle2 /> : index + 1}</span>{name}</li>)}
       </ol>}
       <span className="fs43-phase">{hold ? "판정 보류" : waiting ? phaseName[step.phase] : "설명 진단"}</span>
       <button aria-label="참고 자료" aria-expanded={panel === "material" || (sidebar && !transfer)} onClick={() => !transfer && window.matchMedia("(min-width: 1100px)").matches
@@ -177,7 +170,7 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
           const ev = getEffectiveEvaluation(a);
           return <article key={a.id}><small>{phaseName[a.phase]}</small><p>{a.question}</p><blockquote>{a.answer}</blockquote>
             <p>{ev?.summary ?? "평가 기록 없음"}</p>
-            {!!ev && !isHoldAttempt(a) && <EvidenceList items={ev.judgments.flatMap(j => j.evidence ?? [])} />}</article>;
+            {!!ev && !isHoldAttempt(a) && <Evidence44 items={ev.judgments.flatMap(j => j.evidence ?? [])} />}</article>;
         })}
       </details>}
       {active && <>
@@ -189,22 +182,25 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
         <small><span className="fs43-core" aria-hidden="true"><Sparkles /></span> {hold ? "판정 보류" : waiting && !correcting ? transfer ? "새 상황 적용 연습" : "첫 설명" : mock ? "체험 피드백" : "AI 진단"}</small>
         {hold ? <p>{evaluation?.holdReason ?? "판정을 확정하지 못해 점수나 통과 여부를 표시하지 않아요."}</p> : <>
           {active && evaluation && <>
-            {matched.length > 0 && <p className="fs43-match"><CheckCircle2 /> 이해한 개념 · {matched.slice(0,2).map(j => j.title).join(", ")}{matched.length > 2 && " 외 " + (matched.length - 2) + "개"}</p>}
-            {gaps.slice(0,2).map(item => <div className="fs43-gap" key={item.criterionId} data-verdict={item.verdict}>
+            {gaps.slice(0,2).map((item,index) => <div className="fs43-gap" key={item.criterionId} data-verdict={item.verdict}>
+              {index > 0 ? <details><summary>함께 살펴볼 부분 · {item.title}</summary>
+                <p>{mock ? item.reason : diagnosticReason(item)}</p></details> : <>
               <b>{item.verdict === "MISSING" ? "누락" : "오개념"} · {item.title}</b>
               {item.verdict === "MISCONCEPTION" && verifiedQuote(active.answer,item.highlight) &&
                 <q>{verifiedQuote(active.answer,item.highlight)}</q>}
-              <p>{mock ? item.reason : diagnosticReason(item)}</p></div>)}
+              <p>{mock ? item.reason : diagnosticReason(item)}</p></>}</div>)}
             {focus && !transfer && <h2 className="fs43-question"><small>다시 생각해 볼 질문</small>{correctionPrompt(focus)}</h2>}
             {evaluation.passed && <p>{transfer ? "응용 기준을 충족했어요." : "이번 설명이 평가 기준을 충족했어요."}</p>}
-            <button className="fs43-link" onClick={() => setPanel("diagnosis")}>상세 진단 보기 <ChevronRight /></button>
+            <div className="coach44-tools">
+              <button className="fs43-link" onClick={() => setPanel("diagnosis")}>상세 진단 보기 · 원문 확인 <ChevronRight /></button>
+              {matched.length > 0 && <p className="fs43-match"><CheckCircle2 /> 이해한 개념 {matched.length}개</p>}
+            </div>
           </>}
           {active && !evaluation && <p>직접 쓴 답변은 체험에서 채점하지 않아요. 정해진 순서로 다음 장면을 살펴보세요.</p>}
           {waiting && <>{!(correcting && focus) && <h2>{step.question}</h2>}
             {transfer && <p>앞선 설명과 별도의 기준으로 연습해요.{latest?.phase === "TRANSFER" && " 같은 문항을 다시 풀고 있어요."}</p>}
             {!active && !transfer && <p>기억나는 원리와 이유부터 자신의 언어로 풀어보세요.</p>}</>}
           {session.transferPreparationFailed && !waiting && <p>응용 문항을 준비하지 못해 이번에는 설명 결과만 남겨요.</p>}
-          {canHint && session.hintLevel > 0 && <p className="fs43-hint"><Lightbulb /> {hints[session.hintLevel-1]}</p>}
         </>}
       </article>
     </section>
@@ -224,7 +220,7 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
         </div>
         {busy && <span role="status">{mock ? "체험 진행 중" : activeRunId ? "설명 분석 중" : "평가 기준 확인 중"}</span>}
         <div className="fs43-controls">
-          {canHint && <button disabled={busy} onClick={openHints}><Lightbulb />힌트 보기 ({session.hintLevel}/3)</button>}
+          {canHint && <button disabled={busy} onClick={openHints}><Lightbulb />힌트 보기{session.hintLevel > 0 && ` (${session.hintLevel}/3)`}</button>}
           {mock && step.sampleAnswer && <button disabled={busy} onClick={() => change(step.sampleAnswer!,true)}>예시 답변 자동 입력</button>}
           {mock && sampleUsed && <button disabled={busy} onClick={() => change("",false)}>예시 지우기</button>}
           {busy && activeRunId && <button onClick={() => void cancelActiveEvaluation()}>평가 취소</button>}
@@ -247,20 +243,18 @@ export function FocusStudio({ session, step, title, concepts, supplement, draft,
       {panel === "diagnosis" && active ? <Diagnosis title={title} attempt={active} items={items} close={close}
         revise={!waiting && transition?.nextPhase === "REVISE" ? advance : undefined} /> :
         <div className="fs43-reference">
-          <header><h2 id="fs43-panel-title">{canHint ? "참고 자료와 생각할 힌트" : "참고 자료"}</h2><button aria-label="참고 자료 닫기" onClick={close}><X /></button></header>
-          {panel === "hints" ? <details className="fs43-source">
-            <summary>자료와 근거 살펴보기</summary>{materialInfo}
-          </details> : materialInfo}
-          {canHint && <section aria-label="단계별 힌트">
+          <header><h2 id="fs43-panel-title">{panel === "hints" ? "생각을 돕는 힌트" : "참고 자료"}</h2><button aria-label={panel === "hints" ? "힌트 닫기" : "참고 자료 닫기"} onClick={close}><X /></button></header>
+          {panel === "material" && materialInfo}
+          {canHint && panel === "hints" && <section aria-label="단계별 힌트">
             <div className="fs43-level" role="status">
               <strong>힌트 {session.hintLevel} / 3</strong>
               <span className="fs43-steps" aria-hidden="true">{[1,2,3].map(n => <i key={n} data-revealed={session.hintLevel >= n} />)}</span>
               <span>{3-session.hintLevel}개 남음</span>
             </div>
-            {hints.slice(0,session.hintLevel).map((text,i) => <article className="fs43-hint" key={i}>
-              <small><Lightbulb /> {["1단계 · 생각의 방향","2단계 · 핵심 관계","3단계 · 구체적인 단서"][i]}</small>
-              <p>{text}</p>{i === 2 && refPage && <EvidenceList items={[refPage]} />}
-            </article>)}
+            {hints.slice(0,session.hintLevel).map((text,i) => <details className="fs43-hint" key={i} open={i === session.hintLevel - 1}>
+              <summary>{["1단계 · 생각의 방향","2단계 · 핵심 개념 연결","3단계 · 구체적인 단서"][i]}</summary>
+              <p>{text}</p>{i === 2 && refPage && <Evidence44 items={[refPage]} />}
+            </details>)}
             {session.hintLevel < 3 && <button disabled={busy} onClick={requestHint}>{session.hintLevel ? "다음 힌트 보기" : "첫 힌트 보기"}</button>}
           </section>}
           <footer><button className="fs43-primary" onClick={close}>닫고 설명 계속하기</button></footer>

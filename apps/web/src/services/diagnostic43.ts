@@ -35,9 +35,19 @@ export function diagnosticReason(item: Judgment): string {
 }
 
 export function correctionPrompt(item: Judgment) {
-  return item.verdict === "MISCONCEPTION"
-    ? "‘" + item.title + "’에서 조건 하나를 바꿔도 같은 결론이 나올까요? 이유를 설명해 보세요."
-    : "‘" + item.title + "’이 필요한 상황을 한 가지 들고, 빠지면 무엇이 달라지는지 설명해 보세요.";
+  // Only reuse phrases from a validated observation, never model instructions or hints.
+  const reason = diagnosticReason(item);
+  const title = item.title.trim();
+  if (item.verdict === "MISCONCEPTION") {
+    const tail = reason.split(title)[1] ?? "";
+    const contrast = tail.match(/^[을를은는와과]\s+([가-힣A-Za-z0-9()· -]{2,36}?)(?:의 개념)?(?:와|과|을|를)\s*(?:혼동|구분하지|뒤바)/)?.[1]
+      ?? tail.match(/^[이가]\s*맡는\s+.{1,40}?[을를]\s+([가-힣A-Za-z0-9()· -]{2,36}?)의 역할로/)?.[1];
+    if (contrast && contrast !== title) {
+      return "‘" + title + "’과 ‘" + contrast + "’은 각각 어떤 문제를 해결하나요? 한쪽만 적용했을 때 남는 문제를 예로 들어 보세요.";
+    }
+    return "처음 질문에서 ‘" + title + "’을 적용했을 때와 적용하지 않았을 때 결과가 어떻게 달라지나요? 앞서 설명한 역할을 다시 짚어 보세요.";
+  }
+  return "처음 질문의 상황에서 ‘" + title + "’이 필요한 순간은 언제인가요? 그때 무엇이 달라지는지 설명해 보세요.";
 }
 
 export function priorityItems(items: Judgment[]) {

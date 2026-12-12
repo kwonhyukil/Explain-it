@@ -6,7 +6,9 @@ test("v4.2 student navigation keeps the materials and instructor routes accessib
     ? page.locator(".v42-mobile-nav button")
     : page.locator(".v36-sidebar .v36-nav button");
   await expect(buttons).toHaveText(["홈","학습하기","내 학습자료","학습 기록"]);
-  await page.getByRole("button", { name: "\ub0b4 \uac15\uc758\uc790\ub8cc \uc804\uccb4 \ubcf4\uae30" }).click();
+  await expect(page.locator(".studio-hero")).toBeVisible();
+  await expect(page.locator(".v4-dropzone")).toHaveCount(0);
+  await buttons.filter({ hasText: "내 학습자료" }).click();
   await expect(page).toHaveURL(/\/materials$/);
   await page.getByRole("button",{name:"설정",exact:true}).first().click();
   await expect(page).toHaveURL(/\/settings$/);

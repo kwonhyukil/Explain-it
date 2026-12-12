@@ -1,9 +1,11 @@
+import { Evidence44 } from "./Evidence44";
 import type { SessionGrowthSummary } from "../../features/achievements";
 import { Link } from "react-router";
 import { transferLabels, transferStatus } from "../../features/learningIntegrity";
 import { buildHighlightSegments } from "../../features/highlightSegments";
 import { diagnosticReason, verifiedQuote } from "../../services/diagnostic43";
 import "../../styles/report43.css";
+import "../../styles/learning44.css";
 import {
   attemptSourceLabel,
   getAttemptSource,
@@ -85,7 +87,14 @@ function StageRecord({ attempt, title, label, status }: {
           <summary>오개념과 빠진 개념 {gaps.length}개</summary>
           {gaps.map((j) => <p key={j.criterionId}><strong>{j.verdict === "MISCONCEPTION" ? "오개념" : "누락"} · {j.title}</strong><br />{diagnosticReason(j)}</p>)}
         </details>}
-        {attempt.phase === "TRANSFER" && <p>앞선 자료를 참고할 수 있는 적용 연습입니다. 설명과 별도로 평가해요.</p>}
+        {items.some(j => j.evidence?.length) && <details>
+          <summary>항목별 원문과 판단 이유</summary>
+          {items.map(j => j.evidence?.length ? <section key={j.criterionId}>
+            <h3>{j.title}</h3><p>{diagnosticReason(j)}</p>
+            <Evidence44 items={j.evidence} />
+          </section> : null)}
+        </details>}
+        {attempt.phase === "TRANSFER" && <p>설명과 별도로 평가한 적용 연습이에요.</p>}
       </>}
     </section>
   );
@@ -180,11 +189,16 @@ export function LearningResult({
         <header className="r43-heading">
           <div>
             <span className="r43-label">최종 성장 리포트 · {concept.title}</span>
-            <h1>설명의 변화와 응용 결과</h1>
+            <h1>{growth.verificationStatus === "hold" || transfer === "hold" ? "일부 내용을 확정하지 못했어요."
+              : growth.hasUngradedOnly ? "작성한 설명을 기록했어요."
+              : growth.resolvedMisconceptionItems.length > 0 ? "다시 설명하며 오개념을 바로잡았어요."
+              : weaknesses.length || transfer === "retry" ? "아직 보완할 부분이 있어요."
+              : growth.sameRubricCompared && growth.delta !== null && growth.delta > 0 ? "다시 설명하며 보완한 부분을 확인해 보세요."
+              : "설명의 변화와 응용 결과"}</h1>
           </div>
           <div className="r43-actions">
             <Link to="/" className="btn btn-secondary">홈으로 돌아가기</Link>
-            <Button onClick={onOpenLearn}><Icon name="book" size={18} />새로운 개념 학습하기</Button>
+            <Button kind="secondary" onClick={onOpenHistory}>학습 기록 보기</Button>
           </div>
         </header>
         <section className="v36-result-hero r43-hero" aria-label="학습 결과 요약">
@@ -195,16 +209,24 @@ export function LearningResult({
                 <div>첫 설명<strong>{growth.firstScore}/{growth.maxScore}</strong></div>
                 <Icon name="arrow" size={22} />
                 <div>재설명<strong>{growth.finalScore}/{growth.maxScore}</strong></div>
-                <b>{growth.delta > 0 ? "+" : ""}{growth.delta}점</b>
+                <b data-decline={growth.delta < 0}>{growth.delta > 0 ? "+" : ""}{growth.delta}점</b>
               </div>
               <p>같은 평가 기준에서의 점수 차이예요. 응용 점수는 합산하지 않아요.</p>
             </> : <p>{latestRevise ? "출처와 기준이 같고 두 평가가 확정된 경우에만 점수를 비교해요."
               : firstPassed ? "첫 설명에서 기준을 충족해 재설명을 건너뛰었어요." : "현재까지 확인된 단계만 보여드려요."}</p>}
           </div>
+          <svg className="growth44-map" viewBox="0 0 180 92" aria-hidden="true" fill="none">
+            <path d="M8 77 C66 77 116 15 172 15" stroke="#acaaff" strokeWidth="2"/>
+            <path d="M8 15 C66 15 116 77 172 77" stroke="#65d7ff" strokeDasharray="4 4"/>
+            <circle cx="90" cy="46" r="24" fill="#826bfa44" stroke="#a292ff"/>
+            <circle cx="90" cy="46" r="10" fill="#66d8ff"/>
+            <circle cx="8" cy="77" r="5" stroke="#acaaff"/>
+            <circle cx="172" cy="15" r="6" stroke="#68f3cf"/>
+          </svg>
           <div className="r43-outcome">
             <span>TRANSFER · 별도 평가</span>
             <strong>{transferLabels[transfer]}</strong>
-            {transferAttempt && <p>{transferAttempt.question}</p>}
+            {evaluation && <p>바로잡은 오개념 {growth.resolvedMisconceptionItems.length}개 · 남은 보완 항목 {weaknesses.length}개</p>}
           </div>
         </section>
         <div className="r43-columns">
@@ -224,11 +246,10 @@ export function LearningResult({
         <StageRecord attempt={transferAttempt} label="TRANSFER" title="새 상황 응용" status={transferLabels[transfer]} />
         </div>
         <div className="r43-actions">
-          {canRepeat && onRepeatConcept && <Button onClick={onRepeatConcept}>취약 개념 다시 학습하기</Button>}
-          {nextConcept && nextConcept.id !== session.conceptId && onStartNextConcept && (
-            <Button kind="secondary" onClick={onStartNextConcept}>다음 개념 · {nextConcept.title}</Button>
-          )}
-          <Button kind="secondary" onClick={onOpenHistory}>학습 기록 보기</Button>
+          {canRepeat && onRepeatConcept ? <Button onClick={onRepeatConcept}>이 개념 다시 설명하기</Button>
+            : nextConcept && nextConcept.id !== session.conceptId && onStartNextConcept ?
+              <Button onClick={onStartNextConcept}>다음 개념 · {nextConcept.title}</Button>
+            : <Button onClick={onOpenLearn}>다른 개념 학습하기</Button>}
         </div>
       </div>
     );

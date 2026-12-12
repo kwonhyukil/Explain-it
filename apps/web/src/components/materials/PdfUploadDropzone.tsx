@@ -25,10 +25,12 @@ export function PdfUploadDropzone({
   quickStart = false,
   compact = false,
   onCompleted,
+  onAnalyzing,
 }: {
   compact?: boolean;
   quickStart?: boolean;
   onCompleted?: (materialId: string) => void;
+  onAnalyzing?: (busy: boolean) => void;
 }) {
   const { aiMode, refreshWorkspace, setAiMode, start } = useAppContext();
   const navigate = useNavigate();
@@ -70,6 +72,7 @@ export function PdfUploadDropzone({
     setFileName(source.kind === "pdf_file" ? source.file.name
       : source.kind === "sample_pdf" ? source.sample.fileName : source.title);
     setRunning(true);
+    onAnalyzing?.(true);
     setErrorInfo(null);
     setProgress({
       stage: "extract",
@@ -134,6 +137,7 @@ export function PdfUploadDropzone({
     } finally {
       abortRef.current = null;
       setRunning(false);
+      onAnalyzing?.(false);
     }
   };
 
@@ -213,7 +217,8 @@ export function PdfUploadDropzone({
           </Button>
         </div>
 
-        <p className="v4-pipeline-detail">{progress.detail}</p>
+        <details><summary>처리 정보 보기</summary>
+          <p className="v4-pipeline-detail">{progress.detail}</p>
 
         {(progress.pageCount || progress.chunkCount) && (
           <div className="v4-pipeline-metrics">
@@ -231,6 +236,7 @@ export function PdfUploadDropzone({
           </div>
         )}
 
+        </details>
         {progress.warning && (
           <div className="pre-submit-warning" role="status">
             <Icon name="alert" size={16} />
@@ -277,6 +283,7 @@ export function PdfUploadDropzone({
           }}
         >
           PDF 업로드
+          <small aria-hidden="true">강의안에서 개념 찾기</small>
         </button>
         <button
           type="button"
@@ -288,9 +295,11 @@ export function PdfUploadDropzone({
           }}
         >
           {import.meta.env.VITE_LEGACY_OLLAMA === "true" ? "텍스트 직접 붙여넣기" : "필기·키워드"}
+          <small aria-hidden="true">내가 정리한 내용으로 연습</small>
         </button>
         <button type="button" className="v4-mode-tab" onClick={() => navigate("/materials")}>
           기존 학습자료
+          <small aria-hidden="true">저장한 자료에서 이어가기</small>
         </button>
       </div>}
 

@@ -640,3 +640,9 @@ Final code recheck: live synthetic Atomicity session also completed in 29.9 s wi
 - FR-01·03~10·12, T03~06 관련 UI. [변경 파일·전후 화면·제한](../docs/v43-competition-edition/polish/README.md). 홈·집중 학습·진단·힌트·결과·자료함·기록·교수자 및 Playwright 검사를 변경했다. 기존 브랜치와 원본 캡처를 보존했다.
 - PASS npm.cmd run check:contracts 53개, npm.cmd run typecheck, npm.cmd test 190건, npm.cmd run build, npm.cmd run check:secrets, npm.cmd run test:e2e 18건, apps/api의 .venv/Scripts/python.exe -m pytest -q --tb=short -p no:cacheprovider 129건. 기본 모음 337건 통과, 실패·건너뜀 0건. 별도 360px ACID 체험과 비교 이미지 60장 확인.
 - BLOCKED 실제 Gemini 의미 평가. 체험의 교정 질문이 추상적인 경우가 있다. 다음은 실제 프로젝터와 모바일 키보드, 발표자 리허설 확인이다.
+
+## 2026-12-12 · v4.4 UX First
+- UX44-01~04 · FR-01, 03~10, 12, 14, 15 · T03~06. v4.3 변경을 28771d3에 보존. 이번 사용자 지시로 로컬 전용 제한의 예외를 무료 Gemini 합성 검증 15회 이내로 적용. 실제 학생·강의자료 승인은 별도다.
+- 변경 파일은 apps/web의 학습·자료·기록·분석 화면, 스타일, 평가 출처와 서비스 타입, E2E와 설정, 루트 package.json 및 dev-all.mjs, README와 [검증 자료](../docs/v44-ux-first/README.md)다.
+- npm.cmd run check:contracts 53개, npm.cmd run typecheck, npm.cmd test 195건, npm.cmd run build, npm.cmd run check:secrets 통과. apps/api에서 .venv/Scripts/python.exe -m pytest -q --tb=short -p no:cacheprovider 129건 통과, 경고 1건. EXPLAIN_IT_E2E_PREVIEW=1 및 EXPLAIN_IT_CAPTURE=1로 npm.cmd run test:e2e 18건 통과. 최종 기본 모음 실패 0, 건너뜀 0. 초기 실패와 수정 내역은 검증 자료에 기록.
+- npm.cmd run dev:all 실행. Gemini 합성 PDF 실세션 요청 8회 중 200 응답 6회, 503 응답 2회 후 재시도 성공. 최초 설명 6.7점 → 재설명 10점, 응용 별도 통과. 원문 전체 쪽과 저장 이력 재확인. 후속 교정 질문 보완은 단위 검증. 다음은 실제 발표 환경, 키보드, 사람 대상 사용성 검토다.

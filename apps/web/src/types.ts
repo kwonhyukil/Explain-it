@@ -434,6 +434,10 @@ export interface Evidence {
   source: string;
   locator: string;
   quote: string;
+  /** Original passage delivered to the model. Never reconstructed from an AI summary. */
+  sourcePassage?: string;
+  documentVersion?: number;
+  criterionTitle?: string;
   sourceUrl?: string;
   kind?: "fixture" | "verified";
   evidenceType?: EvidenceSourceType;

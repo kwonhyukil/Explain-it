@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": ["apps/web"],
   "scripts": {
+    "dev:all": "node dev-all.mjs",
     "dev": "npm run dev:web",
     "build": "npm run build:web",
     "typecheck": "npm run typecheck --workspace @explain-it/web",

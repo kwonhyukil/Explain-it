@@ -376,6 +376,7 @@ export default function MaterialDetailPage() {
     concepts[0] ??
     null;
   const selected = concepts.find(c => c.id === chosenId) ?? recommendedConcept;
+  const selectedPages = [...new Set(selected?.sourcePages ?? [])].filter(p => availablePages.includes(p));
 
   return (
     <div className="v36-page-stack v41-enter studio-material">
@@ -497,12 +498,15 @@ export default function MaterialDetailPage() {
               {material.summaryOneLine && (
                 <p className="v4-detail-summary">{material.summaryOneLine}</p>
               )}
+              <details className="detail-meta44">
+                <summary>자료 정보</summary>
               <small className="v4-detail-meta-copy">
                 {material.fileName && material.fileName !== material.title && <>{material.fileName} · </>}
                 {material.pageCount}쪽 · {material.charCount.toLocaleString()}자
                 · 핵심 개념 {concepts.length}개 · 등록{" "}
                 {formatDate(material.createdAt)}
               </small>
+              </details>
             </div>
             <Button
               kind="ghost"
@@ -595,7 +599,7 @@ export default function MaterialDetailPage() {
           <div className="v36-card-head">
             <div>
               <span className="eyebrow">추출된 원문</span>
-              <h2>자료 원문 ({material.pageCount}쪽)</h2>
+              <h2>{material.title} · 자료 원문 ({material.pageCount}쪽)</h2>
             </div>
             {availablePages.length > 1 && (
               <div className="v4-page-pills">
@@ -620,6 +624,19 @@ export default function MaterialDetailPage() {
             )}
           </div>
 
+          {!sourceError && selected && selectedPages.length > 0 && (
+            <div className="source-guide44">
+              <strong>‘{selected.title}’ 개념과 연결된 쪽</strong>
+              <div>
+                {selectedPages.map(p => (
+                  <button key={p} type="button" aria-pressed={selectedSourcePage === p}
+                    className={`v4-page-pill ${selectedSourcePage === p ? "active" : ""}`}
+                    onClick={() => setSelectedSourcePage(p)}>{p}쪽 보기</button>
+                ))}
+              </div>
+              <small>개념을 만들 때 연결된 자료예요. 각 답변의 평가에 인용한 문장은 상세 진단에서 확인할 수 있어요.</small>
+            </div>
+          )}
           {sourceError ? (
             <ErrorState title="원문 조회 불가" detail={sourceError} />
           ) : (
@@ -642,17 +659,11 @@ export default function MaterialDetailPage() {
       <section aria-label="추천 학습 순서별 핵심 개념">
         <div className="v36-section-head">
           <div>
-            <h2>핵심 개념 학습 로드맵</h2>
+            <h2>{LEGACY_OLLAMA ? "핵심 개념 학습 로드맵" : "어떤 개념을 공부할까요?"}</h2>
             <p>
               설명할 개념을 하나 선택하세요. {aiMode === "mock" ? "자기점검은 점수 없이 기록해요." : "먼저 내 말로 설명한 뒤 진단을 확인해요."}
             </p>
           </div>
-          <Button
-            kind="secondary"
-            onClick={() => setShowAddConcept((v) => !v)}
-          >
-            <Icon name="plus" size={15} /> 개념 추가
-          </Button>
         </div>
 
         {prepFeedback && (
@@ -749,7 +760,7 @@ export default function MaterialDetailPage() {
                   <div className="v4-roadmap-card-main">
                     <div className="v4-roadmap-body">
                       <div className="v4-roadmap-badges">
-                        {concept.sourcePages &&
+                        {LEGACY_OLLAMA && concept.sourcePages &&
                           concept.sourcePages.length > 0 && (
                             <Badge tone="slate">
                               원문 {concept.sourcePages.map((p) => `${p}쪽`).join("·")}
@@ -944,7 +955,9 @@ export default function MaterialDetailPage() {
           </ol>
           {!LEGACY_OLLAMA && selected && (
             <div className="studio-start">
-              {concepts.length > 1 && <span>선택한 주제 · <strong>{selected.title}</strong></span>}
+              <span>선택한 주제 · <strong>{selected.title}</strong>
+                {!!selected.sourcePages?.length && <small>연결된 원문 · {selected.sourcePages.map(p => p + "쪽").join(" · ")}</small>}
+              </span>
               <Button ariaLabel="선택한 개념 학습 시작 · 바로 설명 시작" onClick={() => handleStartConcept(selected)}>
                 선택한 개념 학습 시작 <Icon name="arrow" size={16} />
               </Button>

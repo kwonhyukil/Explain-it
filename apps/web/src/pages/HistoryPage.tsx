@@ -1,3 +1,5 @@
+import { sessionGrowthSummary } from "../features/achievements";
+import { transferLabels, transferStatus } from "../features/learningIntegrity";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useAppContext } from "../appContext";
 import { LearningHistoryCard } from "../components/history/LearningHistoryCard";
@@ -8,6 +10,7 @@ import { scenarios } from "../data/catalog";
 import { filterSessionsBySource, progressFor } from "../features/analytics";
 import {
   areAttemptsScoreComparable,
+  attemptMatchesFilter,
   canUseForLearningMastery,
   getAttemptSource,
   getEffectiveEvaluation,
@@ -32,7 +35,7 @@ import type { Attempt, DataFilter, ScenarioId } from "../types";
 
 const Charts = lazy(() => import("../components/Charts"));
 
-type HistoryTab = "all" | "review" | "subjects";
+type HistoryTab = "all" | "review";
 
 const PROVENANCE_FILTERS: { id: DataFilter; label: string }[] = [
   { id: "all", label: "전체" },
@@ -57,12 +60,6 @@ function defaultScenarioForConcept(conceptId: string): ScenarioId {
   );
 }
 
-/**
- * Page 08 — Unified Learning History & Progress.
- * Merges History + essential Analytics + Review into 3 clean tabs:
- * `전체 기록` · `복습할 개념` · `과목별 학습`.
- * Strictly maintains provenance separation and comparable-only trend visualization.
- */
 export default function HistoryPage() {
   const { state, workspace, aiMode, saveSelfCheck, start } = useAppContext();
   const navigate = useAppNavigate();
@@ -107,18 +104,8 @@ export default function HistoryPage() {
     return set;
   }, [userSessions]);
 
-  const urgentReviewCount = useMemo(
-    () =>
-      reviews.filter(
-        (r) =>
-          r.reasonKind === "MISCONCEPTION" ||
-          r.reasonKind === "MISSING_CORE" ||
-          r.reasonKind === "TRANSFER_FAILED" ||
-          r.reasonKind === "HOLD_REVIEW" ||
-          r.isDue,
-      ).length + selfCheckAndPlanRecs.length,
-    [reviews, selfCheckAndPlanRecs.length],
-  );
+  const reviewItems = [...reviews, ...selfCheckAndPlanRecs];
+  const reviewConceptCount = new Set(reviewItems.map(item => item.conceptId)).size;
 
   // Subject-filtered concept progress
   const progress = useMemo(
@@ -295,7 +282,7 @@ export default function HistoryPage() {
         <Empty
           icon="history"
           title="아직 학습 기록이 없어요"
-          detail="홈에서 강의자료 PDF를 올리고 첫 번째 설명을 시작해 보세요. 설명한 내용과 교정 변화가 이곳에 차곡차곡 기록돼요."
+          detail="학습하기에서 강의자료를 등록하고 첫 번째 설명을 시작해 보세요. 설명한 내용과 교정 변화가 이곳에 차곡차곡 기록돼요."
           action={
             <Button
               onClick={() =>
@@ -324,13 +311,13 @@ export default function HistoryPage() {
               <span>Gemini 첫 설명·재설명 기준 · 체험 제외</span>
             </div>
             <div className="v36-stat-card">
-              <small>복습 추천 항목</small>
-              <strong>{urgentReviewCount}개</strong>
-              <span>실제 AI · 체험 · 자기점검 일정</span>
+              <small>복습할 개념</small>
+              <strong>{reviewConceptCount}개</strong>
+              <span>전체 추천 {reviewItems.length}건 · 같은 개념은 한 번만 집계</span>
             </div>
           </section>
 
-          {/* 3 Clean Primary Tabs */}
+
           <div
             className="v36-tabs"
             role="tablist"
@@ -343,7 +330,7 @@ export default function HistoryPage() {
               className={`v36-tab ${activeTab === "all" ? "active" : ""}`}
               onClick={() => setActiveTab("all")}
             >
-              <Icon name="history" size={15} /> 전체 기록{" "}
+              <Icon name="history" size={15} /> 전체 학습{" "}
               <b>{state.sessions.length}</b>
             </button>
             <button
@@ -354,16 +341,7 @@ export default function HistoryPage() {
               onClick={() => setActiveTab("review")}
             >
               <Icon name="refresh" size={15} /> 복습할 개념{" "}
-              <b>{reviews.length + selfCheckAndPlanRecs.length}</b>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "subjects"}
-              className={`v36-tab ${activeTab === "subjects" ? "active" : ""}`}
-              onClick={() => setActiveTab("subjects")}
-            >
-              <Icon name="layers" size={15} /> 과목별 학습
+              <b>{reviewConceptCount}</b>
             </button>
           </div>
 
@@ -394,18 +372,30 @@ export default function HistoryPage() {
 
               {filteredSessions.length > 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                  {filteredSessions.map((s) => (
-                    <LearningHistoryCard
-                      key={s.id}
-                      session={s}
-                      workspace={workspace}
-                      filter={sourceFilter}
-                      selectedAttemptId={selectedAttemptId}
-                      onSelectAttempt={setSelectedAttemptId}
-                      onOpenSession={(id) => navigate(`/learn/session/${id}`)}
-                      onSaveSelfCheck={saveSelfCheck}
-                    />
-                  ))}
+                  {filteredSessions.map((s) => {
+                    const scopedSession = sourceFilter === "all" ? s : {
+                      ...s, attempts: s.attempts.filter(a => attemptMatchesFilter(s, a, sourceFilter)),
+                    };
+                    const growth = sessionGrowthSummary(scopedSession);
+                    return (
+                      <div className="history-entry44" key={s.id}>
+                        <LearningHistoryCard
+                          session={s}
+                          workspace={workspace}
+                          filter={sourceFilter}
+                          selectedAttemptId={selectedAttemptId}
+                          onSelectAttempt={setSelectedAttemptId}
+                          onOpenSession={(id) => navigate(`/learn/session/${id}`)}
+                          onSaveSelfCheck={saveSelfCheck}
+                        />
+                        {!!scopedSession.attempts.length && <div className="history-change44">
+                          {growth.sameRubricCompared && growth.finalScore !== null && growth.firstScore !== null &&
+                            <span><strong>교정한 항목</strong> {growth.correctedItems.join(" · ") || "없음"}</span>}
+                          <span><strong>새 상황 적용</strong> {transferLabels[transferStatus(scopedSession)]}</span>
+                        </div>}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <Empty
@@ -439,8 +429,9 @@ export default function HistoryPage() {
             </section>
           )}
 
-          {/* Tab 3: Subject-by-Subject Progress + Comparable-Only Trend */}
-          {activeTab === "subjects" && (
+          {activeTab === "all" && (
+            <details className="subjects44">
+              <summary>과목별 학습과 점수 변화 보기</summary>
             <section
               style={{ display: "flex", flexDirection: "column", gap: "20px" }}
               aria-label="과목별 학습 현황"
@@ -563,10 +554,11 @@ export default function HistoryPage() {
 
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <Button kind="ghost" onClick={() => navigate("/analytics")}>
-                  세부 분석 매트릭스 보기 <Icon name="arrow" size={14} />
+                  세부 분석 보기 <Icon name="arrow" size={14} />
                 </Button>
               </div>
             </section>
+            </details>
           )}
         </>
       )}

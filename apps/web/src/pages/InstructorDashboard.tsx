@@ -174,7 +174,7 @@ function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
   return (
     <div className="report43 instructor43">
       <header>
-        <span className="r43-label">INSTRUCTOR · 교수자 보기</span>
+        <span className="r43-label">교수자 분석</span>
         <h1>교수자 리포트</h1>
         <p>현재 브라우저에 저장된 기록만 분석해요. 실제 학급 통계가 아닙니다.</p>
       </header>
@@ -190,9 +190,14 @@ function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
         </div>
         {!report.recordCount ? <p>아직 실제 평가 기록이 없어요.</p> : (
           <>
-            <p>예시 답변을 제외하고 세션의 각 단계에서 마지막 평가만 집계해요.</p>
+            <p>예시 답변을 제외하고 학습 단계마다 마지막 평가만 집계해요.</p>
+            <aside className="insight44">
+              <h3>수업 보강 후보</h3>
+              {reteach ? <p><strong>{reteach.concept} · {reteach.title}</strong>에서 {reteach.label}이 {reteach.count}건 남았어요. 이 원리가 적용되는 사례와 적용되지 않는 사례를 비교해 보세요.</p>
+                : <p>재설명이나 응용 후에 남은 항목이 확인되면 보강 주제를 제안해요.</p>}
+            </aside>
             <dl className="r43-metrics">
-              <div><dt>학습 세션</dt><dd>{report.sessionCount}건</dd></div>
+              <div><dt>학습 횟수</dt><dd>{report.sessionCount}건</dd></div>
               <div><dt>단계별 기록</dt><dd>{report.recordCount}건</dd></div>
               <div><dt>판정 보류</dt><dd>{report.hold}건</dd></div>
               <div><dt>응용 통과율</dt><dd>{transferRate === null ? "미평가" : transferRate + "%"}</dd>{report.confirmed > 0 && <dd className="r43-base">통과 {transfer.passed} / 확정 {report.confirmed}건</dd>}</div>
@@ -229,26 +234,21 @@ function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
                 <p key={key}><strong>{item.concept} · 통과 {item.passed}/{item.count}건</strong><br />{item.question}</p>
               ))}
             </details>}
-            <h3>세션별로 남은 오개념과 누락</h3>
-            {report.issues.length ? <ul className="r43-issues">{report.issues.slice(0, 12).map(([key, item]) => (
+            <h3>아직 해결하지 못한 오개념과 누락</h3>
+            {report.issues.length ? <ul className="r43-issues">{report.issues.map(([key, item]) => (
               <li key={key}><strong>{item.concept} · {item.title}</strong> {instructorPhaseLabels[item.phase]} · {item.label} ({item.count}건)</li>
             ))}</ul> : <p>확인된 미해결 항목이 없어요.</p>}
-            <div className="r43-note">
-              <h3>수업 보강 후보</h3>
-              <p>{reteach
-                ? `‘${reteach.title}’이 적용되는 경우와 적용되지 않는 경우를 나란히 비교해 보세요.`
-                : "재설명이나 응용 후에 남은 항목이 확인되면 보강 주제를 제안해요."}</p>
-            </div>
           </>
         )}
       </section>
       <section className="r43-panel r43-sample" aria-label="체험용 예시 데이터">
         <span className="r43-label">DEMO · 실제 기록에서 제외</span>
-        <h2>체험용 예시 데이터</h2>
+        <details className="subjects44"><summary>체험용 예시 데이터 보기</summary>
         <p>가상 평가 {mockClassRecords.length}건에서 반복된 오개념입니다.</p>
         <ul className="r43-samples">{sampleTop.map((item) => (
           <li key={item.id}>{item.title} <strong>{item.count}건</strong></li>
         ))}</ul>
+        </details>
       </section>
     </div>
   );

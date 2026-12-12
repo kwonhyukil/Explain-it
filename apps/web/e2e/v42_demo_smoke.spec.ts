@@ -25,10 +25,11 @@ test("explicit Mock demonstration reaches results without network AI", async ({ 
   expect(requests).toEqual([]);
 });
 
-test("student routes have no horizontal overflow at the six demo widths", async ({ page }) => {
-  for (const width of [360, 390, 768, 1024, 1440, 1920]) {
-    await page.setViewportSize({ width, height: 900 });
-    for (const path of ["/", "/materials", "/history", "/settings", "/instructor"]) {
+test("student routes have no horizontal overflow at the demo widths", async ({ page }) => {
+  test.setTimeout(90_000);
+  for (const width of [360, 390, 768, 1024, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 720 : width === 1920 ? 1080 : 900 });
+    for (const path of ["/", "/learn", "/materials", "/history", "/settings", "/instructor"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1 ? [] :

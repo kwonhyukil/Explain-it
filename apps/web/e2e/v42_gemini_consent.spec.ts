@@ -47,7 +47,7 @@ test("Gemini recovery preserves the PDF draft and opens a separate Mock session"
     return route.fulfill({ json: { events: [], documents: [] } });
   });
 
-  await page.goto("/");
+  await page.goto("/learn");
   await page.locator(".v4-sample-btn").first().click();
   await expect(page.getByRole("button", { name: "바로 설명 시작" })).toBeVisible();
   await expect(page.getByText(/평가 기준 확인 및 수정|자기점검 모드/)).toHaveCount(0);
@@ -108,7 +108,7 @@ test("Gemini PDF upload waits for consent and reports a disabled project without
     }
     return route.fulfill({ status: 503, json: { detail: "Test only" } });
   });
-  await page.goto("/");
+  await page.goto("/learn");
   const sample = page.locator(".v4-sample-btn").first();
   await expect(sample).toBeVisible();
   page.once("dialog", async (dialog) => {
@@ -130,7 +130,7 @@ test("Gemini PDF upload waits for consent and reports a disabled project without
     await expect(page.getByRole("alert")).toBeInViewport({ratio:0.98});
     const clear = await page.evaluate(()=>document.querySelector('[role="alert"]')!.getBoundingClientRect().top >= document.querySelector(".v36-header")!.getBoundingClientRect().bottom);
     expect(clear).toBe(true);
-    await page.screenshot({ path: "../../docs/v43-competition-edition/polish/after/15-fixture-error-" +
+    await page.screenshot({ path: "../../docs/v44-ux-first/screens/15-fixture-error-" +
       (page.viewportSize()!.width < 600 ? "mobile" : "desktop") + ".png", fullPage: false });
   }
   expect(apiPaths).toEqual(["/api/v1/materials/index", "/api/v1/materials/blueprint"]);
@@ -160,7 +160,7 @@ test("a textless scan offers notes fallback without sending the scan to AI", asy
   pdf += "xref\n0 5\n0000000000 65535 f \n" +
     offsets.map((n) => String(n).padStart(10, "0") + " 00000 n \n").join("") +
     "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
-  await page.goto("/");
+  await page.goto("/learn");
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator('input[type="file"]').setInputFiles({
     name: "synthetic-scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf),

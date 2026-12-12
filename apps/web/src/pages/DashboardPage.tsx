@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { PreparationSteps } from "../components/materials/PreparationSteps";
 import { ConceptMap } from "../components/materials/ConceptMap";
 import { canResume, materialActivity, roadmapStatus, unresolvedTitles } from "../components/materials/materialActivity";
@@ -43,6 +43,7 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
   const { state, workspace, aiMode, start } = useAppContext();
   const navigate = useAppNavigate();
   const guide = useRef<HTMLDialogElement>(null);
+  const [analyzing, setAnalyzing] = useState(false);
   const userSessions = state.sessions.filter(s => s.origin !== "sample")
     .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt));
   const isFirstVisit = workspace.materials.length === 0 && userSessions.length === 0;
@@ -74,8 +75,9 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
     )
     .slice(0, 3);
 
-  const recentMaterials = [...workspace.materials]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const recentMaterials = workspace.materials
+    .map(mat => ({ mat, last: materialActivity(state.sessions, mat).last }))
+    .sort((a, b) => (b.last?.updatedAt ?? b.mat.updatedAt).localeCompare(a.last?.updatedAt ?? a.mat.updatedAt))
     .slice(0, 3);
 
   const launchReview = (rec: ReviewRecommendation) => {
@@ -125,7 +127,7 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
         <section className="studio-hero" aria-label="Explain-It AI Learning Studio">
           <div className="studio-hero-copy">
             <span className="studio-eyebrow">Don’t just learn. Explain it.</span>
-            <h1>읽는 학습에서<br /><em>설명하는 학습으로</em></h1>
+            <h1>읽는 학습에서<br /><em>설명하는 학습으로.</em></h1>
             <p>스스로 설명해 보면 내가 진짜 아는 것과 헷갈리는 지점이 선명해집니다.</p>
             <div className="studio-actions">
               {unfinishedSession && (
@@ -142,20 +144,26 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
         </section>
       )}
 
-      {preparation && <PreparationSteps />}
-      {!preparation && isFirstVisit && <ol className="studio-intro" aria-label="처음 학습하는 순서">
+      {preparation && <PreparationSteps analyzing={analyzing} />}
+      {!preparation && !userSessions.length && (
+        <section className="welcome44">
+          <h2>아직 학습 기록이 없어요. 첫 번째 학습을 시작해 보세요.</h2>
+          <p>{recentMaterials.length ? "아래 자료에서 주제를 선택하거나 새 자료를 등록해 보세요." : "강의자료 PDF, 필기, 키워드 중 하나만 있으면 돼요. 준비된 예시 자료로도 시작할 수 있어요."}</p>
+        </section>
+      )}
+      {!preparation && isFirstVisit && <ol className="studio-intro intro44" aria-label="처음 학습하는 순서">
         <li><b>01</b><div><strong>개념 선택</strong><p>강의자료에서 설명할 주제를 골라요.</p></div></li>
         <li><b>02</b><div><strong>내 말로 설명</strong><p>헷갈린 부분을 찾고 다시 설명해요.</p></div></li>
         <li><b>03</b><div><strong>새 상황에 적용</strong><p>다른 사례에 같은 원리를 써 봐요.</p></div></li>
       </ol>}
       {!preparation && (unfinishedSession || urgentReviews.length > 0 || recentReport || completed) && (
-        <div className="studio-insights">
+        <div className="studio-insights insights44">
           {/* Resume Unfinished Session Banner */}
           {unfinishedSession && (
-            <section className="v36-resume-banner" aria-label="이어서 학습하기">
+            <section className="resume44" aria-label="이어서 학습하기">
               <div>
                 <div className="v36-resume-meta">
-                  <Badge tone="violet">이어서 설명할 주제</Badge>
+                  <Badge tone="violet">이어서 학습할 주제</Badge>
                   <Badge tone="slate">{sessionSourceSummaryLabel(getSessionSourceSummary(unfinishedSession))}</Badge>
                   <Badge tone="slate">
                     {
@@ -229,7 +237,7 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
             </section>
           )}
 
-          {!unfinishedSession && completed && completed !== recentReport && (
+          {completed && !recentReport && (
             <section className="studio-recent-report">
               <div><Badge tone="violet">{sessionSourceSummaryLabel(getSessionSourceSummary(completed))}</Badge>
                 <h2>최근 완료 · {completed.conceptTitleSnapshot ?? resolveConcept(completed.conceptId, workspace).title}</h2>
@@ -252,19 +260,16 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
 
         </div>
       )}
-      {(preparation || isFirstVisit) && <section className="studio-upload" aria-label="새 강의자료 등록">
+      {preparation && <section className="studio-upload" aria-label="새 강의자료 등록">
         <div className="studio-rail">
-          <h2>{preparation ? "자료 등록" : "첫 학습에 사용할 자료"}</h2>
+          <h2>{analyzing ? "자료를 살펴보고 있어요" : "무엇으로 공부할까요?"}</h2>
           <div>
-            {recentMaterials.length === 0 && (
-              <Button kind="ghost" onClick={() => navigate("/materials")}>내 강의자료 전체 보기</Button>
-            )}
             <Button kind="ghost" onClick={() => guide.current?.showModal()}>
               <Icon name="help" size={17} /> 이용 방법
             </Button>
           </div>
         </div>
-        <PdfUploadDropzone quickStart={!preparation} />
+        <PdfUploadDropzone onAnalyzing={setAnalyzing} />
       </section>}
 
       {/* Recent Uploaded Materials */}
@@ -280,9 +285,8 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
             </Button>
           </div>
           <div className="v4-material-grid">
-            {recentMaterials.map((mat) => {
+            {recentMaterials.map(({mat, last}) => {
               const subj = getSubjectById(mat.subjectId, workspace);
-              const { last } = materialActivity(state.sessions, mat);
               const concepts = getMaterialConcepts(mat.id, workspace);
               return (
                 <article key={mat.id} className="v4-material-card">
@@ -384,7 +388,7 @@ export default function DashboardPage({ preparation = false }: { preparation?: b
               <li>
                 <strong>1. PDF 강의자료 올리기</strong>
                 <p>
-                  수업 PDF를 드래그해 올리거나 홈의 체험용 제작 PDF를 클릭하세요.
+                  수업 PDF를 드래그해 올리거나 학습 준비 화면의 예시 PDF를 클릭하세요.
                   {LEGACY_OLLAMA
                     ? "브라우저에서 텍스트를 추출하고 내 PC 로컬 AI가 핵심 개념과 질문을 구성합니다."
                     : "외부 전송 안내를 확인하면 Gemini가 추출된 텍스트로 개념과 질문을 구성해요."}
