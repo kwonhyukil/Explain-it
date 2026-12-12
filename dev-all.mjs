@@ -1,10 +1,13 @@
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const config = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {};
 const env = { ...config, ...process.env };
+// Paths in the root .env are relative to the repository, not the API child process.
+if (env.LOCAL_RAG_DB_PATH) env.LOCAL_RAG_DB_PATH = resolve(env.LOCAL_RAG_DB_PATH);
 const python = process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python";
 if (!existsSync("apps/api/" + python)) throw Error("apps/api에서 uv sync를 실행하세요.");
 if (!env.GEMINI_API_KEY?.trim() || env.GEMINI_PROJECT_CONFIRMED !== "true") {
