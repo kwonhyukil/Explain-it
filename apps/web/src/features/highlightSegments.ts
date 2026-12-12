@@ -41,7 +41,7 @@ export function buildHighlightSegments(
       const quote = j.highlight.trim();
       if (quote.length >= 2) {
         const idx = text.indexOf(quote);
-        if (idx >= 0) {
+        if (idx >= 0 && idx === text.lastIndexOf(quote)) {
           range = { start: idx, end: idx + quote.length };
         }
       }

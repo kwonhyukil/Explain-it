@@ -5,10 +5,10 @@ test("v4.2 student navigation keeps the materials and instructor routes accessib
   const buttons = info.project.name.includes("mobile")
     ? page.locator(".v42-mobile-nav button")
     : page.locator(".v36-sidebar .v36-nav button");
-  await expect(buttons).toHaveText(["\ud648", "\ud559\uc2b5 \uae30\ub85d", "\uc124\uc815"]);
+  await expect(buttons).toHaveText(["홈","학습하기","내 학습자료","학습 기록"]);
   await page.getByRole("button", { name: "\ub0b4 \uac15\uc758\uc790\ub8cc \uc804\uccb4 \ubcf4\uae30" }).click();
   await expect(page).toHaveURL(/\/materials$/);
-  await buttons.nth(2).click();
+  await page.getByRole("button",{name:"설정",exact:true}).first().click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole("tab", { name: /\uac1c\ubc1c\uc790/ })).toHaveCount(0);
   await page.getByRole("link", { name: "\uad50\uc218\uc790 \ubd84\uc11d \uc5f4\uae30" }).click();

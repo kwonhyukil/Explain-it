@@ -477,14 +477,14 @@ def create_local_router(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"code": "GEMINI_CONSENT_REQUIRED",
-                        "message": "Confirm external processing before sending material to Gemini."},
+                        "message": "자료와 답변을 Gemini에 보내기 전에 외부 처리에 동의해 주세요."},
             )
-        require_gemini_project_confirmation()
+        require_gemini_project_confirmation(structured=True)
         api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail={"code": "GEMINI_KEY_MISSING", "message": "Gemini is not configured."},
+                detail={"code": "GEMINI_KEY_MISSING", "message": "운영자에게 Gemini 서버 연결 설정을 확인해 달라고 요청해 주세요."},
             )
         configured_model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
         provider = GeminiProvider(

@@ -62,7 +62,7 @@ export function AccessibilitySettings() {
             </Button>
           </div>
 
-          <div className="v36-setting-row">
+          {import.meta.env.VITE_LEGACY_OLLAMA === "true" && <div className="v36-setting-row">
             <div>
               <strong>음성 입력 · 음성 읽기</strong>
               <small>
@@ -74,7 +74,7 @@ export function AccessibilitySettings() {
             <Badge tone={canListen || canSpeak ? "green" : "slate"}>
               {canListen || canSpeak ? "사용 가능" : "텍스트 전용"}
             </Badge>
-          </div>
+          </div>}
         </div>
       </section>
 
@@ -122,7 +122,7 @@ export function AccessibilitySettings() {
             <div>
               <strong>결과 확인</strong>
               <p>
-                동일한 평가 기준에서 교정 전후의 변화와 개념별 성장을 확인합니다.
+                같은 기준으로 교정한 문장을 비교하고, 응용 문항이 있으면 새 상황에 적용해 봅니다.
               </p>
             </div>
           </li>

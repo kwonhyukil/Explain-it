@@ -691,6 +691,8 @@ export interface SessionStartContext {
 
 export interface LearningSession {
   id: string;
+  /** A failed transfer preparation is distinct from a skipped or ungraded attempt. */
+  transferPreparationFailed?: boolean;
   scenarioId: ScenarioId;
   conceptId: string;
   subjectId?: string;

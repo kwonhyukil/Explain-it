@@ -8,6 +8,7 @@ import { scenarios } from "../data/catalog";
 import { filterSessionsBySource, progressFor } from "../features/analytics";
 import {
   areAttemptsScoreComparable,
+  canUseForLearningMastery,
   getAttemptSource,
   getEffectiveEvaluation,
   getEvaluationScorePercent,
@@ -92,23 +93,15 @@ export default function HistoryPage() {
 
   // Core 3 honest metrics (never blending Mock / Self-Check / AI into a single score!)
   const studiedConceptCount = useMemo(
-    () => new Set(userSessions.map((s) => s.conceptId)).size,
+    () => new Set(userSessions.filter(s => s.attempts.length).map((s) => s.conceptId)).size,
     [userSessions],
   );
 
   const correctedOrPassedConcepts = useMemo(() => {
     const set = new Set<string>();
     for (const s of userSessions) {
-      const hasAiPass = s.attempts.some((a) => {
-        const src = getAttemptSource(a);
-        const ev = getEffectiveEvaluation(a);
-        return (
-          (src === "live_user" ||
-            src === "local_ai_user" ||
-            src === "mock_sample") &&
-          ev?.passed === true
-        );
-      });
+      const hasAiPass = s.attempts.some(a => a.provider === "gemini"
+        && (a.phase === "EXPLAIN" || a.phase === "REVISE") && canUseForLearningMastery(a));
       if (hasAiPass) set.add(s.conceptId);
     }
     return set;
@@ -282,15 +275,15 @@ export default function HistoryPage() {
   };
 
   return (
-    <div className="v36-page-stack">
+    <div className="v36-page-stack studio-history">
       <Heading
         eyebrow="학습 기록"
         title="나의 학습 기록"
         detail="어떤 개념을 이해했고, 어떤 부분을 다시 확인해야 하는지 살펴보세요."
-        action={
+        action={hasAnySession &&
           <Button
             onClick={() =>
-              navigate(workspace.materials.length > 0 ? "/materials" : "/")
+              navigate(workspace.materials.length > 0 ? "/materials" : "/learn")
             }
           >
             새 개념 학습하기 <Icon name="arrow" size={16} />
@@ -306,7 +299,7 @@ export default function HistoryPage() {
           action={
             <Button
               onClick={() =>
-                navigate(workspace.materials.length > 0 ? "/materials" : "/")
+                navigate(workspace.materials.length > 0 ? "/materials" : "/learn")
               }
             >
               강의자료로 학습 시작하기 <Icon name="arrow" size={16} />
@@ -323,17 +316,17 @@ export default function HistoryPage() {
             <div className="v36-stat-card">
               <small>학습한 개념 수</small>
               <strong>{studiedConceptCount}개</strong>
-              <span>샘플 제외 · 직접 진행한 개념</span>
+              <span>체험·자기점검 포함 · 샘플 이력 제외</span>
             </div>
             <div className="v36-stat-card">
-              <small>교정 · 통과 확인 개념</small>
+              <small>설명 기준을 충족한 개념</small>
               <strong>{correctedOrPassedConcepts.size}개</strong>
-              <span>AI · 체험 기준 통과 기록 분리 보관</span>
+              <span>Gemini 첫 설명·재설명 기준 · 체험 제외</span>
             </div>
             <div className="v36-stat-card">
-              <small>복습이 필요한 개념</small>
+              <small>복습 추천 항목</small>
               <strong>{urgentReviewCount}개</strong>
-              <span>오개념 · 누락 · 자기점검 확인 항목</span>
+              <span>실제 AI · 체험 · 자기점검 일정</span>
             </div>
           </section>
 
@@ -377,6 +370,8 @@ export default function HistoryPage() {
           {/* Tab 1: All History */}
           {activeTab === "all" && (
             <section style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <details className="studio-filter">
+                <summary>평가 출처 · {PROVENANCE_FILTERS.find(f => f.id === sourceFilter)?.label}</summary>
               <div
                 className="v36-mode-pills"
                 role="tablist"
@@ -395,6 +390,7 @@ export default function HistoryPage() {
                   </button>
                 ))}
               </div>
+              </details>
 
               {filteredSessions.length > 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>

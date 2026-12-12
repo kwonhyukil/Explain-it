@@ -93,11 +93,11 @@ describe("Explain-It v4.0 PDF Studio Pipeline & User Workspace Isolation", () =>
       geminiConsent: true as const,
       fetchImpl: fetchMock as unknown as typeof fetch,
     };
-    await expect(runPdfStudioUploadPipeline(input)).rejects.toThrow("Gemini project not confirmed");
+    await expect(runPdfStudioUploadPipeline(input)).rejects.toThrow("Gemini 서버 설정을 운영자에게 확인해 주세요. 별도 체험을 이용할 수 있어요.");
     const saved = readWorkspaceState().materials;
     expect(saved).toHaveLength(1);
     expect(getMaterialConcepts(saved[0].id, readWorkspaceState())).toHaveLength(0);
-    await expect(runPdfStudioUploadPipeline(input)).rejects.toThrow("Gemini project not confirmed");
+    await expect(runPdfStudioUploadPipeline(input)).rejects.toThrow("Gemini 서버 설정을 운영자에게 확인해 주세요. 별도 체험을 이용할 수 있어요.");
     expect(readWorkspaceState().materials).toHaveLength(1);
     expect(attempts).toBe(2);
     expect(calls).toHaveLength(4);
@@ -378,7 +378,8 @@ describe("Explain-It v4.0 PDF Studio Pipeline & User Workspace Isolation", () =>
           },
         ],
       },
-      answerLength: 40,
+      answer: "상호 배제와 순환 대기가 필요합니다",
+      answerLength: "상호 배제와 순환 대기가 필요합니다".length,
       selfScore: 60,
       phase: "EXPLAIN",
       evidenceSourceLabel: "내 PDF 강의자료 원문",

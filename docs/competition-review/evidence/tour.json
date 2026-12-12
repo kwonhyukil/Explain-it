@@ -1,0 +1,143 @@
+{
+  "health": {
+    "live": 200,
+    "ready": 503
+  },
+  "layout": [
+    {
+      "name": "mobile-start",
+      "w": 360,
+      "h": 800,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 18.4,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    }
+  ],
+  "mock": [
+    {
+      "stage": "start",
+      "ms": 416,
+      "clicks": 1,
+      "nav": 1
+    },
+    {
+      "stage": "first",
+      "ms": 937,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "revise-open",
+      "ms": 64,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "hints",
+      "ms": 324,
+      "clicks": 3,
+      "nav": 0
+    },
+    {
+      "stage": "revision",
+      "ms": 932,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "transfer-open",
+      "ms": 52,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "transfer",
+      "ms": 896,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "result",
+      "ms": 40,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "history",
+      "ms": 277,
+      "clicks": 1,
+      "nav": 1
+    }
+  ],
+  "fixture": [
+    "index",
+    "blueprint",
+    "prepare-concept",
+    "contracts",
+    "prepare-concept",
+    "evaluate",
+    "contracts",
+    "prepare-concept",
+    "evaluate",
+    "contracts",
+    "evaluate",
+    "contracts",
+    "prepare-concept",
+    "evaluate"
+  ],
+  "errors": [
+    [
+      "mock",
+      "locator.click: Timeout 6500ms exceeded."
+    ]
+  ],
+  "chromium": "159.0.8154.6",
+  "indexLengths": {
+    "document_id": 42,
+    "subject_id": 43,
+    "title": 26,
+    "document_version": 1,
+    "content_hash": 25,
+    "skip_embeddings": 4,
+    "unload_after_embed": 5,
+    "chunks": 2880
+  },
+  "transferHistory": {
+    "prior": true,
+    "evidence": 1,
+    "hints": false
+  },
+  "retry": [
+    {
+      "phase": "EXPLAIN",
+      "source": "live_user",
+      "hints": 0,
+      "contract": "fixture-EXPLAIN",
+      "passed": false,
+      "len": 31
+    },
+    {
+      "phase": "REVISE",
+      "source": "live_user",
+      "hints": 3,
+      "contract": "fixture-EXPLAIN",
+      "passed": true,
+      "len": 33
+    },
+    {
+      "phase": "TRANSFER",
+      "source": "live_user",
+      "hints": 0,
+      "contract": "fixture-TRANSFER",
+      "passed": false,
+      "len": 27
+    }
+  ]
+}

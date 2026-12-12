@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useAppContext } from "../../appContext";
 import { BUNDLED_SAMPLE_PDFS, type BundledSamplePdf } from "../../data/samplePdfs";
+import { LocalAIError } from "../../services/LocalAIService";
 import { DocumentProcessingError } from "../../services/documentService";
 import { workspaceService } from "../../services/workspaceService";
 import {
@@ -21,10 +22,12 @@ const STAGE_ORDER: { key: StudioPipelineStage; label: string }[] = [
 ];
 
 export function PdfUploadDropzone({
+  quickStart = false,
   compact = false,
   onCompleted,
 }: {
   compact?: boolean;
+  quickStart?: boolean;
   onCompleted?: (materialId: string) => void;
 }) {
   const { aiMode, refreshWorkspace, setAiMode, start } = useAppContext();
@@ -41,6 +44,8 @@ export function PdfUploadDropzone({
   const [startingKeyword, setStartingKeyword] = useState(false);
   const [keywordError, setKeywordError] = useState("");
   const [running, setRunning] = useState(false);
+  const [fileName, setFileName] = useState("");
+  const feedbackRef = useRef<HTMLDivElement>(null);
   const [progress, setProgress] = useState<StudioPipelineProgress | null>(null);
   const [errorInfo, setErrorInfo] = useState<{
     code: string;
@@ -50,14 +55,20 @@ export function PdfUploadDropzone({
     lastSource?: PdfStudioUploadSource;
   } | null>(null);
 
+  useEffect(() => {
+    if (running || errorInfo) feedbackRef.current?.scrollIntoView({ block: "center" });
+  }, [running, errorInfo]);
+
   const startPipeline = async (source: PdfStudioUploadSource) => {
-    if (running) return;
+    if (running || abortRef.current) return;
     const useGemini = aiMode === "live";
     if (useGemini && !window.confirm(
       "\uac15\uc758\uc790\ub8cc\uc5d0\uc11c \ucd94\ucd9c\ud55c \ud14d\uc2a4\ud2b8\ub97c Google Gemini\uc5d0 \uc804\uc1a1\ud569\ub2c8\ub2e4. \uac1c\uc778\uc815\ubcf4\uac00 \uc5c6\ub294 \uc790\ub8cc\uc778\uc9c0 \ud655\uc778\ud55c \ub4a4 \uacc4\uc18d\ud560\uae4c\uc694?",
     )) return;
     const controller = new AbortController();
     abortRef.current = controller;
+    setFileName(source.kind === "pdf_file" ? source.file.name
+      : source.kind === "sample_pdf" ? source.sample.fileName : source.title);
     setRunning(true);
     setErrorInfo(null);
     setProgress({
@@ -72,7 +83,9 @@ export function PdfUploadDropzone({
         source,
         geminiConsent: useGemini ? true : undefined,
         allowLegacyProbe: import.meta.env.VITE_LEGACY_OLLAMA === 'true',
-        onProgress: (p) => setProgress(p),
+        onProgress: (p) => setProgress(useGemini
+          ? { ...p, label: p.label.replace("로컬 AI", "Gemini") }
+          : p),
         signal: controller.signal,
       });
       if (res.usedLocalAi) {
@@ -104,13 +117,17 @@ export function PdfUploadDropzone({
           lastSource: source,
         });
       } else {
+        const configuration = err instanceof LocalAIError && (
+          /CONFIG|API_KEY|PROJECT|AUTH|MODEL_NOT_FOUND|FORBIDDEN|KEY_MISSING/.test(err.code)
+        );
         setErrorInfo({
-          code: "PIPELINE_FAILED",
-          title: "강의자료 분석 중 문제가 발생했어요",
-          detail:
-            err instanceof Error
+          code: configuration ? "CONFIG" : "PIPELINE_FAILED",
+          title: configuration ? "AI 분석을 시작할 수 없어요" : "강의자료 분석 중 문제가 발생했어요",
+          detail: configuration
+            ? "Gemini 서버 설정을 운영자에게 확인해 주세요. 별도 체험을 이용할 수 있어요."
+            : err instanceof LocalAIError && /[가-힣]/.test(err.message)
               ? err.message
-              : "잠시 후 다시 시도하거나 텍스트 직접 붙여넣기를 이용해 주세요.",
+              : "서버 연결과 자료 형식을 확인해 주세요. 다른 자료를 고르거나 필기를 입력할 수 있어요.",
           lastSource: source,
         });
       }
@@ -167,8 +184,8 @@ export function PdfUploadDropzone({
         customQuestionText: concept.explainQuestion,
         sessionEvaluationMode: "self_check",
       });
-    } catch (err) {
-      setKeywordError(err instanceof Error ? err.message : "키워드 학습을 시작하지 못했어요.");
+    } catch {
+      setKeywordError("키워드 학습을 시작하지 못했어요. 저장 공간을 확인한 뒤 다시 시도해 주세요.");
     } finally {
       setStartingKeyword(false);
     }
@@ -182,6 +199,7 @@ export function PdfUploadDropzone({
         aria-live="polite"
         aria-label="강의자료 AI 분석 진행 상태"
       >
+        <div className="studio-file-name" ref={feedbackRef}><Icon name="fileText" size={16} />{fileName}</div>
         <div className="v4-pipeline-head">
           <div className="v4-pipeline-title-row">
             <span className="v36-spinner" aria-hidden="true" />
@@ -248,34 +266,36 @@ export function PdfUploadDropzone({
 
   return (
     <div className={`v4-upload-studio ${compact ? "compact" : ""}`}>
-      <div className="v4-upload-mode-bar" role="tablist" aria-label="강의자료 입력 방식">
+      {(!quickStart || inputMode === "text") && <div className="v4-upload-mode-bar" role="group" aria-label="강의자료 입력 방식">
         <button
           type="button"
-          role="tab"
-          aria-selected={inputMode === "pdf"}
+          aria-pressed={inputMode === "pdf"}
           className={`v4-mode-tab ${inputMode === "pdf" ? "active" : ""}`}
           onClick={() => {
             setInputMode("pdf");
             setErrorInfo(null);
           }}
         >
-          <Icon name="upload" size={15} /> PDF 강의자료 올리기
+          PDF 업로드
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={inputMode === "text"}
+          aria-pressed={inputMode === "text"}
           className={`v4-mode-tab ${inputMode === "text" ? "active" : ""}`}
           onClick={() => {
             setInputMode("text");
             setErrorInfo(null);
           }}
         >
-          <Icon name="fileText" size={15} /> 텍스트 직접 붙여넣기
+          {import.meta.env.VITE_LEGACY_OLLAMA === "true" ? "텍스트 직접 붙여넣기" : "필기·키워드"}
         </button>
-      </div>
+        <button type="button" className="v4-mode-tab" onClick={() => navigate("/materials")}>
+          기존 학습자료
+        </button>
+      </div>}
 
       {errorInfo && (
+        <div ref={feedbackRef}>
         <ErrorState
           title={errorInfo.title}
           detail={errorInfo.detail}
@@ -297,7 +317,10 @@ export function PdfUploadDropzone({
                   필기나 요약으로 학습하기
                 </Button>
               )}
-              {errorInfo.lastSource && errorInfo.code !== "IMAGE_SCAN_PDF" && (
+              {(errorInfo.code === "CONFIG" || errorInfo.code === "PIPELINE_FAILED") && (
+                <Button onClick={() => navigate("/demo")}>별도 체험 시작</Button>
+              )}
+              {errorInfo.lastSource && errorInfo.code !== "IMAGE_SCAN_PDF" && errorInfo.code !== "CONFIG" && (
                 <Button
                   kind="secondary"
                   onClick={() => void startPipeline(errorInfo.lastSource!)}
@@ -311,11 +334,12 @@ export function PdfUploadDropzone({
             </>
           }
         />
+        </div>
       )}
 
       {inputMode === "pdf" ? (
         <div
-          className={`v4-dropzone ${dragging ? "dragging" : ""}`}
+          className={`v4-dropzone ${quickStart ? "studio-quick" : ""} ${dragging ? "dragging" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -344,7 +368,7 @@ export function PdfUploadDropzone({
             <Icon name="upload" size={28} />
           </div>
           <div className="v4-dropzone-copy">
-            <strong>수업 강의자료 PDF를 끌어다 놓거나 선택해 주세요</strong>
+            <strong>{quickStart ? "내 강의자료 PDF" : "수업 강의자료 PDF를 끌어다 놓거나 선택해 주세요"}</strong>
             <p>
               최대 20MB · {aiMode === "live"
                 ? "동의 후 추출된 텍스트만 Google Gemini에 전송해요. 개인정보는 제거해 주세요."
@@ -362,7 +386,7 @@ export function PdfUploadDropzone({
               스캔 이미지는 전송하지 않아요. 아래에 입력한 필기나 요약만 학습 근거로 사용하며, 스캔 원문 인용으로 표시하지 않아요.
             </p>
           )}
-          {scanFallback && import.meta.env.VITE_LEGACY_OLLAMA !== "true" && (
+          {import.meta.env.VITE_LEGACY_OLLAMA !== "true" && (
             <form className="ws-field" onSubmit={(event) => {
               event.preventDefault();
               void startKeywordPractice();
@@ -370,11 +394,12 @@ export function PdfUploadDropzone({
               <label htmlFor="scan-keyword">필기가 없다면 학습할 키워드</label>
               <input id="scan-keyword" value={keyword} maxLength={80}
                 onChange={(event) => setKeyword(event.target.value)} placeholder="예: 트랜잭션 원자성" />
-              <p>키워드로 설명과 자기점검을 연습해요. 자료나 답변을 외부로 전송하지 않아요.</p>
+              <p>키워드만으로 점수 없이 자기점검해요. 자료나 답변을 외부로 전송하지 않아요.</p>
               {keywordError && <p role="alert">{keywordError}</p>}
               <div><Button type="submit" kind="secondary" disabled={startingKeyword || !keyword.trim()}>키워드로 학습하기</Button></div>
             </form>
           )}
+          <p className="v36-subcopy">{aiMode === "live" ? "필기는 동의 후 Gemini로 분석해요. 개인정보는 지워 주세요." : "입력한 필기로 설명을 연습해요."}</p>
           <label className="ws-field">
             <span>자료 제목 (선택)</span>
             <input

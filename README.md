@@ -2,6 +2,12 @@
 
 > **읽었다고, 이해한 것은 아닙니다.** — *AI에게 배우는 것에서, AI에게 설명하는 것으로.*
 
+## v4.3 Competition Edition
+
+[구현 요약](docs/v43-competition-edition/01_IMPLEMENTATION_SUMMARY.md) · [화면 검수](docs/v43-competition-edition/02_FIGMA_UI_UX_MAPPING.md) · [회귀 시험](docs/v43-competition-edition/06_REGRESSION_TEST_REPORT.md) · [3분 시연](docs/v43-competition-edition/07_FINAL_DEMO_GUIDE.md)
+
+대회 체험은 `npm run dev`로 웹을 실행한 뒤 `/demo`에서 **B. 비상용 Mock**을 선택합니다. 정해진 ACID 예시를 사용하며 자유 입력을 채점하지 않습니다. 이번 버전의 실제 Gemini 호출과 의미 판정은 미검증입니다.
+
 ## v4.2 Gemini Conversational Learning Edition
 
 - `v42_gemini_conversational_learning`의 기본 경로는 홈 → PDF 업로드 → 개념 선택 → 한 화면에서 첫 설명·힌트·재설명·응용 → 학습 결과입니다. 실제 평가는 FastAPI를 경유해 Gemini를 사용합니다.

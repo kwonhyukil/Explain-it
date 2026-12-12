@@ -10,7 +10,7 @@ import {
   formatDate,
   Heading,
 } from "../components/UiPrimitives";
-import { masterySummary } from "../features/achievements";
+import { materialActivity } from "../components/materials/materialActivity";
 import { useAppNavigate } from "../navigation";
 import {
   deleteMaterialIndexOnServer,
@@ -24,7 +24,6 @@ import { deleteMaterialTransaction } from "../services/materialOperationService"
 import {
   getMaterialConcepts,
   getSubjectById,
-  getUserConcepts,
   getUserSubjects,
 } from "../services/workspaceService";
 
@@ -40,8 +39,7 @@ export default function MaterialsLibraryPage() {
   const navigate = useAppNavigate();
 
   const userSubjects = getUserSubjects(workspace);
-  const userConcepts = getUserConcepts(workspace);
-  const mastery = masterySummary(state.sessions, userConcepts);
+  const activity = new Map(workspace.materials.map(m => [m.id, materialActivity(state.sessions, m)]));
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -90,7 +88,8 @@ export default function MaterialsLibraryPage() {
   const sortedMaterials = [...workspace.materials].sort((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt),
   );
-  const mostRecentId = sortedMaterials[0]?.id ?? null;
+  const mostRecentId = [...activity.values()].map(a => a.last).filter(Boolean)
+    .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.materialId;
 
   const filteredMaterials = sortedMaterials.filter((m) => {
     if (selectedSubjectId !== "all" && m.subjectId !== selectedSubjectId) {
@@ -150,11 +149,11 @@ export default function MaterialsLibraryPage() {
   };
 
   return (
-    <div className="v36-page-stack">
+    <div className="v36-page-stack studio-library">
       <Heading
-        eyebrow="내 강의실"
-        title="나의 강의자료와 학습 공간"
-        detail="등록한 PDF 강의자료를 선택하면 자동 생성된 개념 로드맵에서 바로 역설명 학습을 시작할 수 있어요."
+        eyebrow="Learning Library"
+        title="내 학습자료"
+        detail="저장한 자료에서 공부할 개념을 선택하거나 지난 학습을 이어가세요."
         action={
           workspace.materials.length > 0 ? (
             <Button onClick={() => setShowUploader((v) => !v)}>
@@ -264,9 +263,8 @@ export default function MaterialsLibraryPage() {
               {filteredMaterials.map((mat) => {
                 const subj = getSubjectById(mat.subjectId, workspace);
                 const concepts = getMaterialConcepts(mat.id, workspace);
-                const masteredCount = concepts.filter((c) =>
-                  mastery.masteredConceptIds.includes(c.id),
-                ).length;
+                const { passed, last, unfinished } = activity.get(mat.id)!;
+                const masteredCount = concepts.filter(c => passed.has(c.id)).length;
                 const pct =
                   concepts.length > 0
                     ? Math.round((masteredCount / concepts.length) * 100)
@@ -303,7 +301,7 @@ export default function MaterialsLibraryPage() {
                           {mat.pageCount}쪽 · 핵심 개념 {concepts.length}개
                         </span>
                         <strong>
-                          완료 {masteredCount}/{concepts.length} ({pct}%)
+                          {concepts.length ? `응용 통과 ${masteredCount}/${concepts.length} (${pct}%)` : "개념 추가 필요"}
                         </strong>
                       </div>
                       <div className="v41-progress-track">
@@ -315,7 +313,7 @@ export default function MaterialsLibraryPage() {
                     </div>
 
                     <div className="v4-material-card-foot">
-                      <small>{formatDate(mat.updatedAt)}</small>
+                      <small>{last ? `최근 학습 ${formatDate(last.updatedAt)}` : `등록 ${formatDate(mat.createdAt)}`}</small>
                       <div className="v4-material-card-actions">
                         {deleteConfirmId === mat.id ? (
                           <>
@@ -358,14 +356,9 @@ export default function MaterialsLibraryPage() {
                                 </Button>
                               </div>
                             </details>
-                            <Button
-                              onClick={() =>
-                                navigate(
-                                  `/materials/${encodeURIComponent(mat.id)}`,
-                                )
-                              }
-                            >
-                              학습 시작 <Icon name="arrow" size={15} />
+                            <Button onClick={() => navigate(unfinished
+                              ? `/learn/session/${unfinished.id}` : `/materials/${encodeURIComponent(mat.id)}`)}>
+                              {unfinished ? "이어서 학습" : "자료 열기"} <Icon name="arrow" size={15} />
                             </Button>
                           </>
                         )}
@@ -384,7 +377,7 @@ export default function MaterialsLibraryPage() {
           </span>
           <Button
             kind="ghost"
-            onClick={() => navigate("/settings?tab=demo")}
+            onClick={() => navigate("/demo")}
           >
             시연 설정 열기 <Icon name="arrow" size={14} />
           </Button>

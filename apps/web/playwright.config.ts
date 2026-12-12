@@ -6,7 +6,7 @@ const baseURL = process.env.EXPLAIN_IT_E2E_BASE_URL ?? `http://127.0.0.1:${previ
 
 export default defineConfig({
   testDir: "./e2e",
-  ...(legacy ? { testIgnore: "**/v42_*.spec.ts" } : { testMatch: "**/v42_*.spec.ts" }),
+  ...(legacy ? { testIgnore: "**/v4[23]_*.spec.ts" } : { testMatch: "**/v4[23]_*.spec.ts" }),
   use: { baseURL, trace: "retain-on-failure" },
   projects: [
     { name: "chromium-desktop", use: { ...devices["Desktop Chrome"] } },

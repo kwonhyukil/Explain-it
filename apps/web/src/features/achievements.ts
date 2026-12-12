@@ -16,7 +16,7 @@ import {
   getSessionStageVerification,
   isIndependentAttempt,
   isSelfCheckAttempt,
-  isUngradedAttempt,
+  isHoldAttempt,
 } from "./evaluationSource";
 
 export type MilestoneCategory = "behavior" | "experience" | "live_verified";
@@ -94,7 +94,7 @@ export function masterySummary(
   const actual = sessions.filter((s) => s.origin !== "sample");
   const allAttempts = actual.flatMap((s) => s.attempts);
   const liveSupportedConceptIds = conceptCatalog
-    .filter((c) => isLiveConceptSupported(c.id))
+    .filter((c) => isLiveConceptSupported(c.id) || c.originType === "pdf_ai_blueprint")
     .map((c) => c.id);
   const liveSupportedSet = new Set(liveSupportedConceptIds);
 
@@ -232,8 +232,8 @@ export function masterySummary(
     {
       id: "transfer-clear",
       title: "실제 응용 통과",
-      description: "실제 AI 평가에서 힌트 없이 새 상황 응용을 통과했어요",
-      nextHint: "실제 AI 모드에서 마지막 응용 단계를 도움 없이 통과해 보세요",
+      description: "실제 AI 평가에서 별도 응용 기준을 충족했어요",
+      nextHint: "실제 AI 모드에서 새 상황에 개념을 적용해 보세요",
       icon: "target",
       category: "live_verified",
       achieved: hasRealUnassistedTransfer,
@@ -300,18 +300,9 @@ export function sessionGrowthSummary(
   const isMixedSource = sourceSummary === "mixed";
   const hasUngradedOnly = sourceSummary === "ungraded_only";
 
-  const evaluatedAttempts = session.attempts.filter(
-    (a) => getEffectiveEvaluation(a) !== null && !isUngradedAttempt(a),
-  );
-
-  const firstExplain = evaluatedAttempts.find((a) => {
-    const ev = getEffectiveEvaluation(a);
-    return a.phase === "EXPLAIN" && ev !== null && ev.total !== null;
-  });
-  const latestRevise = [...evaluatedAttempts].reverse().find((a) => {
-    const ev = getEffectiveEvaluation(a);
-    return a.phase === "REVISE" && ev !== null && ev.total !== null;
-  });
+  // A held or ungraded revision supersedes earlier revisions for this comparison.
+  const firstExplain = session.attempts.find((a) => a.phase === "EXPLAIN");
+  const latestRevise = session.attempts.filter((a) => a.phase === "REVISE").at(-1);
   const latestTransfer = [...session.attempts]
     .reverse()
     .find((a) => a.phase === "TRANSFER");
@@ -330,21 +321,18 @@ export function sessionGrowthSummary(
   const firstEval = firstExplain ? getEffectiveEvaluation(firstExplain) : null;
   const reviseEval = latestRevise ? getEffectiveEvaluation(latestRevise) : null;
 
-  const firstScore = firstEval?.total ?? null;
+  const firstScore = firstExplain && !isHoldAttempt(firstExplain) ? (firstEval?.total ?? null) : null;
   const finalScore = sameRubricCompared
     ? (reviseEval?.total ?? null)
-    : firstScore;
+    : null;
   const maxScore = firstEval?.maxScore ?? reviseEval?.maxScore ?? 10;
   const delta =
     sameRubricCompared && firstScore !== null && finalScore !== null
       ? Number((finalScore - firstScore).toFixed(1))
       : null;
 
-  const compareAfter =
-    (sameRubricCompared ? latestRevise : undefined) ??
-    [...evaluatedAttempts].reverse()[0] ??
-    firstExplain;
-  const compareAfterEval = compareAfter
+  const compareAfter = latestRevise ?? firstExplain;
+  const compareAfterEval = compareAfter && !isHoldAttempt(compareAfter)
     ? getEffectiveEvaluation(compareAfter)
     : null;
 
@@ -379,19 +367,8 @@ export function sessionGrowthSummary(
           .map((j) => j.title)
       : [];
 
-  const liveTransferPassed = session.attempts.some(
-    (a) =>
-      a.phase === "TRANSFER" &&
-      !a.assisted &&
-      isIndependentAttempt(a) &&
-      canUseForLearningMastery(a),
-  );
-  const demoTransferPassed = session.attempts.some(
-    (a) =>
-      a.phase === "TRANSFER" &&
-      !a.assisted &&
-      canUseForDemoMastery(a),
-  );
+  const liveTransferPassed = Boolean(latestTransfer && !latestTransfer.assisted && canUseForLearningMastery(latestTransfer));
+  const demoTransferPassed = Boolean(latestTransfer && !latestTransfer.assisted && canUseForDemoMastery(latestTransfer));
   const latestTransferEval = latestTransfer
     ? getEffectiveEvaluation(latestTransfer)
     : null;

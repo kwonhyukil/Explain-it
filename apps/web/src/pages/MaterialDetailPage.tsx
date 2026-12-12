@@ -10,7 +10,8 @@ import {
   ErrorState,
   formatDate,
 } from "../components/UiPrimitives";
-import { masterySummary } from "../features/achievements";
+import { PreparationSteps } from "../components/materials/PreparationSteps";
+import { materialActivity, roadmapStatus } from "../components/materials/materialActivity";
 import { buildReviewRecommendations } from "../features/review";
 import { getMaterialChunksDetailed } from "../infrastructure/materialStore";
 import { useAppNavigate } from "../navigation";
@@ -60,11 +61,12 @@ export default function MaterialDetailPage() {
     ? getSubjectById(material.subjectId, workspace)
     : undefined;
 
-  const mastery = masterySummary(state.sessions, concepts);
+  const { passed } = materialActivity(state.sessions, material);
+  const [chosenId, setChosenId] = useState<string>();
   const reviews = buildReviewRecommendations(
     state.sessions,
     new Date(),
-    aiMode === "local_ai" ? "local_ai" : "all",
+    aiMode === "local_ai" ? "local_ai" : aiMode === "live" ? "live" : "all",
   );
 
   // Contracts state (per concept readiness)
@@ -132,7 +134,7 @@ export default function MaterialDetailPage() {
         const firstUnprepared =
           concepts.find(
             (c) =>
-              !mastery.masteredConceptIds.includes(c.id) && !map[c.id],
+              !passed.has(c.id) && !map[c.id],
           ) ?? (!map[concepts[0].id] ? concepts[0] : undefined);
         if (firstUnprepared) {
           prefetchConceptContractInBackground({
@@ -358,7 +360,7 @@ export default function MaterialDetailPage() {
       : sourceChunks.filter((c) => c.pageNumber === selectedSourcePage);
 
   const masteredCount = concepts.filter((c) =>
-    mastery.masteredConceptIds.includes(c.id),
+    passed.has(c.id),
   ).length;
   const progressPct =
     concepts.length > 0 ? Math.round((masteredCount / concepts.length) * 100) : 0;
@@ -370,12 +372,14 @@ export default function MaterialDetailPage() {
           (r.reasonKind === "MISCONCEPTION" || r.reasonKind === "MISSING_CORE"),
       ),
     ) ??
-    concepts.find((c) => !mastery.masteredConceptIds.includes(c.id)) ??
+    concepts.find((c) => !passed.has(c.id)) ??
     concepts[0] ??
     null;
+  const selected = concepts.find(c => c.id === chosenId) ?? recommendedConcept;
 
   return (
-    <div className="v36-page-stack v41-enter">
+    <div className="v36-page-stack v41-enter studio-material">
+      {!LEGACY_OLLAMA && concepts.length > 0 && <PreparationSteps selected />}
       {/* Top Breadcrumb & Material Header */}
       <div className="v4-detail-topbar">
         <button
@@ -383,12 +387,12 @@ export default function MaterialDetailPage() {
           className="v36-back-link"
           onClick={() => navigate("/materials")}
         >
-          <Icon name="arrowLeft" size={16} /> 내 강의실
+          <Icon name="arrowLeft" size={16} /> {LEGACY_OLLAMA ? "내 강의실" : "내 학습자료"}
         </button>
         <div className="v4-detail-topbar-actions">
           <Button kind="secondary" onClick={() => void toggleSourceViewer()}>
             <Icon name="fileText" size={15} />
-            {showSource ? "PDF 원문 닫기" : "PDF 원문 보기"}
+            {showSource ? "원문 닫기" : "자료 원문 보기"}
           </Button>
           <details className="v41-manage-details">
             <summary>
@@ -441,9 +445,7 @@ export default function MaterialDetailPage() {
           <Badge
             tone={material.blueprintStatus === "ready" ? "green" : "slate"}
           >
-            {material.blueprintStatus === "ready"
-              ? "AI 개념 로드맵 생성됨"
-              : "규칙 기반 개념 로드맵"}
+            {roadmapStatus(material)}
           </Badge>
           {material.samplingStrategy && (
             <Badge tone="slate">
@@ -496,6 +498,7 @@ export default function MaterialDetailPage() {
                 <p className="v4-detail-summary">{material.summaryOneLine}</p>
               )}
               <small className="v4-detail-meta-copy">
+                {material.fileName && material.fileName !== material.title && <>{material.fileName} · </>}
                 {material.pageCount}쪽 · {material.charCount.toLocaleString()}자
                 · 핵심 개념 {concepts.length}개 · 등록{" "}
                 {formatDate(material.createdAt)}
@@ -540,7 +543,7 @@ export default function MaterialDetailPage() {
             <div className="v41-progress-label-row">
               <span>
                 전체 핵심 개념 <strong>{concepts.length}개</strong> 중{" "}
-                <strong>{masteredCount}개</strong> 이해 확인
+                <strong>{masteredCount}개</strong> 응용 통과
               </span>
               <strong>{progressPct}%</strong>
             </div>
@@ -555,7 +558,7 @@ export default function MaterialDetailPage() {
       </section>
 
       {/* Recommended Next Concept Spotlight */}
-      {recommendedConcept && (
+      {LEGACY_OLLAMA && recommendedConcept && (
         <section className="v41-next-spotlight" aria-label="다음 추천 개념">
           <div className="v41-next-spotlight-copy">
             <div className="v36-inline-actions">
@@ -592,7 +595,7 @@ export default function MaterialDetailPage() {
           <div className="v36-card-head">
             <div>
               <span className="eyebrow">추출된 원문</span>
-              <h2>PDF 원문 내용 ({material.pageCount}쪽)</h2>
+              <h2>자료 원문 ({material.pageCount}쪽)</h2>
             </div>
             {availablePages.length > 1 && (
               <div className="v4-page-pills">
@@ -641,8 +644,7 @@ export default function MaterialDetailPage() {
           <div>
             <h2>핵심 개념 학습 로드맵</h2>
             <p>
-              순서대로 개념을 선택해 자신의 말로 설명해 보세요. 평가 기준은 독립
-              설명을 방해하지 않도록 학습 전에 숨겨져 있어요.
+              설명할 개념을 하나 선택하세요. {aiMode === "mock" ? "자기점검은 점수 없이 기록해요." : "먼저 내 말로 설명한 뒤 진단을 확인해요."}
             </p>
           </div>
           <Button
@@ -704,9 +706,10 @@ export default function MaterialDetailPage() {
         )}
 
         {concepts.length > 0 ? (
+          <>
           <ol className="v41-roadmap-timeline">
             {concepts.map((concept, idx) => {
-              const isMastered = mastery.masteredConceptIds.includes(
+              const isMastered = passed.has(
                 concept.id,
               );
               const needsReview = reviews.some(
@@ -715,6 +718,8 @@ export default function MaterialDetailPage() {
                   (r.reasonKind === "MISCONCEPTION" ||
                     r.reasonKind === "MISSING_CORE"),
               );
+              const prior = state.sessions.find(session => session.origin !== "sample"
+                && session.materialId === material.id && session.conceptId === concept.id);
               const isRecommended = recommendedConcept?.id === concept.id;
               const contract = contractsByConcept[concept.id];
               const isEditing = editingConceptId === concept.id;
@@ -740,7 +745,7 @@ export default function MaterialDetailPage() {
                     <span className="v41-roadmap-connector" />
                   </div>
 
-                  <div className="v4-roadmap-card">
+                  <div className={`v4-roadmap-card ${!LEGACY_OLLAMA && selected?.id === concept.id ? "studio-selected" : ""}`}>
                   <div className="v4-roadmap-card-main">
                     <div className="v4-roadmap-body">
                       <div className="v4-roadmap-badges">
@@ -767,12 +772,12 @@ export default function MaterialDetailPage() {
                           }
                         >
                           {isMastered
-                            ? "학습 완료"
+                            ? "응용 통과"
                             : needsReview
                               ? "복습 필요"
-                              : "학습 전"}
+                              : prior ? "학습 기록 있음" : "학습 전"}
                         </Badge>
-                        {isRecommended && !isMastered && (
+                        {concepts.length > 1 && isRecommended && !isMastered && (
                           <Badge tone="violet">추천 순서</Badge>
                         )}
                         {LEGACY_OLLAMA && (aiMode === "local_ai" ? (
@@ -788,7 +793,14 @@ export default function MaterialDetailPage() {
                         ))}
                       </div>
 
-                      <h3>{concept.title}</h3>
+                      <h3>{LEGACY_OLLAMA ? concept.title : (
+                        <label className="studio-choice">
+                          <input type="radio" name="study-concept" value={concept.id}
+                            checked={selected?.id === concept.id}
+                            onChange={() => setChosenId(concept.id)} />
+                          {concept.title}
+                        </label>
+                      )}</h3>
                       <p className="v4-roadmap-goal">
                         {concept.learningGoal ?? concept.description}
                       </p>
@@ -917,23 +929,33 @@ export default function MaterialDetailPage() {
                     </div>
                   </div>
 
-                  <div className="v4-roadmap-cta">
+                  {LEGACY_OLLAMA && <div className="v4-roadmap-cta">
                     <Button
                       kind={isRecommended && !isMastered ? "primary" : "secondary"}
                       onClick={() => handleStartConcept(concept)}
                     >
                       설명 시작 <Icon name="arrow" size={15} />
                     </Button>
-                  </div>
+                  </div>}
                   </div>
                 </li>
               );
             })}
           </ol>
+          {!LEGACY_OLLAMA && selected && (
+            <div className="studio-start">
+              {concepts.length > 1 && <span>선택한 주제 · <strong>{selected.title}</strong></span>}
+              <Button ariaLabel="선택한 개념 학습 시작 · 바로 설명 시작" onClick={() => handleStartConcept(selected)}>
+                선택한 개념 학습 시작 <Icon name="arrow" size={16} />
+              </Button>
+            </div>
+          )}
+          </>
         ) : (
           <Empty
             title="아직 생성된 개념이 없어요"
-            detail="상단의 'AI로 다시 분석'을 누르거나 '개념 추가'로 직접 역설명 주제를 만들 수 있습니다."
+            detail="개념 추가로 직접 역설명 주제를 만들거나 같은 자료를 다시 등록해 보세요."
+            action={<Button onClick={() => navigate("/learn")}>자료 다시 선택</Button>}
           />
         )}
       </section>

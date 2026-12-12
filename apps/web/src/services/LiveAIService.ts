@@ -145,7 +145,7 @@ export async function evaluateLive(
     if (response.status === 503) {
       throw new LiveAIError(
         "API_KEY_MISSING",
-        "서버에 Gemini API 키가 설정되지 않았습니다. Mock 모드(체험 모드)로 전환해 시연을 계속할 수 있습니다.",
+        "Gemini 서버 설정을 운영자에게 확인해 주세요. Mock 모드(체험 모드)로 전환해 시연을 계속할 수 있습니다.",
       );
     }
     if (response.status === 502) {
@@ -166,6 +166,7 @@ export async function evaluateLive(
     const evaluation = evaluatePolicy({
       candidate: data.candidate,
       rubric,
+      answer,
       answerLength: answer.trim().length,
       selfScore,
       phase,

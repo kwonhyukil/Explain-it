@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
+import { PreparationSteps } from "../components/materials/PreparationSteps";
+import { ConceptMap } from "../components/materials/ConceptMap";
+import { canResume, materialActivity, roadmapStatus, unresolvedTitles } from "../components/materials/materialActivity";
+import { sessionGrowthSummary } from "../features/achievements";
+import { getSessionSourceSummary, sessionSourceSummaryLabel } from "../features/evaluationSource";
+import { transferLabels, transferStatus } from "../features/learningIntegrity";
 import { useAppContext } from "../appContext";
 import { Icon } from "../components/Icon";
 import { PdfUploadDropzone } from "../components/materials/PdfUploadDropzone";
@@ -33,42 +39,22 @@ function reviewSourceBadge(source: ReviewRecommendation["source"]): {
   return { label: "체험용", tone: "amber" };
 }
 
-export default function DashboardPage() {
+export default function DashboardPage({ preparation = false }: { preparation?: boolean }) {
   const { state, workspace, aiMode, start } = useAppContext();
   const navigate = useAppNavigate();
-  const [guideOpen, setGuideOpen] = useState(false);
-  const guideTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const guideCloseRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (!guideOpen) return;
-    guideCloseRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setGuideOpen(false);
-        guideTriggerRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [guideOpen]);
-
-  const userSessions = state.sessions.filter((s) => s.origin !== "sample");
-  const isFirstVisit =
-    workspace.materials.length === 0 && userSessions.length === 0;
-
-  const unfinishedSession =
-    userSessions.find(
-      (s) => s.id === state.activeSessionId && s.status !== "COMPLETED",
-    ) ??
-    userSessions.find(
-      (s) =>
-        s.status === "WAITING_INPUT" ||
-        s.status === "SHOWING_RESULT" ||
-        s.status === "PAUSED",
-    ) ??
-    null;
-
+  const guide = useRef<HTMLDialogElement>(null);
+  const userSessions = state.sessions.filter(s => s.origin !== "sample")
+    .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt));
+  const isFirstVisit = workspace.materials.length === 0 && userSessions.length === 0;
+  const unfinishedSession = userSessions.find(s => s.id === state.activeSessionId && canResume(s))
+    ?? userSessions.find(canResume);
+  const remaining = unfinishedSession ? unresolvedTitles(unfinishedSession) : [];
+  const recentReport = userSessions.find(s => {
+    if (s.status !== "COMPLETED") return false;
+    const growth = sessionGrowthSummary(s);
+    return growth.isLiveEvaluated && growth.sameRubricCompared && !growth.hasSampleAssistedLive;
+  });
+  const completed = userSessions.find(s => s.status === "COMPLETED" && s.attempts.length > 0);
   const reviewFilter =
     aiMode === "live" ? "live" : aiMode === "local_ai" ? "local_ai" : "all";
   const reviewList = buildReviewRecommendations(
@@ -77,6 +63,7 @@ export default function DashboardPage() {
     reviewFilter,
   );
   const urgentReviews = reviewList
+    .filter(r => r.source === "live" || (LEGACY_OLLAMA && r.source === "local_ai"))
     .filter(
       (r) =>
         r.reasonKind === "MISCONCEPTION" ||
@@ -128,90 +115,164 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="v36-page-stack">
-      {/* SCREEN 01: PDF-First Studio Hero */}
-      <section className="v4-home-hero" aria-label="Explain-It PDF 역설명 스튜디오">
-        <div className="v4-home-hero-head">
-          <div className="v4-home-hero-copy">
-            <span className="v36-hero-kicker">
-              <Icon name="spark" size={14} /> AI에게 배우는 것에서, AI에게
-              설명하는 것으로.
-            </span>
-            <h1>읽었다고, 이해한 것은 아닙니다.</h1>
-            <p className="v36-hero-sub">
-              강의자료를 올리고 핵심 개념을 내 말로 설명해 보세요.
-              원문 근거를 확인하며 설명을 보완할 수 있어요.
-            </p>
-          </div>
-          <div className="v4-home-hero-actions">
-            {!LEGACY_OLLAMA && recentMaterials.length === 0 && (
-              <Button kind="ghost" onClick={() => navigate("/materials")}>내 강의자료 전체 보기</Button>
-            )}
-            <button
-              ref={guideTriggerRef}
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setGuideOpen(true)}
-            >
-              <Icon name="help" size={16} /> Explain-It 이용 방법
-            </button>
-          </div>
-        </div>
-
-        {/* Primary Action: PDF Upload + Inline Real-Time 4-Stage Pipeline + 1-Click Sample PDFs */}
-        <PdfUploadDropzone />
-      </section>
-
-      {/* Resume Unfinished Session Banner */}
-      {unfinishedSession && (
-        <section className="v36-resume-banner" aria-label="이어서 학습하기">
-          <div>
-            <div className="v36-resume-meta">
-              <Badge tone="violet">이어서 학습하기</Badge>
-              <Badge tone="slate">
-                {
-                  resolveConcept(unfinishedSession.conceptId, workspace, {
-                    title: unfinishedSession.conceptTitleSnapshot,
-                    course: unfinishedSession.subjectTitleSnapshot,
-                  }).course
-                }
-              </Badge>
-              <Badge tone="slate">
-                {currentStep(unfinishedSession)
-                  ? `${phaseName[currentStep(unfinishedSession)!.phase]} · `
-                  : ""}
-                {statusName[unfinishedSession.status]}
-              </Badge>
+    <div className="v36-page-stack studio-home" data-dashboard={!preparation}>
+      {preparation ? (
+        <header className="studio-preparation">
+          <h1>학습 준비</h1>
+          <p>새 자료를 등록하거나 저장한 자료에서 설명할 개념을 선택하세요.</p>
+        </header>
+      ) : (
+        <section className="studio-hero" aria-label="Explain-It AI Learning Studio">
+          <div className="studio-hero-copy">
+            <span className="studio-eyebrow">Don’t just learn. Explain it.</span>
+            <h1>읽는 학습에서<br /><em>설명하는 학습으로</em></h1>
+            <p>스스로 설명해 보면 내가 진짜 아는 것과 헷갈리는 지점이 선명해집니다.</p>
+            <div className="studio-actions">
+              {unfinishedSession && (
+                <Button onClick={() => navigate(`/learn/session/${unfinishedSession.id}`)}>
+                  <span><span className="studio-long">진행 중인 학습 </span>이어가기</span> <Icon name="arrow" size={17} />
+                </Button>
+              )}
+              <Button kind={unfinishedSession ? "secondary" : "primary"} onClick={() => navigate("/learn")}>
+                <span>새<span className="studio-long">로운</span> 학습 시작</span>
+              </Button>
             </div>
-            <h2>
-              {
-                resolveConcept(unfinishedSession.conceptId, workspace, {
-                  title: unfinishedSession.conceptTitleSnapshot,
-                  course: unfinishedSession.subjectTitleSnapshot,
-                }).title
-              }
-            </h2>
-            <p>
-              최근 학습 {formatDate(unfinishedSession.updatedAt)}
-              {unfinishedSession.draft.trim()
-                ? ` · 작성하던 설명 ${unfinishedSession.draft.trim().length}자 보관 중`
-                : " · 중단한 단계부터 바로 이어서 설명할 수 있어요."}
-            </p>
           </div>
-          <Button
-            onClick={() => navigate(`/learn/session/${unfinishedSession.id}`)}
-          >
-            이어서 학습하기 <Icon name="arrow" size={16} />
-          </Button>
+          <ConceptMap />
         </section>
       )}
+
+      {preparation && <PreparationSteps />}
+      {!preparation && isFirstVisit && <ol className="studio-intro" aria-label="처음 학습하는 순서">
+        <li><b>01</b><div><strong>개념 선택</strong><p>강의자료에서 설명할 주제를 골라요.</p></div></li>
+        <li><b>02</b><div><strong>내 말로 설명</strong><p>헷갈린 부분을 찾고 다시 설명해요.</p></div></li>
+        <li><b>03</b><div><strong>새 상황에 적용</strong><p>다른 사례에 같은 원리를 써 봐요.</p></div></li>
+      </ol>}
+      {!preparation && (unfinishedSession || urgentReviews.length > 0 || recentReport || completed) && (
+        <div className="studio-insights">
+          {/* Resume Unfinished Session Banner */}
+          {unfinishedSession && (
+            <section className="v36-resume-banner" aria-label="이어서 학습하기">
+              <div>
+                <div className="v36-resume-meta">
+                  <Badge tone="violet">이어서 설명할 주제</Badge>
+                  <Badge tone="slate">{sessionSourceSummaryLabel(getSessionSourceSummary(unfinishedSession))}</Badge>
+                  <Badge tone="slate">
+                    {
+                      resolveConcept(unfinishedSession.conceptId, workspace, {
+                        title: unfinishedSession.conceptTitleSnapshot,
+                        course: unfinishedSession.subjectTitleSnapshot,
+                      }).course
+                    }
+                  </Badge>
+                  <Badge tone="slate">
+                    {currentStep(unfinishedSession)
+                      ? `${phaseName[currentStep(unfinishedSession)!.phase]} · `
+                      : ""}
+                    {statusName[unfinishedSession.status]}
+                  </Badge>
+                </div>
+                <h2>
+                  {
+                    resolveConcept(unfinishedSession.conceptId, workspace, {
+                      title: unfinishedSession.conceptTitleSnapshot,
+                      course: unfinishedSession.subjectTitleSnapshot,
+                    }).title
+                  }
+                </h2>
+                <p>
+                  최근 학습 {formatDate(unfinishedSession.updatedAt)}
+                  {unfinishedSession.draft.trim()
+                    ? ` · 작성하던 설명 ${unfinishedSession.draft.trim().length}자 보관 중`
+                    : " · 중단한 단계부터 바로 이어서 설명할 수 있어요."}
+                </p>
+                {remaining.length > 0 && <p>보완할 부분 · {remaining.join(" · ")}</p>}
+              </div>
+            </section>
+          )}
+
+          {/* Today's Review (real review engine items only) */}
+          {urgentReviews.length > 0 && (
+            <section aria-label="복습이 필요한 개념">
+              <div className="v36-section-head">
+                <div>
+                  <h2>복습이 필요한 개념</h2>
+                </div>
+                <Button kind="ghost" onClick={() => navigate("/history")}>
+                  전체 기록 <Icon name="arrow" size={15} />
+                </Button>
+              </div>
+              <div className="studio-review-list">
+                {urgentReviews.map((rec) => {
+                  const concept = resolveConcept(rec.conceptId, workspace);
+                  const badge = reviewSourceBadge(rec.source);
+                  return (
+                    <article
+                      key={`${rec.parentSessionId}-${rec.conceptId}`}
+                      className="v36-review-card"
+                    >
+                      <div className="v36-review-card-top">
+                        <Badge tone={badge.tone}>{badge.label}</Badge>
+                      </div>
+                      <h3>{concept.title}</h3>
+                      <p>{rec.reasonText}</p>
+                      <Button
+                        kind="secondary"
+                        onClick={() => launchReview(rec)}
+                      >
+                        다시 설명해 보기 <Icon name="arrow" size={14} />
+                      </Button>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {!unfinishedSession && completed && completed !== recentReport && (
+            <section className="studio-recent-report">
+              <div><Badge tone="violet">{sessionSourceSummaryLabel(getSessionSourceSummary(completed))}</Badge>
+                <h2>최근 완료 · {completed.conceptTitleSnapshot ?? resolveConcept(completed.conceptId, workspace).title}</h2>
+                <p>{formatDate(completed.updatedAt)} · {transferLabels[transferStatus(completed)]}</p>
+              </div>
+              <Button kind="secondary" onClick={() => navigate(`/learn/session/${completed.id}`)}>학습 결과 보기</Button>
+            </section>
+          )}
+          {recentReport && (
+            <section aria-label="최근 학습 리포트" className="studio-recent-report">
+              <div>
+                <Badge tone="violet">{sessionSourceSummaryLabel(getSessionSourceSummary(recentReport))}</Badge>
+                <h2>최근 성장 리포트 · {recentReport.conceptTitleSnapshot ?? resolveConcept(recentReport.conceptId, workspace).title}</h2>
+                <p>교정한 항목 {sessionGrowthSummary(recentReport).correctedItems.length}개 · 남은 보완 항목 {unresolvedTitles(recentReport).length}개 · {transferLabels[transferStatus(recentReport)]}</p>
+              </div>
+              <Button kind="secondary" onClick={() => navigate(`/learn/session/${recentReport.id}`)}>결과 다시 보기</Button>
+            </section>
+          )}
+
+
+        </div>
+      )}
+      {(preparation || isFirstVisit) && <section className="studio-upload" aria-label="새 강의자료 등록">
+        <div className="studio-rail">
+          <h2>{preparation ? "자료 등록" : "첫 학습에 사용할 자료"}</h2>
+          <div>
+            {recentMaterials.length === 0 && (
+              <Button kind="ghost" onClick={() => navigate("/materials")}>내 강의자료 전체 보기</Button>
+            )}
+            <Button kind="ghost" onClick={() => guide.current?.showModal()}>
+              <Icon name="help" size={17} /> 이용 방법
+            </Button>
+          </div>
+        </div>
+        <PdfUploadDropzone quickStart={!preparation} />
+      </section>}
 
       {/* Recent Uploaded Materials */}
       {recentMaterials.length > 0 && (
         <section aria-label="최근 등록한 강의자료">
           <div className="v36-section-head">
             <div>
-            <h2>내 강의자료</h2>
+            <h2>{preparation ? "저장한 자료 선택" : "최근 학습자료"}</h2>
               <p>자료를 선택하면 핵심 개념 로드맵에서 바로 역설명을 시작할 수 있어요.</p>
             </div>
             <Button kind="ghost" onClick={() => navigate("/materials")}>
@@ -221,15 +282,10 @@ export default function DashboardPage() {
           <div className="v4-material-grid">
             {recentMaterials.map((mat) => {
               const subj = getSubjectById(mat.subjectId, workspace);
+              const { last } = materialActivity(state.sessions, mat);
               const concepts = getMaterialConcepts(mat.id, workspace);
               return (
-                <article
-                  key={mat.id}
-                  className="v4-material-card"
-                  onClick={() =>
-                    navigate(`/materials/${encodeURIComponent(mat.id)}`)
-                  }
-                >
+                <article key={mat.id} className="v4-material-card">
                   <div className="v4-material-card-badges">
                     <Badge tone="violet">
                       {subj?.name ?? mat.inferredSubjectName ?? "내 강의자료"}
@@ -242,9 +298,7 @@ export default function DashboardPage() {
                     <Badge
                       tone={mat.blueprintStatus === "ready" ? "green" : "slate"}
                     >
-                      {mat.blueprintStatus === "ready"
-                        ? "AI 로드맵 준비됨"
-                        : "규칙 기반 로드맵"}
+                      {roadmapStatus(mat)}
                     </Badge>
                   </div>
                   <h3>{mat.title}</h3>
@@ -255,7 +309,7 @@ export default function DashboardPage() {
                   <div className="v4-material-card-foot">
                     <small>
                       {mat.pageCount}쪽 · 개념 {concepts.length}개 ·{" "}
-                      {formatDate(mat.updatedAt)}
+                      {last ? `최근 학습 ${formatDate(last.updatedAt)}` : `등록 ${formatDate(mat.createdAt)}`}
                     </small>
                     <Button
                       kind="secondary"
@@ -266,48 +320,6 @@ export default function DashboardPage() {
                       학습 열기 <Icon name="arrow" size={14} />
                     </Button>
                   </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Today's Review (real review engine items only) */}
-      {urgentReviews.length > 0 && (
-        <section aria-label="복습이 필요한 개념">
-          <div className="v36-section-head">
-            <div>
-              <h2>다시 확인하면 좋을 개념</h2>
-              <p>
-                이전 설명에서 오개념이 있었거나 빠뜨린 핵심 개념을 우선 정리했어요.
-              </p>
-            </div>
-            <Button kind="ghost" onClick={() => navigate("/history")}>
-              학습 기록 보기 <Icon name="arrow" size={15} />
-            </Button>
-          </div>
-          <div className="v36-review-grid">
-            {urgentReviews.map((rec) => {
-              const concept = resolveConcept(rec.conceptId, workspace);
-              const badge = reviewSourceBadge(rec.source);
-              return (
-                <article
-                  key={`${rec.parentSessionId}-${rec.conceptId}`}
-                  className="v36-review-card"
-                >
-                  <div className="v36-review-card-top">
-                    <Badge tone={badge.tone}>{badge.label}</Badge>
-                    <Badge tone="amber">복습 추천</Badge>
-                  </div>
-                  <h3>{concept.title}</h3>
-                  <p>{rec.reasonText}</p>
-                  <Button
-                    kind="secondary"
-                    onClick={() => launchReview(rec)}
-                  >
-                    다시 설명해 보기 <Icon name="arrow" size={14} />
-                  </Button>
                 </article>
               );
             })}
@@ -352,20 +364,7 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* Accessible How-To Modal */}
-      {guideOpen && (
-        <div
-          className="v36-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="v4-guide-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setGuideOpen(false);
-              guideTriggerRef.current?.focus();
-            }
-          }}
-        >
+      <dialog className="studio-guide" ref={guide} aria-labelledby="v4-guide-title">
           <div className="v36-modal-card">
             <div className="v36-modal-head">
               <div>
@@ -373,14 +372,10 @@ export default function DashboardPage() {
                 <h2 id="v4-guide-title">강의자료로 역설명 학습하는 법</h2>
               </div>
               <button
-                ref={guideCloseRef}
                 type="button"
                 className="v36-icon-btn"
                 aria-label="이용 방법 닫기"
-                onClick={() => {
-                  setGuideOpen(false);
-                  guideTriggerRef.current?.focus();
-                }}
+                onClick={() => guide.current?.close()}
               >
                 <Icon name="close" size={18} />
               </button>
@@ -414,24 +409,20 @@ export default function DashboardPage() {
               <Button
                 kind="ghost"
                 onClick={() => {
-                  setGuideOpen(false);
-                  navigate("/settings?tab=demo");
+                  guide.current?.close();
+                  navigate("/demo");
                 }}
               >
                 비상 시연·설정 보기
               </Button>
               <Button
-                onClick={() => {
-                  setGuideOpen(false);
-                  guideTriggerRef.current?.focus();
-                }}
+                onClick={() => guide.current?.close()}
               >
                 바로 시작하기
               </Button>
             </div>
           </div>
-        </div>
-      )}
+      </dialog>
     </div>
   );
 }

@@ -603,8 +603,7 @@ export function effectiveScenarioSteps(session: LearningSession): ScenarioStep[]
     (c) => c.id === session.conceptId,
   );
 
-  // User-uploaded PDF / custom concept evaluated with Local AI uses a clean 2-step
-  // Reverse-Explanation + Self-Correction cycle (`EXPLAIN -> REVISE -> COMPLETED`).
+  // PDF concepts can include a separate transfer question supplied by the contract.
   const isUserPdfLocalAi =
     !isStaticDbConcept &&
     (session.sessionEvaluationMode === "live_ai" ||
@@ -786,7 +785,11 @@ export function resolveNextTransition(
   const flowEval = latest ? getFlowEvaluation(latest) : null;
   const nextAction = flowEval?.nextAction;
 
-  if (nextAction === "REQUEST_REVIEW" || flowEval?.passed === null) {
+  if (!flowEval || !nextAction) {
+    throw new Error("현재 설명의 평가 결과를 확인할 수 없어요. 제출 상태를 다시 확인해 주세요.");
+  }
+  if (nextAction === "REQUEST_REVIEW" || flowEval.passed === null ||
+      flowEval.decision === "HOLD" || flowEval.judgments.some((item) => item.verdict === "HOLD")) {
     throw new Error("판정 보류 상태에서는 다음 단계로 이동할 수 없습니다.");
   }
 

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Explain-It · 화면 비교</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#18182e;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}header,main{max-width:1800px;margin:auto;padding:16px 3vw}h1{font-size:1.45rem;margin:0}header{border-bottom:1px solid #dedeea}p{margin:6px 0 14px}select,button{font:inherit;background:white;color:inherit;border:1px solid #b8bbcf;border-radius:10px;padding:8px 14px;margin:4px}button[aria-pressed=true]{color:white;background:#4f46d5}section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}a{color:#453eb5}img{width:100%;display:block;margin:10px auto;border:1px solid #d9daeb;border-radius:12px}main.mobile img{max-width:390px}strong{color:#893814} @media(max-width:720px){section{grid-template-columns:1fr}}</style>
+<header><h1>Explain-It v4.3 · UI 변경 전후</h1>
+<select id="screen" aria-label="비교할 화면"><option value="01-home">01 · 첫 방문</option><option value="02-setup">02 · 학습 준비</option><option value="03-fixture-roadmap">03 · 개념 선택</option><option value="04-fixture-explain" selected>04 · 최초 설명</option><option value="05-fixture-diagnosis">05 · 진단</option><option value="06-fixture-report">06 · 상세 진단</option><option value="07-fixture-hints">07 · 단계별 힌트</option><option value="08-fixture-revise">08 · 자기 교정</option><option value="09-fixture-transfer">09 · 새 상황 적용</option><option value="10-fixture-growth">10 · 최종 성장 리포트</option><option value="11-fixture-materials">11 · 내 학습자료</option><option value="12-fixture-history">12 · 학습 기록</option><option value="13-fixture-instructor">13 · 교수자 분석</option><option value="14-fixture-return">14 · 재방문</option><option value="15-fixture-error">15 · 설정 오류</option></select>
+<button data-mode="desktop">데스크톱</button><button data-mode="mobile">모바일</button></header>
+<main><strong>03~15는 합성 응답 또는 오류를 주입한 브라우저 화면입니다. 실제 Gemini 실행 증거로 사용할 수 없습니다.</strong>
+<p id="caption" aria-live="polite"></p>
+<section><a href="#" target="_blank">이전 화면 ↗<img alt="수정 전"></a><a href="#" target="_blank">수정 화면 ↗<img alt="수정 후"></a></section></main>
+<script>
+const list=document.querySelector("select"), captions=["자료를 올리기 전에 설명과 적용의 순서를 알 수 있도록 했다. PDF 빠른 등록과 샘플은 처음에만 제공한다.","전체 등록 방식과 분석 단계는 학습하기에서 유지한다.","자료 정보 아래에 한 개의 학습 시작 동작을 유지했다.","접힌 자료 패널과 가운데 정렬한 질문·입력 영역. 힌트는 보이지 않는다.","인용할 수 있는 오개념은 붉은 밑줄과 같은 문구로 연결한다. 누락에는 인용을 붙이지 않는다.","근거를 펼쳐 읽는 동안 상단 제목과 하단 동작을 볼 수 있다. 작은 높이에서는 전체를 스크롤한다.","공개 단계와 남은 개수를 함께 표시한다. 3단계까지 공개한 예시다.","대화 안에서 교정 질문과 선택한 힌트를 참고한다.","이전 피드백을 접고 별도 문제에 집중한다.","첫 설명과 재설명 비교 옆에 별도 응용 결과를 배치하고 원문과 항목 변화를 아래에서 대조한다.","한 자료의 제목과 진행 상황을 같은 행에서 읽는다.","출처를 펼쳐 고르는 방식으로 바꾸고 핵심 기록을 우선한다.","현재 브라우저의 교정·미해결·재평가 전 항목과 응용 통과 분모를 함께 보여 준다.","업로드 양식을 반복하지 않고 최근 리포트와 학습자료를 앞에 둔다.","이번 캡처는 오류가 보이는 실제 뷰포트다. 이전 전체 페이지 캡처와 스크롤 위치가 다르다."];
+let mode="desktop";
+function render(){
+ document.querySelector("main").className=mode;
+ document.querySelector("#caption").textContent=captions[list.selectedIndex];
+ document.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===mode)));
+ document.querySelectorAll("a").forEach((a,i)=>{a.href=(i?"after/":"../screenshots/")+list.value+"-"+mode+".png";a.querySelector("img").src=a.href});
+}
+list.onchange=render;
+document.querySelectorAll("button").forEach(b=>b.onclick=()=>{mode=b.dataset.mode;render()});
+render();
+</script></html>

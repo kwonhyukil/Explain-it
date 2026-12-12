@@ -32,7 +32,7 @@ const router = createBrowserRouter([
       { index: true, element: <DashboardPage /> },
       { path: "materials", element: <MaterialsLibraryPage /> },
       { path: "materials/:documentId", element: <MaterialDetailPage /> },
-      { path: "learn", element: <Navigate to="/materials" replace /> },
+      { path: "learn", element: import.meta.env.VITE_LEGACY_OLLAMA === "true" ? <Navigate to="/materials" replace /> : <DashboardPage preparation /> },
       { path: "learn/session/:sessionId", element: <SessionPage /> },
       { path: "session/:sessionId", element: <SessionPage /> },
       { path: "workspace", element: <WorkspacePage /> },

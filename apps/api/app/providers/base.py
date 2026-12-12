@@ -13,10 +13,18 @@ from typing import Literal, Protocol
 
 import httpx
 from fastapi import HTTPException, status
-from pydantic import BaseModel, Field, StrictBool, StrictStr
+from pydantic import BaseModel, Field, StrictBool, StrictStr, field_validator
 
 MAX_DETAIL_LENGTH = 600
 MAX_HINT_LENGTH = 400
+MAX_STUDENT_QUOTE_LENGTH = 120
+
+DIAGNOSTIC_INSTRUCTION = (
+    " detail에는 학생 설명에서 확인한 관계나 조건과 판정 이유를 한 문장으로 설명하세요. "
+    "항목명만 반복하거나 모범 답안, 점수, 지시문을 쓰지 마세요. "
+    "studentQuote에는 answer에서 해당 판정과 직접 관련된 짧은 구절을 한 글자도 바꾸지 않고 "
+    f"{MAX_STUDENT_QUOTE_LENGTH}자 이내로 인용하세요. MISSING이거나 고유한 구절이 없으면 null로 두세요."
+)
 
 SYSTEM_INSTRUCTION = (
     "당신은 대학 전공 역설명 평가 후보 추출기입니다. 제공된 질문, 평가 범위, 허용된 근거 자료와 루브릭 항목만 기준으로 판정하세요. "
@@ -115,6 +123,7 @@ CANDIDATE_JSON_SCHEMA = {
                     },
                     "evidenceId": {"type": ["string", "null"]},
                     "detail": {"type": "string"},
+                    "studentQuote": {"type": ["string", "null"]},
                 },
             },
         },
@@ -130,6 +139,15 @@ class CandidateItem(BaseModel):
     status: Literal["MATCHED", "MISCONCEPTION", "MISSING"]
     evidenceId: StrictStr | None = Field(default=None, max_length=100)
     detail: StrictStr = Field(max_length=MAX_DETAIL_LENGTH)
+    studentQuote: StrictStr | None = None
+
+    @field_validator("studentQuote", mode="before")
+    @classmethod
+    def discard_invalid_quote(cls, value: object) -> str | None:
+        # Optional display metadata must not trigger a billable schema repair.
+        if not isinstance(value, str) or len(value) > MAX_STUDENT_QUOTE_LENGTH:
+            return None
+        return value.strip() or None
 
 
 class CandidatePayload(BaseModel):

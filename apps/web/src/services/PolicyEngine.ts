@@ -1,3 +1,4 @@
+import { verifiedQuote } from "./diagnostic43";
 import type {
   Judgment,
   LiveEvaluation,
@@ -27,6 +28,8 @@ export interface PolicyInput {
   candidate: Candidate;
   rubric: LiveRubric;
   answerLength: number;
+  answer?: string;
+  forcedHold?: boolean;
   selfScore: number | null;
   phase: Phase;
   attemptCount?: number;
@@ -44,6 +47,8 @@ export function evaluatePolicy({
   candidate,
   rubric,
   answerLength,
+  answer,
+  forcedHold,
   selfScore,
   phase,
   attemptCount = 1,
@@ -128,10 +133,8 @@ export function evaluatePolicy({
         ]
       : [];
     const itemMaxScore = Number((item.weight / 10).toFixed(1));
-    const trimmedStudentQuote =
-      typeof found.studentQuote === "string" && found.studentQuote.trim().length > 0
-        ? found.studentQuote.trim()
-        : undefined;
+    const trimmedStudentQuote = found.status === "MISSING" || invalidEvidence
+      ? undefined : verifiedQuote(answer ?? "", found.studentQuote);
     return {
       code: item.id,
       criterionId: item.id,
@@ -158,7 +161,9 @@ export function evaluatePolicy({
   const hasMisconception = candidate.rubricResults.some(
     (item) => item.status === "MISCONCEPTION",
   );
-  const primaryHoldReason = candidate.evidenceConflict
+  const primaryHoldReason = forcedHold
+    ? "평가 근거 또는 응답의 신뢰성을 확인하기 어려워 판정을 보류했어요."
+    : candidate.evidenceConflict
     ? "근거가 서로 충돌합니다."
     : insufficient
       ? "답변이 너무 짧아 판단할 수 없습니다."

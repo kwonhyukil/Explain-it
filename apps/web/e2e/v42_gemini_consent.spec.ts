@@ -122,7 +122,17 @@ test("Gemini PDF upload waits for consent and reports a disabled project without
     await dialog.accept();
   });
   await sample.click();
-  await expect(page.getByText("Gemini project not confirmed")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("운영자");
+  await expect(page.getByText("Gemini project not confirmed")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "별도 체험 시작" })).toBeVisible();
+  if (process.env.EXPLAIN_IT_CAPTURE === "1") {
+    await page.getByRole("alert").evaluate(el => el.scrollIntoView({block:"center",behavior:"instant"}));
+    await expect(page.getByRole("alert")).toBeInViewport({ratio:0.98});
+    const clear = await page.evaluate(()=>document.querySelector('[role="alert"]')!.getBoundingClientRect().top >= document.querySelector(".v36-header")!.getBoundingClientRect().bottom);
+    expect(clear).toBe(true);
+    await page.screenshot({ path: "../../docs/v43-competition-edition/polish/after/15-fixture-error-" +
+      (page.viewportSize()!.width < 600 ? "mobile" : "desktop") + ".png", fullPage: false });
+  }
   expect(apiPaths).toEqual(["/api/v1/materials/index", "/api/v1/materials/blueprint"]);
 });
 
