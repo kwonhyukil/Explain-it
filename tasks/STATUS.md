@@ -627,3 +627,22 @@ Final code recheck: live synthetic Atomicity session also completed in 29.9 s wi
 8. 390px에서 키워드 선택지가 긴 필기 입력 영역 아래에 묻혀 입력 순서를 조정했다. 화면 캡처는 `.qa/v42-keyword-390.png`, `.qa/v42-keyword-1440.png`에 저장했다.
 9. NOT RUN OCR·멀티모달 분석과 추가 실모델 요청. 사전에 일치하는 개념이 없으면 보충 설명을 제공하지 않는다.
 10. Phase 6 커밋 메시지는 `feat(v4.2): 스캔 복구와 개념별 학습 지원`이다.
+
+## 2026-12-12 · v4.3 Competition Edition · CONDITIONAL READY
+
+- 로컬 v43_competition_edition, 출발점 282a213. [V43-A~E 관련 파일·FR/T 대응](../docs/v43-competition-edition/01_IMPLEMENTATION_SUMMARY.md). 기존 자료와 평가 문서를 보존했다. 대회 체험은 프론트 단독이다. v4.3에서 요청한 기존 서버 후보 검증 확장은 외부 호출 없이 시험했다.
+- apps/api/app의 providers·evaluation·workflow·라우트, apps/web/src의 services·features·scenarioEngine·types·pages·components·styles, 앱별 회귀 시험 및 Playwright 설정을 변경했다. 근거·인용과 강제 보류, 비교 가능한 설명, 응용 미실시, 출처별 집계, 집중 학습과 리포트를 다뤘다.
+- PASS npm.cmd run check:contracts 53, npm.cmd run typecheck, npm.cmd test 190, npm.cmd run build, npm.cmd run check:secrets, npm.cmd run test:e2e 18, apps/api에서 .venv/Scripts/python.exe -m pytest -q --tb=short -p no:cacheprovider 129. 기준선 301 → 최종 337. 초기 출처 분류·오류 문구·모바일 버튼 시험 실패 수정 후 최종 기본 모음 실패 및 건너뜀 0건. [시험 조건과 제한](../docs/v43-competition-edition/06_REGRESSION_TEST_REPORT.md).
+- BLOCKED 실제 Gemini 0회, Figma 노드 접근 불가로 docs/design-reference PNG 10장 활용. NOT RUN 사람 리허설, 실제 프로젝터·모바일 키보드, 실모델 녹화. 다음은 [ACID 시연](../docs/v43-competition-edition/07_FINAL_DEMO_GUIDE.md) 시간을 재고 실제 AI가 필요하면 과금·전송 승인 범위부터 확인하는 일이다.
+
+## 2026-12-12 · v4.3 UI 최종 검수
+
+- FR-01·03~10·12, T03~06 관련 UI. [변경 파일·전후 화면·제한](../docs/v43-competition-edition/polish/README.md). 홈·집중 학습·진단·힌트·결과·자료함·기록·교수자 및 Playwright 검사를 변경했다. 기존 브랜치와 원본 캡처를 보존했다.
+- PASS npm.cmd run check:contracts 53개, npm.cmd run typecheck, npm.cmd test 190건, npm.cmd run build, npm.cmd run check:secrets, npm.cmd run test:e2e 18건, apps/api의 .venv/Scripts/python.exe -m pytest -q --tb=short -p no:cacheprovider 129건. 기본 모음 337건 통과, 실패·건너뜀 0건. 별도 360px ACID 체험과 비교 이미지 60장 확인.
+- BLOCKED 실제 Gemini 의미 평가. 체험의 교정 질문이 추상적인 경우가 있다. 다음은 실제 프로젝터와 모바일 키보드, 발표자 리허설 확인이다.
+
+## 2026-12-12 · v4.4 UX First
+- UX44-01~04 · FR-01, 03~10, 12, 14, 15 · T03~06. v4.3 변경을 28771d3에 보존. 이번 사용자 지시로 로컬 전용 제한의 예외를 무료 Gemini 합성 검증 15회 이내로 적용. 실제 학생·강의자료 승인은 별도다.
+- 변경 파일은 apps/web의 학습·자료·기록·분석 화면, 스타일, 평가 출처와 서비스 타입, E2E와 설정, 루트 package.json 및 dev-all.mjs, README와 [검증 자료](../docs/v44-ux-first/README.md)다.
+- npm.cmd run check:contracts 53개, npm.cmd run typecheck, npm.cmd test 195건, npm.cmd run build, npm.cmd run check:secrets 통과. apps/api에서 .venv/Scripts/python.exe -m pytest -q --tb=short -p no:cacheprovider 129건 통과, 경고 1건. EXPLAIN_IT_E2E_PREVIEW=1 및 EXPLAIN_IT_CAPTURE=1로 npm.cmd run test:e2e 18건 통과. 최종 기본 모음 실패 0, 건너뜀 0. 초기 실패와 수정 내역은 검증 자료에 기록.
+- npm.cmd run dev:all 실행. Gemini 합성 PDF 실세션 요청 8회 중 200 응답 6회, 503 응답 2회 후 재시도 성공. 최초 설명 6.7점 → 재설명 10점, 응용 별도 통과. 원문 전체 쪽과 저장 이력 재확인. 후속 교정 질문 보완은 단위 검증. 다음은 실제 발표 환경, 키보드, 사람 대상 사용성 검토다.

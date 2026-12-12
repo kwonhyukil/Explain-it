@@ -16,7 +16,7 @@ function pageTitleForPath(path: string): string {
   if (path === "/settings" || path === "/guide") return "설정";
   if (path === "/analytics") return "학습 기록 · 상세 분석";
   if (path === "/demo") return "시연 설정";
-  if (path === "/instructor") return "교수자 시연 리포트";
+  if (path === "/instructor") return "교수자 분석";
   return "Explain-It";
 }
 
@@ -43,10 +43,10 @@ export function PageHeader({
           aria-label="Explain-It 홈"
         >
           <span className="v36-brand-mark sm" aria-hidden="true">
-            e<span>.</span>
+            <Icon name="spark" size={18} />
           </span>
         </button>
-        <strong className="v36-header-title">{title}</strong>
+        <strong className="v36-header-title">{path === "/" ? "Explain-It" : title}</strong>
       </div>
 
       <div className="v36-header-right">
@@ -71,7 +71,7 @@ export function PageHeader({
         <button
           type="button"
           className="v36-icon-btn v36-header-settings-mobile"
-          aria-label="설정 열기"
+          aria-label="설정"
           title="설정"
           onClick={() => onNavigate("/settings")}
         >

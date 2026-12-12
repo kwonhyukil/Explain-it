@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { instructorSummary } from "../features/instructorSummary";
+import "../styles/report43.css";
 import { concepts } from "../data/catalog";
 import { mockClassRecords, type ClassRecord } from "../data/mockClassRecords";
 import { rubrics, allCriteriaList } from "../data/rubrics";
@@ -8,7 +10,6 @@ import {
   getEffectiveEvaluation,
   getEvaluationScorePercent,
   isHoldAttempt,
-  isIndependentAttempt,
   isUngradedAttempt,
 } from "../features/evaluationSource";
 import type { Attempt, DemoState } from "../types";
@@ -154,128 +155,100 @@ export function classReport(state: DemoState) {
   };
 }
 
+// Preserve the public record selector used by existing dashboards.
 export function verifiedInstructorRecords(state: DemoState, selectedConceptId = "") {
-  const availableConcepts = new Map<string, string>();
-  const phases = new Map<string, Attempt>();
-  const transferGroups = new Map<string, { concept: string; question: string; count: number; passed: number }>();
-  const issues = new Map<string, {
-    title: string;
-    concept: string;
-    label: string;
-    phase: Attempt["phase"];
-    count: number;
-  }>();
-  for (const session of state.sessions) {
-    if (session.origin === "sample") continue;
-    const latest = new Map<Attempt["phase"], Attempt>();
-    for (const attempt of session.attempts) {
-      if (attempt.provider === "gemini" && canUseForLiveAnalytics(attempt) && isIndependentAttempt(attempt)) {
-        latest.set(attempt.phase, attempt);
-      }
-    }
-    if (latest.size === 0) continue;
-    const concept = session.conceptTitleSnapshot ?? concepts.find(({ id }) => id === session.conceptId)?.title ?? session.conceptId;
-    availableConcepts.set(session.conceptId, concept);
-    if (selectedConceptId && session.conceptId !== selectedConceptId) continue;
-    for (const [phase, attempt] of latest) {
-      phases.set(JSON.stringify([session.id, phase]), attempt);
-      const evaluation = getEffectiveEvaluation(attempt);
-      if (!evaluation) continue;
-      // An unidentified rubric is never combined with another session.
-      const grouping = attempt.contractId && attempt.contractVersion != null && attempt.modelName && attempt.policyVersion && attempt.questionId
-        ? [attempt.contractId, attempt.contractVersion, attempt.modelName, attempt.policyVersion, attempt.questionId,
-          (attempt.documentVersions ?? []).map(({ documentId, version, contentHash }) => JSON.stringify([documentId, version, contentHash])).sort()]
-        : [session.id];
-      if (phase === "TRANSFER") {
-        const key = JSON.stringify([session.conceptId, ...grouping, evaluation.rubricId, evaluation.rubricVersion]);
-        const group = transferGroups.get(key) ?? { concept, question: attempt.question, count: 0, passed: 0 };
-        group.count++;
-        if (evaluation.passed === true && !isHoldAttempt(attempt)) group.passed++;
-        transferGroups.set(key, group);
-      }
-      if (evaluation.passed === null || isHoldAttempt(attempt)) continue;
-      const seenCriteria = new Set<string>();
-      for (const item of evaluation.judgments) {
-        if (item.verdict !== "MISCONCEPTION" && item.verdict !== "MISSING") continue;
-        if (seenCriteria.has(item.criterionId)) continue;
-        seenCriteria.add(item.criterionId);
-        const key = JSON.stringify([session.conceptId, ...grouping, evaluation.rubricId,
-          evaluation.rubricVersion, phase, item.criterionId, item.verdict]);
-        const aggregate = issues.get(key) ?? {
-          title: item.title,
-          concept,
-          label: item.verdict === "MISCONCEPTION" ? "오개념" : "빠진 개념",
-          phase,
-          count: 0,
-        };
-        issues.set(key, { ...aggregate, count: aggregate.count + 1 });
-      }
-    }
-  }
-  const records = [...phases.values()];
-  return {
-    availableConcepts: [...availableConcepts.entries()].sort((a, b) => a[1].localeCompare(b[1], "ko")),
-    recordCount: records.length,
-    hold: records.filter(isHoldAttempt).length,
-    transferGroups: [...transferGroups.entries()],
-    issues: [...issues.entries()].sort((a, b) => b[1].count - a[1].count),
-  };
+  const { availableConcepts, recordCount, hold, transferGroups, issues } = instructorSummary(state, selectedConceptId);
+  return { availableConcepts, recordCount, hold, transferGroups, issues };
 }
 
 const instructorPhaseLabels: Partial<Record<Attempt["phase"], string>> = {
-  EXPLAIN: "첫 설명", REVISE: "재설명 후", TRANSFER: "응용",
+  EXPLAIN: "첫 설명 · 재평가 전", REVISE: "재설명 후", TRANSFER: "응용",
 };
 
 function VerifiedInstructorDashboard({ state }: { state: DemoState }) {
   const [selectedConcept, setSelectedConcept] = useState("");
-  const report = verifiedInstructorRecords(state, selectedConcept);
+  const report = instructorSummary(state, selectedConcept);
   const sampleTop = classReport({ ...state, sessions: [] }).top;
-  const reteach = report.issues.find(([, item]) => item.phase === "REVISE")?.[1]
-    ?? report.issues.find(([, item]) => item.phase === "EXPLAIN")?.[1];
+  const { transfer, transferRate, corrections } = report;
+  const reteach = report.issues.find(([, item]) => item.phase !== "EXPLAIN")?.[1];
   return (
-    <div className="instructor-page">
-      <header className="page-heading">
-        <span className="eyebrow">교수자 보기</span>
+    <div className="report43 instructor43">
+      <header>
+        <span className="r43-label">교수자 분석</span>
         <h1>교수자 리포트</h1>
-        <p>현재 브라우저에 저장된 설명 기록입니다. 실제 학급 통계가 아닙니다.</p>
+        <p>현재 브라우저에 저장된 기록만 분석해요. 실제 학급 통계가 아닙니다.</p>
       </header>
-      <section className="surface v42-stage" aria-label="실제 Gemini 평가 기록">
-        <h2>실제 Gemini 평가 기록</h2>
-        <p>체험 예시 답안과 미평가 입력은 제외합니다. 반복 설명은 세션과 단계별 최신 평가만 집계합니다.</p>
-        {report.availableConcepts.length > 0 && (
-          <label className="ws-field">
-            <span>개념별 기록 보기</span>
-            <select value={selectedConcept} onChange={(event) => setSelectedConcept(event.target.value)}>
+      <section className="r43-panel" aria-label="실제 Gemini 평가 기록">
+        <div className="r43-heading">
+          <h2>실제 Gemini 평가 기록</h2>
+          {report.availableConcepts.length > 0 && (
+            <select aria-label="개념별 기록 보기" value={selectedConcept} onChange={(event) => setSelectedConcept(event.target.value)}>
               <option value="">모든 개념</option>
               {report.availableConcepts.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
             </select>
-          </label>
-        )}
+          )}
+        </div>
         {!report.recordCount ? <p>아직 실제 평가 기록이 없어요.</p> : (
           <>
-            <p>실제 평가 기록 {report.recordCount}건 · 판정 보류 {report.hold}건</p>
-            <h3>신규 문제 적용 결과</h3>
-            {report.transferGroups.length ? <ul>{report.transferGroups.map(([key, item]) => (
-              <li key={key}><strong>{item.concept}</strong> · 기준 통과 {item.passed}/{item.count}건<p>{item.question}</p></li>
-            ))}</ul> : <p>아직 응용 평가 기록이 없어요.</p>}
-            <h3>개념별 오개념과 빠진 설명</h3>
-            {report.issues.length ? <ul>{report.issues.slice(0, 12).map(([key, item]) => (
-              <li key={key}>{item.concept} · {instructorPhaseLabels[item.phase] ?? item.phase} · {item.label}: {item.title} ({item.count}건)</li>
-            ))}</ul> : <p>확정된 오개념이나 누락 항목이 없어요.</p>}
-            <h3>수업 보강에 활용하기</h3>
-            <p>{reteach
-              ? `‘${reteach.title}’의 원리와 그 원리가 적용되지 않는 경우를 짧은 예제로 비교해 보세요.`
-              : "새로운 상황을 제시해 학생이 같은 개념을 적용할 수 있는지 확인해 보세요."}</p>
+            <p>예시 답변을 제외하고 학습 단계마다 마지막 평가만 집계해요.</p>
+            <aside className="insight44">
+              <h3>수업 보강 후보</h3>
+              {reteach ? <p><strong>{reteach.concept} · {reteach.title}</strong>에서 {reteach.label}이 {reteach.count}건 남았어요. 이 원리가 적용되는 사례와 적용되지 않는 사례를 비교해 보세요.</p>
+                : <p>재설명이나 응용 후에 남은 항목이 확인되면 보강 주제를 제안해요.</p>}
+            </aside>
+            <dl className="r43-metrics">
+              <div><dt>학습 횟수</dt><dd>{report.sessionCount}건</dd></div>
+              <div><dt>단계별 기록</dt><dd>{report.recordCount}건</dd></div>
+              <div><dt>판정 보류</dt><dd>{report.hold}건</dd></div>
+              <div><dt>응용 통과율</dt><dd>{transferRate === null ? "미평가" : transferRate + "%"}</dd>{report.confirmed > 0 && <dd className="r43-base">통과 {transfer.passed} / 확정 {report.confirmed}건</dd>}</div>
+            </dl>
+            <div className="r43-columns">
+              <section>
+                <h3>첫 설명의 오개념 {corrections.initial}개</h3>
+                <p>동일 기준으로 재평가한 항목만 교정 여부를 판정해요.</p>
+                {corrections.initial > 0 && <div className="r43-band" aria-hidden="true">
+                  <i style={{flex:corrections.corrected}}/><i style={{flex:corrections.unresolved}}/><i style={{flex:corrections.pending}}/>
+                </div>}
+                <dl className="r43-list">
+                  <div><dt>교정 완료</dt><dd>{corrections.corrected}개</dd></div>
+                  <div><dt>재설명 후 미해결</dt><dd>{corrections.unresolved}개</dd></div>
+                  <div><dt>재평가 전 · 보류 · 기준 변경</dt><dd>{corrections.pending}개</dd></div>
+                </dl>
+              </section>
+              <section>
+                <h3>새 상황 응용</h3>
+                <p>세션별 마지막 응용 중 통과와 미통과만 분모에 포함해요.</p>
+                {report.confirmed > 0 && <div className="r43-band" aria-hidden="true">
+                  <i style={{flex:transfer.passed}}/><i style={{flex:transfer.retry}}/>
+                </div>}
+                <dl className="r43-list">
+                  <div><dt>통과 / 확정</dt><dd>{transfer.passed} / {report.confirmed}건</dd></div>
+                  <div><dt>미통과 · 보류</dt><dd>{transfer.retry}건 · {transfer.hold}건</dd></div>
+                  <div><dt>미실시 · 준비 실패 · 진행 중</dt><dd>{transfer.not_started}건 · {transfer.unavailable}건 · {transfer.in_progress}건</dd></div>
+                </dl>
+              </section>
+            </div>
+            {!!report.transferGroups.length && <details>
+              <summary>응용 문항별 결과 보기</summary>
+              {report.transferGroups.map(([key, item]) => (
+                <p key={key}><strong>{item.concept} · 통과 {item.passed}/{item.count}건</strong><br />{item.question}</p>
+              ))}
+            </details>}
+            <h3>아직 해결하지 못한 오개념과 누락</h3>
+            {report.issues.length ? <ul className="r43-issues">{report.issues.map(([key, item]) => (
+              <li key={key}><strong>{item.concept} · {item.title}</strong> {instructorPhaseLabels[item.phase]} · {item.label} ({item.count}건)</li>
+            ))}</ul> : <p>확인된 미해결 항목이 없어요.</p>}
           </>
         )}
       </section>
-      <section className="surface v42-stage" aria-label="체험용 예시 데이터">
-        <h2>체험용 예시 데이터</h2>
-        <p>가상의 평가 예시 {mockClassRecords.length}건입니다. 실제 기록에 포함되지 않아요.</p>
-        <h3>예시 기록에서 반복된 오개념</h3>
-        <ul>{sampleTop.map((item) => (
-          <li key={item.id}>{item.title} ({item.count}건)</li>
+      <section className="r43-panel r43-sample" aria-label="체험용 예시 데이터">
+        <span className="r43-label">DEMO · 실제 기록에서 제외</span>
+        <details className="subjects44"><summary>체험용 예시 데이터 보기</summary>
+        <p>가상 평가 {mockClassRecords.length}건에서 반복된 오개념입니다.</p>
+        <ul className="r43-samples">{sampleTop.map((item) => (
+          <li key={item.id}>{item.title} <strong>{item.count}건</strong></li>
         ))}</ul>
+        </details>
       </section>
     </div>
   );

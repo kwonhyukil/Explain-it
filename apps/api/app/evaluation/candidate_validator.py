@@ -36,12 +36,29 @@ class CriterionContractView:
         self.evidenceIds = list(evidenceIds)
 
 
+def verified_student_quotes(
+    candidate: CandidatePayload, answer: str
+) -> CandidatePayload:
+    """Keep only unique, verbatim answer spans. This does not verify semantic relevance."""
+    results = []
+    for item in candidate.rubricResults:
+        quote = item.studentQuote
+        if quote is not None:
+            start = answer.find(quote)
+            # count() would miss overlapping occurrences.
+            if item.status == "MISSING" or start < 0 or start != answer.rfind(quote):
+                item = item.model_copy(update={"studentQuote": None})
+        results.append(item)
+    return candidate.model_copy(update={"rubricResults": results})
+
+
 def validate_candidate_strict(
     candidate: CandidatePayload,
     *,
     criteria: Sequence[CriterionContractView],
     approved_source_ids: set[str],
     delivered_evidence_ids: set[str] | None = None,
+    answer: str = "",
 ) -> CandidatePayload:
     expected_ids = {c.id for c in criteria}
     criteria_by_id = {c.id: c for c in criteria}
@@ -79,4 +96,4 @@ def validate_candidate_strict(
                 detail="MATCHED criterion requires a valid approved evidenceId.",
             )
 
-    return candidate
+    return verified_student_quotes(candidate, answer)

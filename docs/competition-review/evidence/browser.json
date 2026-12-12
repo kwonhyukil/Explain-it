@@ -1,0 +1,566 @@
+{
+  "health": {
+    "live": 200,
+    "ready": 503
+  },
+  "layout": [
+    {
+      "name": "11-mock-result",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 12,
+        "SMALL": 8.8,
+        "H1": 32.8,
+        "P": 10
+      }
+    },
+    {
+      "name": "12-history",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 10,
+        "SMALL": 12,
+        "H1": 32.8,
+        "P": 14
+      }
+    },
+    {
+      "name": "13-settings",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14.5,
+        "SMALL": 12,
+        "H1": 32.8,
+        "P": 13.5
+      }
+    },
+    {
+      "name": "14-instructor",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 15,
+        "SMALL": 12,
+        "H1": 16,
+        "P": 16
+      }
+    },
+    {
+      "name": "01-home",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14,
+        "SMALL": 12,
+        "H1": 48.8,
+        "P": 12.8
+      }
+    },
+    {
+      "name": "02-mobile",
+      "w": 360,
+      "h": 800,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 11.5,
+        "H1": 33.6,
+        "P": 12.8
+      }
+    },
+    {
+      "name": "03-disabled",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14,
+        "SMALL": 12,
+        "H1": 48.8,
+        "P": 12.8
+      }
+    },
+    {
+      "name": "empty",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14,
+        "SMALL": 12,
+        "H1": 48.8,
+        "P": 12.8
+      }
+    },
+    {
+      "name": "broken",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14,
+        "SMALL": 12,
+        "H1": 48.8,
+        "P": 12.8
+      }
+    },
+    {
+      "name": "04-fixture-progress",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14.5,
+        "SMALL": 12,
+        "H1": 48.8,
+        "P": 15.84
+      }
+    },
+    {
+      "name": "05-fixture-roadmap",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14,
+        "SMALL": 12,
+        "H1": 32.8,
+        "P": 14
+      }
+    },
+    {
+      "name": "06-fixture-first",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "07-fixture-limit",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "08-fixture-feedback",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16
+      }
+    },
+    {
+      "name": "09-fixture-revise",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "10-fixture-transfer",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "transfer",
+      "w": 360,
+      "h": 800,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 18.4,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "15-fixture-mobile",
+      "w": 360,
+      "h": 800,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 18.4,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "transfer",
+      "w": 390,
+      "h": 800,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 18.4,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "transfer",
+      "w": 768,
+      "h": 900,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 23.04,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "transfer",
+      "w": 1024,
+      "h": 900,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "transfer",
+      "w": 1440,
+      "h": 900,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "transfer",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": true,
+      "font": {
+        "SMALL": 12.8,
+        "H1": 28,
+        "BUTTON": 14.5,
+        "P": 16,
+        "TEXTAREA": 16
+      }
+    },
+    {
+      "name": "16-fixture-result",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 14.5,
+        "SMALL": 12,
+        "H1": 32.8,
+        "P": 15.5
+      }
+    },
+    {
+      "name": "17-fixture-instructor",
+      "w": 1920,
+      "h": 1080,
+      "overflow": 0,
+      "clippedButtons": 0,
+      "composerFits": null,
+      "font": {
+        "BUTTON": 15,
+        "SMALL": 12,
+        "H1": 16,
+        "P": 16
+      }
+    }
+  ],
+  "mock": [
+    {
+      "stage": "start",
+      "ms": 483,
+      "clicks": 1,
+      "nav": 1
+    },
+    {
+      "stage": "first",
+      "ms": 920,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "revise-open",
+      "ms": 77,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "hints",
+      "ms": 362,
+      "clicks": 3,
+      "nav": 0
+    },
+    {
+      "stage": "revision",
+      "ms": 922,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "transfer-open",
+      "ms": 45,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "transfer",
+      "ms": 906,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "result",
+      "ms": 61,
+      "clicks": 1,
+      "nav": 0
+    }
+  ],
+  "fixture": [
+    "index",
+    "blueprint",
+    "prepare-concept",
+    "contracts",
+    "prepare-concept",
+    "evaluate",
+    "contracts",
+    "prepare-concept",
+    "evaluate",
+    "contracts",
+    "evaluate",
+    "contracts",
+    "prepare-concept",
+    "evaluate"
+  ],
+  "errors": [],
+  "chromium": "159.0.8154.6",
+  "mockRequests": [],
+  "mockSaved": [
+    {
+      "phase": "EXPLAIN",
+      "source": "mock_sample",
+      "hints": 0,
+      "passed": false,
+      "len": 90
+    },
+    {
+      "phase": "REVISE",
+      "source": "mock_sample",
+      "hints": 3,
+      "passed": true,
+      "len": 137
+    },
+    {
+      "phase": "TRANSFER",
+      "source": "mock_sample",
+      "hints": 0,
+      "passed": true,
+      "len": 83
+    }
+  ],
+  "mockReload": [
+    {
+      "phase": "EXPLAIN",
+      "source": "mock_sample",
+      "hints": 0,
+      "passed": false,
+      "len": 90
+    },
+    {
+      "phase": "REVISE",
+      "source": "mock_sample",
+      "hints": 3,
+      "passed": true,
+      "len": 137
+    },
+    {
+      "phase": "TRANSFER",
+      "source": "mock_sample",
+      "hints": 0,
+      "passed": true,
+      "len": 83
+    }
+  ],
+  "disabledPaths": [
+    "/api/v1/materials/index",
+    "/api/v1/materials/blueprint"
+  ],
+  "empty": {
+    "requests": [],
+    "alert": [
+      "선택한 PDF 파일이 비어 있습니다(0바이트).내용이 포함된 PDF 파일을 선택하거나 텍스트를 직접 붙여넣어 주세요. 다시 시도닫기"
+    ]
+  },
+  "broken": {
+    "requests": [],
+    "alert": [
+      "PDF 파일을 여는 중 오류가 발생했습니다. 파일이 손상되었거나 지원하지 않는 형식입니다.다른 PDF 파일을 선택하거나 텍스트 직접 붙여넣기를 이용해 주세요. 다시 시도닫기"
+    ]
+  },
+  "indexLengths": {
+    "document_id": 42,
+    "subject_id": 43,
+    "title": 26,
+    "document_version": 1,
+    "content_hash": 25,
+    "skip_embeddings": 4,
+    "unload_after_embed": 5,
+    "chunks": 2880
+  },
+  "transferHistory": {
+    "prior": true,
+    "evidence": 1,
+    "hints": false
+  },
+  "saved": [
+    {
+      "phase": "EXPLAIN",
+      "source": "live_user",
+      "hints": 0,
+      "contract": "fixture-EXPLAIN",
+      "passed": false,
+      "len": 31
+    },
+    {
+      "phase": "REVISE",
+      "source": "live_user",
+      "hints": 3,
+      "contract": "fixture-EXPLAIN",
+      "passed": true,
+      "len": 33
+    },
+    {
+      "phase": "TRANSFER",
+      "source": "live_user",
+      "hints": 0,
+      "contract": "fixture-TRANSFER",
+      "passed": true,
+      "len": 27
+    }
+  ],
+  "reload": [
+    {
+      "phase": "EXPLAIN",
+      "source": "live_user",
+      "hints": 0,
+      "contract": "fixture-EXPLAIN",
+      "passed": false,
+      "len": 31
+    },
+    {
+      "phase": "REVISE",
+      "source": "live_user",
+      "hints": 3,
+      "contract": "fixture-EXPLAIN",
+      "passed": true,
+      "len": 33
+    },
+    {
+      "phase": "TRANSFER",
+      "source": "live_user",
+      "hints": 0,
+      "contract": "fixture-TRANSFER",
+      "passed": true,
+      "len": 27
+    }
+  ]
+}

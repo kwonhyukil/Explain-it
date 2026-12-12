@@ -380,7 +380,7 @@ function buildSingleSourceRecommendation(
   } else if (isUnassistedTransferPass) {
     intervalDays = REVIEW_INTERVAL_DAYS.UNASSISTED_TRANSFER_PASSED;
     reasonKind = "COMPLETED";
-    reasonText = "도움 없이 응용을 통과했어요. 3일 뒤 복습을 권장해요.";
+    reasonText = "별도 응용 기준을 충족했어요. 3일 뒤 복습을 권장해요.";
     basePriority = 20;
   } else if (isQuickCheckPass) {
     intervalDays = REVIEW_INTERVAL_DAYS.REVISION_PASSED;

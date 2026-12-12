@@ -168,13 +168,13 @@ export function canUseForLearningMastery(attempt: Attempt): boolean {
   if (!canUseForLiveAnalytics(attempt)) return false;
   if (!isIndependentAttempt(attempt)) return false;
   const ev = getEffectiveEvaluation(attempt);
-  return Boolean(ev && ev.passed === true);
+  return Boolean(ev && ev.passed === true && !isHoldAttempt(attempt));
 }
 
 export function canUseForDemoMastery(attempt: Attempt): boolean {
   if (!canUseForDemoAnalytics(attempt)) return false;
   const ev = getEffectiveEvaluation(attempt);
-  return Boolean(ev && ev.passed === true);
+  return Boolean(ev && ev.passed === true && !isHoldAttempt(attempt));
 }
 
 export function isSelfCheckAttempt(attempt: Attempt): boolean {
@@ -188,7 +188,11 @@ export function isUngradedAttempt(attempt: Attempt): boolean {
 
 export function isHoldAttempt(attempt: Attempt): boolean {
   const ev = getEffectiveEvaluation(attempt);
-  return ev !== null && ev.passed === null;
+  return ev !== null && (
+    ev.passed === null || ev.decision === "HOLD" || ev.nextAction === "REQUEST_REVIEW" ||
+    ev.total === null || attempt.verificationStatus === "hold" ||
+    ev.judgments.some((item) => item.verdict === "HOLD")
+  );
 }
 
 export function getEvaluationScorePercent(
@@ -266,7 +270,12 @@ export function areAttemptsScoreComparable(
     if ((before.contractVersion ?? 0) !== (after.contractVersion ?? 0)) {
       return false;
     }
-    if (before.documentVersions || after.documentVersions) {
+    if (before.documentVersions || after.documentVersions ||
+        [before, after].some((a) => a.contractTrustLevel === "auto_verified_from_pdf" ||
+          a.contractTrustLevel === "user_reviewed_material")) {
+      if (![before, after].every((a) => a.contractId?.trim() && a.contractVersion &&
+          a.documentVersions?.length && a.documentVersions.every((v) =>
+            v.documentId?.trim() && v.version > 0 && v.contentHash?.trim()))) return false;
       const versionKeys = (attempt: Attempt) => (attempt.documentVersions ?? [])
         .map(({ documentId, version, contentHash }) => JSON.stringify([documentId, version, contentHash])).sort();
       if (!before.questionId || before.questionId !== after.questionId ||
@@ -283,7 +292,10 @@ export function areAttemptsScoreComparable(
 
   const evA = getEffectiveEvaluation(before);
   const evB = getEffectiveEvaluation(after);
-  if (!evA || !evB) return false;
+  if (!evA || !evB || isHoldAttempt(before) || isHoldAttempt(after)) return false;
+  if ((evA.maxScore ?? 10) !== (evB.maxScore ?? 10)) return false;
+  if (!evA.rubricVersion?.trim() || !(before.rubricId || evA.rubricId)?.trim() ||
+      !(after.rubricId || evB.rubricId)?.trim() || evA.rubricId !== evB.rubricId) return false;
   if (
     evA.total === null ||
     evB.total === null ||
@@ -308,15 +320,12 @@ export function areAttemptsScoreComparable(
   const scopeB = getRubricScope(after);
   if (scopeA !== scopeB) return false;
 
-  const criteriaA = evA.judgments
-    .map((j) => j.criterionId || j.code)
-    .sort()
-    .join("|");
-  const criteriaB = evB.judgments
-    .map((j) => j.criterionId || j.code)
-    .sort()
-    .join("|");
-  if (!criteriaA || criteriaA !== criteriaB) return false;
+  const keys = (ev: Evaluation) => ev.judgments.map((j) => j.criterionId || j.code).sort();
+  const criteriaA = keys(evA);
+  const criteriaB = keys(evB);
+  if (!criteriaA.length || criteriaA.some((id) => !id?.trim()) ||
+      new Set(criteriaA).size !== criteriaA.length ||
+      JSON.stringify(criteriaA) !== JSON.stringify(criteriaB)) return false;
 
   return true;
 }
@@ -364,7 +373,7 @@ export function compareMisconceptionsByCriterion(
     !evB ||
     evA.passed === null ||
     evB.passed === null ||
-    ((before.documentVersions || after.documentVersions) && !areAttemptsScoreComparable(before, after, conceptId, conceptId))
+    !areAttemptsScoreComparable(before, after, conceptId, conceptId)
   ) {
     return {
       resolvedCriterionIds: [],
@@ -516,7 +525,7 @@ function stageLabel(
 ): string | null {
   switch (state) {
     case "live_verified":
-      return `${phaseLabel} (실제 AI 독립 검증)`;
+      return `${phaseLabel} (실제 AI 기준 통과)`;
     case "live_sample_assisted":
       return `${phaseLabel} (예시 참고 · 독립 검증 제외)`;
     case "live_failed":

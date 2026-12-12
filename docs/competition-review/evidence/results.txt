@@ -1,0 +1,9 @@
+﻿118 passed, 1 warning in 26.58s
+✓ built in 1.56s
+Evaluation contracts verified (53 contracts across acid, isolation, rollback, index).
+v4.2 explicit Mock chromium-mobile 5491 ms
+v4.2 explicit Mock chromium-desktop 5819 ms
+  12 passed (28.5s)
+Bundle secret check passed.
+ Test Files  27 passed (27)
+      Tests  171 passed (171)

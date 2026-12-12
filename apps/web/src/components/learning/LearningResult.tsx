@@ -1,5 +1,15 @@
+import { Evidence44 } from "./Evidence44";
 import type { SessionGrowthSummary } from "../../features/achievements";
+import { Link } from "react-router";
+import { transferLabels, transferStatus } from "../../features/learningIntegrity";
+import { buildHighlightSegments } from "../../features/highlightSegments";
+import { diagnosticReason, verifiedQuote } from "../../services/diagnostic43";
+import "../../styles/report43.css";
+import "../../styles/learning44.css";
 import {
+  attemptSourceLabel,
+  getAttemptSource,
+  isHoldAttempt,
   getEffectiveEvaluation,
   getSessionSourceSummary,
   isSelfCheckAttempt,
@@ -36,8 +46,58 @@ export interface LearningResultProps {
   onStartDeepFromQuickCheck: () => void;
   onStartNextConcept?: () => void;
   onStartNextReview?: () => void;
+  onRepeatConcept?: () => void;
   onOpenHistory: () => void;
   onOpenLearn: () => void;
+}
+
+function StageRecord({ attempt, title, label, status }: {
+  attempt?: Attempt; title: string; label: string; status?: string;
+}) {
+  const ev = attempt && getEffectiveEvaluation(attempt);
+  const confirmed = ev && attempt && !isHoldAttempt(attempt) ? ev : null;
+  const items = confirmed?.judgments ?? [];
+  const count = items.filter((j) => j.verdict === "MATCH").length;
+  const highlights = items.flatMap((j) => {
+    if (!attempt || (j.verdict !== "MATCH" && j.verdict !== "MISCONCEPTION")) return [];
+    const quote = verifiedQuote(attempt.answer, j.highlight);
+    return quote ? [{ ...j, highlight: quote, highlightRange: undefined }] : [];
+  });
+  const state = status ?? (!attempt ? "미실시" : !ev ? "미평가" : !confirmed
+    ? "판정 보류" : confirmed.passed ? "기준 통과" : "보완 필요");
+  const gaps = items.filter((j) => j.verdict === "MISSING" || j.verdict === "MISCONCEPTION");
+  return (
+    <section className="r43-panel r43-stage" aria-label={title}>
+      <span className="r43-label">{label}</span>
+      <div className="r43-heading">
+        <h2>{title}</h2>
+        <strong className="r43-state" data-pass={confirmed?.passed}>{state}</strong>
+      </div>
+      {attempt && <>
+        <p>{attemptSourceLabel(getAttemptSource(attempt))}
+          {items.length > 0 && <> · 충족 기준 {count}/{items.length}</>}
+          {attempt.assisted && <> · 힌트 {attempt.hintCount ? attempt.hintCount + "회 " : ""}사용</>}
+        </p>
+        {attempt.phase === "TRANSFER" && <h3>{attempt.question}</h3>}
+        <blockquote>{buildHighlightSegments(attempt.answer, highlights).map((part) =>
+          part.primaryVerdict ? <mark key={part.start} data-state={part.primaryVerdict}>
+            {part.text}</mark> : part.text
+        )}</blockquote>
+        {!!gaps.length && <details>
+          <summary>오개념과 빠진 개념 {gaps.length}개</summary>
+          {gaps.map((j) => <p key={j.criterionId}><strong>{j.verdict === "MISCONCEPTION" ? "오개념" : "누락"} · {j.title}</strong><br />{diagnosticReason(j)}</p>)}
+        </details>}
+        {items.some(j => j.evidence?.length) && <details>
+          <summary>항목별 원문과 판단 이유</summary>
+          {items.map(j => j.evidence?.length ? <section key={j.criterionId}>
+            <h3>{j.title}</h3><p>{diagnosticReason(j)}</p>
+            <Evidence44 items={j.evidence} />
+          </section> : null)}
+        </details>}
+        {attempt.phase === "TRANSFER" && <p>설명과 별도로 평가한 적용 연습이에요.</p>}
+      </>}
+    </section>
+  );
 }
 
 /**
@@ -56,6 +116,7 @@ export function LearningResult({
   onStartDeepFromQuickCheck,
   onStartNextConcept,
   onStartNextReview,
+  onRepeatConcept,
   onOpenHistory,
   onOpenLearn,
 }: LearningResultProps) {
@@ -110,70 +171,86 @@ export function LearningResult({
   const sourceSummary = getSessionSourceSummary(session);
 
   if (
-    session.attempts.some((attempt) => attempt.provider === "gemini") &&
-    import.meta.env.VITE_LEGACY_OLLAMA !== "true"
+    !selfCheckMode && !growth.isQuickCheck && !growth.isTargetedReview &&
+    import.meta.env.VITE_LEGACY_OLLAMA !== "true" &&
+    (sourceSummary === "mock_only" || session.attempts.some((a) => a.provider === "gemini"))
   ) {
-    const current = latestRevise ?? explainAttempt;
-    const currentEvaluation = current && getEffectiveEvaluation(current);
-    const weaknesses = currentEvaluation?.judgments.filter(
-      ({ verdict }) => verdict === "MISSING" || verdict === "MISCONCEPTION",
-    ) ?? [];
-    const stages = [
-      ["BEFORE", "첫 설명", explainAttempt],
-      ["AFTER", "재설명", latestRevise],
-      ["TRANSFER", "새 상황 응용", transferAttempt],
-    ] as const;
+    const isDemo = sourceSummary === "mock_only";
+    const latest = latestRevise ?? explainAttempt;
+    const evaluation = latest && !isHoldAttempt(latest) ? getEffectiveEvaluation(latest) : null;
+    const weaknesses = evaluation?.judgments.filter((j) =>
+      j.verdict === "MISSING" || j.verdict === "MISCONCEPTION") ?? [];
+    const transfer = transferStatus(session);
+    const firstPassed = explainAttempt && !isHoldAttempt(explainAttempt) && getEffectiveEvaluation(explainAttempt)?.passed;
+    const canRepeat = weaknesses.length > 0 || transfer === "retry";
+    const missingFixed = growth.correctedItems.filter((title) => !growth.resolvedMisconceptionItems.includes(title));
     return (
-      <div className="v42-result v36-page-stack">
-        <section className="v36-result-hero v41-compact-hero" aria-label="학습 결과 요약">
-          <Badge tone="slate">{sessionSourceSummaryLabel(sourceSummary)}</Badge>
-          <h1>학습 결과: {concept.title}</h1>
-          <p>{outcomeHeadline}</p>
-          <p>{growth.sameRubricCompared
-            ? "첫 설명과 재설명은 같은 기준으로 확인했어요. 응용은 별도 기준으로 평가했어요."
-            : "확인된 결과만 보여드려요. 다른 기준이나 평가 출처의 결과는 직접 비교하지 않아요."}</p>
-        </section>
-        <div className="v42-stage-grid">
-          {stages.map(([stage, label, attempt]) => {
-            const evaluation = attempt && getEffectiveEvaluation(attempt);
-            const valid = evaluation && evaluation.passed !== null && evaluation.decision !== "HOLD";
-            const matches = evaluation?.judgments.filter(({ verdict }) => verdict === "MATCH").length ?? 0;
-            return (
-              <section className="surface v42-stage" key={stage} aria-label={label}>
-                <span className="eyebrow">{stage}</span>
-                <h2>{label}</h2>
-                {valid && evaluation.judgments.length > 0 ? (
-                  <p>충족 기준 {matches}/{evaluation.judgments.length}</p>
-                ) : <p>{attempt ? "판정 보류 또는 미평가" : "아직 작성하지 않았어요."}</p>}
-                {attempt && <blockquote>{attempt.answer}</blockquote>}
-                {evaluation && <p>{evaluation.holdReason ?? evaluation.summary}</p>}
-                {valid && evaluation.judgments.filter(({ verdict }) =>
-                  verdict === "MISCONCEPTION" || verdict === "MISSING",
-                ).map((item) => <p key={item.criterionId}>{item.verdict === "MISCONCEPTION" ? "오개념" : "빠진 개념"}: {item.title}</p>)}
-              </section>
-            );
-          })}
-        </div>
-        <section className="surface v42-stage" aria-label="복습할 부분">
-          <h2>다음에 복습할 부분</h2>
-          {growth.resolvedMisconceptionItems.length > 0 && (
-            <p>바로잡은 오개념 · {growth.resolvedMisconceptionItems.join(", ")}</p>
-          )}
-          {weaknesses.length ? <ul>{weaknesses.map((item) => (
-            <li key={item.criterionId}><strong>{item.title}</strong>: {item.reason}</li>
-          ))}</ul> : <p>{currentEvaluation && currentEvaluation.passed !== null
-            ? "마지막 설명에서 빠진 핵심 기준은 없어요. 응용에서 막힌 부분은 응용 카드에서 확인하세요."
-            : "다시 확인할 부분은 평가가 끝난 뒤 표시돼요."}</p>}
-          {nextReview && <p>{nextReview.reasonText}</p>}
-          <div className="v36-inline-actions">
-            {nextReview && onStartNextReview && <Button onClick={onStartNextReview}>복습하기</Button>}
-            {nextConcept && nextConcept.id !== session.conceptId && onStartNextConcept && (
-              <Button kind="secondary" onClick={onStartNextConcept}>다음 개념: {nextConcept.title}</Button>
-            )}
+      <div className="report43 growth43">
+        <header className="r43-heading">
+          <div>
+            <span className="r43-label">최종 성장 리포트 · {concept.title}</span>
+            <h1>{growth.verificationStatus === "hold" || transfer === "hold" ? "일부 내용을 확정하지 못했어요."
+              : growth.hasUngradedOnly ? "작성한 설명을 기록했어요."
+              : growth.resolvedMisconceptionItems.length > 0 ? "다시 설명하며 오개념을 바로잡았어요."
+              : weaknesses.length || transfer === "retry" ? "아직 보완할 부분이 있어요."
+              : growth.sameRubricCompared && growth.delta !== null && growth.delta > 0 ? "다시 설명하며 보완한 부분을 확인해 보세요."
+              : "설명의 변화와 응용 결과"}</h1>
+          </div>
+          <div className="r43-actions">
+            <Link to="/" className="btn btn-secondary">홈으로 돌아가기</Link>
             <Button kind="secondary" onClick={onOpenHistory}>학습 기록 보기</Button>
-            <Button kind="ghost" onClick={onOpenLearn}>다른 개념 학습하기</Button>
+          </div>
+        </header>
+        <section className="v36-result-hero r43-hero" aria-label="학습 결과 요약">
+          <div>
+            <span>{isDemo ? "체험 모드 · 정해진 예시 결과" : sessionSourceSummaryLabel(sourceSummary)}</span>
+            {growth.sameRubricCompared && growth.delta !== null ? <>
+              <div className="r43-comparison">
+                <div>첫 설명<strong>{growth.firstScore}/{growth.maxScore}</strong></div>
+                <Icon name="arrow" size={22} />
+                <div>재설명<strong>{growth.finalScore}/{growth.maxScore}</strong></div>
+                <b data-decline={growth.delta < 0}>{growth.delta > 0 ? "+" : ""}{growth.delta}점</b>
+              </div>
+              <p>같은 평가 기준에서의 점수 차이예요. 응용 점수는 합산하지 않아요.</p>
+            </> : <p>{latestRevise ? "출처와 기준이 같고 두 평가가 확정된 경우에만 점수를 비교해요."
+              : firstPassed ? "첫 설명에서 기준을 충족해 재설명을 건너뛰었어요." : "현재까지 확인된 단계만 보여드려요."}</p>}
+          </div>
+          <svg className="growth44-map" viewBox="0 0 180 92" aria-hidden="true" fill="none">
+            <path d="M8 77 C66 77 116 15 172 15" stroke="#acaaff" strokeWidth="2"/>
+            <path d="M8 15 C66 15 116 77 172 77" stroke="#65d7ff" strokeDasharray="4 4"/>
+            <circle cx="90" cy="46" r="24" fill="#826bfa44" stroke="#a292ff"/>
+            <circle cx="90" cy="46" r="10" fill="#66d8ff"/>
+            <circle cx="8" cy="77" r="5" stroke="#acaaff"/>
+            <circle cx="172" cy="15" r="6" stroke="#68f3cf"/>
+          </svg>
+          <div className="r43-outcome">
+            <span>TRANSFER · 별도 평가</span>
+            <strong>{transferLabels[transfer]}</strong>
+            {evaluation && <p>바로잡은 오개념 {growth.resolvedMisconceptionItems.length}개 · 남은 보완 항목 {weaknesses.length}개</p>}
           </div>
         </section>
+        <div className="r43-columns">
+          <StageRecord attempt={explainAttempt} title="첫 설명" label="BEFORE" />
+          <StageRecord attempt={latestRevise} title="재설명" label="AFTER"
+            status={!latestRevise && firstPassed ? "첫 설명 통과 · 생략" : undefined} />
+        </div>
+        <div className="r43-columns r43-follow">
+        <section className="r43-panel" aria-label="복습할 부분">
+          <h2>개념별 변화</h2>
+          {growth.resolvedMisconceptionItems.length > 0 && <p><strong>바로잡은 오개념</strong> · {growth.resolvedMisconceptionItems.join(", ")}</p>}
+          {missingFixed.length > 0 && <p><strong>보완한 개념</strong> · {missingFixed.join(", ")}</p>}
+          {weaknesses.length > 0 ? <p><strong>다시 살펴볼 항목</strong> · {weaknesses.map((j) => j.title).join(", ")}</p>
+            : <p>{evaluation ? "마지막 설명에 남은 오개념이나 누락 항목이 없어요." : "확정된 마지막 설명이 없어 보완 항목을 정하지 않았어요."}</p>}
+          {isDemo && <p>체험 예시의 변화이며 실제 학습 성과에는 포함되지 않아요.</p>}
+        </section>
+        <StageRecord attempt={transferAttempt} label="TRANSFER" title="새 상황 응용" status={transferLabels[transfer]} />
+        </div>
+        <div className="r43-actions">
+          {canRepeat && onRepeatConcept ? <Button onClick={onRepeatConcept}>이 개념 다시 설명하기</Button>
+            : nextConcept && nextConcept.id !== session.conceptId && onStartNextConcept ?
+              <Button onClick={onStartNextConcept}>다음 개념 · {nextConcept.title}</Button>
+            : <Button onClick={onOpenLearn}>다른 개념 학습하기</Button>}
+        </div>
       </div>
     );
   }

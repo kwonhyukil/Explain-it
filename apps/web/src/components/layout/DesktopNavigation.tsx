@@ -32,9 +32,10 @@ export const MAIN_NAV_ITEMS: MainNavItem[] = LEGACY_NAVIGATION
   ? LEGACY_NAV_ITEMS
   : [
       LEGACY_NAV_ITEMS[0],
+      { href: "/learn", name: "학습하기", shortName: "학습하기", icon: "book" },
+      { href: "/materials", name: "내 학습자료", shortName: "내 학습자료", icon: "workspace",
+        matchPaths: ["/materials", "/workspace"] },
       LEGACY_NAV_ITEMS[2],
-      { href: "/settings", name: "설정", shortName: "설정", icon: "settings",
-        matchPaths: ["/settings", "/instructor", "/guide", "/demo"] },
     ];
 
 export function isNavActive(path: string, item: MainNavItem): boolean {
@@ -87,8 +88,7 @@ export function DesktopNavigation({
   const settingsActive =
     path === "/settings" ||
     path === "/guide" ||
-    path === "/demo" ||
-    path === "/instructor";
+    path === "/demo";
 
   return (
     <aside className={`v36-sidebar ${open ? "open" : ""}`} aria-label="주 내비게이션">
@@ -101,11 +101,11 @@ export function DesktopNavigation({
         }}
       >
         <span className="v36-brand-mark" aria-hidden="true">
-          e<span>.</span>
+          <Icon name="spark" size={21} />
         </span>
         <span className="v36-brand-copy">
           <strong>Explain-It</strong>
-          <small>역설명 AI 학습</small>
+          <small>AI Learning Studio</small>
         </span>
       </button>
 
@@ -134,8 +134,15 @@ export function DesktopNavigation({
 
       <div className="v36-sidebar-spacer" />
 
-      {LEGACY_NAVIGATION && <div className="v36-sidebar-footer">
-        <button
+      <div className="v36-sidebar-footer">
+        {!LEGACY_NAVIGATION && (
+          <button type="button" aria-label="교수자 분석" title="교수자 분석" aria-current={path === "/instructor" ? "page" : undefined}
+            className={`v36-nav-item ${path === "/instructor" ? "active" : ""}`}
+            onClick={() => onNavigate("/instructor")}>
+            <Icon name="users" size={19} /> <span>교수자 분석</span>
+          </button>
+        )}
+        {LEGACY_NAVIGATION && <button
           type="button"
           className={`v36-mode-pill mode-${aiMode} conn-${localAiConnection ?? "idle"}`}
           title="현재 평가 방식을 확인하거나 설정에서 변경합니다"
@@ -149,7 +156,7 @@ export function DesktopNavigation({
             <small>평가 방식</small>
             <strong>{aiModeShortLabel(aiMode, localAiConnection)}</strong>
           </span>
-        </button>
+        </button>}
 
         <button
           type="button"
@@ -165,7 +172,7 @@ export function DesktopNavigation({
           <Icon name="settings" size={19} />
           <span>설정</span>
         </button>
-      </div>}
+      </div>
     </aside>
   );
 }

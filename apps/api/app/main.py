@@ -20,15 +20,21 @@ import httpx
 import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, StrictBool, StrictStr
+from pydantic import BaseModel, Field, StrictBool
 
 from app.contracts import (
     ContractViolationError,
     EvaluationContract,
     EvaluationContractRegistry,
 )
+from app.evaluation.candidate_validator import verified_student_quotes
 from app.local_routes import LocalServicesContainer, create_local_router
-from app.providers.base import ProviderError
+from app.providers.base import (
+    CANDIDATE_JSON_SCHEMA as GEMINI_RESPONSE_SCHEMA,
+    DIAGNOSTIC_INSTRUCTION,
+    CandidatePayload,
+    ProviderError,
+)
 from app.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiProvider, GeminiRequestBudget, require_gemini_project_confirmation
 from app.security import (
     ConcurrencyGuard,
@@ -46,40 +52,6 @@ SYSTEM_INSTRUCTION = (
     "근거가 불가능하면 evidenceId는 null로 두세요. "
     "힌트는 정답을 직접 제공하지 않는 짧은 단계별 안내로만 작성하세요."
 )
-
-GEMINI_RESPONSE_SCHEMA = {
-    "type": "object",
-    "required": [
-        "rubricResults",
-        "hasUnsupportedClaim",
-        "evidenceConflict",
-        "hintForNextStep",
-    ],
-    "properties": {
-        "rubricResults": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "required": ["rubricId", "status", "evidenceId", "detail"],
-                "properties": {
-                    "rubricId": {"type": "string"},
-                    "status": {
-                        "type": "string",
-                        "enum": ["MATCHED", "MISCONCEPTION", "MISSING"],
-                    },
-                    "evidenceId": {"type": ["string", "null"]},
-                    "detail": {"type": "string"},
-                },
-            },
-        },
-        "hasUnsupportedClaim": {"type": "boolean"},
-        "evidenceConflict": {"type": "boolean"},
-        "hintForNextStep": {"type": "string"},
-    },
-}
-
-MAX_DETAIL_LENGTH = 600
-MAX_HINT_LENGTH = 400
 
 
 class ApprovedSource(BaseModel):
@@ -113,20 +85,6 @@ class EvaluateRequest(BaseModel):
     question: str | None = Field(default=None, max_length=2000)
     approved_sources: list[ApprovedSource] | None = Field(default=None, max_length=20)
     rubric_items: list[RubricItemInput] | None = Field(default=None, max_length=10)
-
-
-class CandidateItem(BaseModel):
-    rubricId: StrictStr = Field(min_length=1, max_length=100)
-    status: Literal["MATCHED", "MISCONCEPTION", "MISSING"]
-    evidenceId: StrictStr | None = Field(default=None, max_length=100)
-    detail: StrictStr = Field(max_length=MAX_DETAIL_LENGTH)
-
-
-class CandidatePayload(BaseModel):
-    rubricResults: list[CandidateItem] = Field(min_length=1, max_length=10)
-    hasUnsupportedClaim: StrictBool
-    evidenceConflict: StrictBool
-    hintForNextStep: StrictStr = Field(max_length=MAX_HINT_LENGTH)
 
 
 class EvaluateResponse(BaseModel):
@@ -479,7 +437,7 @@ async def _call_gemini(
     try:
         parsed, _ = await GeminiProvider(api_key, http_client, budget=budget, stage=contract.phase).chat_json(
             model=model,
-            system_prompt=SYSTEM_INSTRUCTION,
+            system_prompt=SYSTEM_INSTRUCTION + DIAGNOSTIC_INSTRUCTION,
             user_payload=user_payload,
             json_schema=GEMINI_RESPONSE_SCHEMA,
             num_ctx=8192,
@@ -490,7 +448,8 @@ async def _call_gemini(
     except ProviderError as exc:
         raise HTTPException(status_code=exc.http_status, detail=exc.message) from None
 
-    return validate_candidate_against_contract(CandidatePayload.model_validate(parsed), contract)
+    candidate = validate_candidate_against_contract(CandidatePayload.model_validate(parsed), contract)
+    return verified_student_quotes(candidate, answer)
 
 
 @app.post("/api/v1/evaluate", response_model=EvaluateResponse)

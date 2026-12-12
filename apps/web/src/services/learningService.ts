@@ -1,3 +1,4 @@
+import { distinctTransfer } from "../features/learningIntegrity";
 import { liveRubricFor } from "../data/liveRubrics";
 import {
   canUseForLiveAnalytics,
@@ -129,6 +130,12 @@ export function createLearningService(
       const step = currentStep(session);
       const mode = getMode();
       const sources = session.attempts.map(getAttemptSource);
+      if (mode === "live" && (session.draftUsedSampleAnswer || sources.some(source => source.startsWith("mock")))) {
+        throw new Error("이 기록은 체험 전용이에요. 체험 모드에서 이어가거나 내 학습자료에서 별도 학습을 시작해 주세요.");
+      }
+      if (mode === "mock" && session.sessionEvaluationMode === "live_ai") {
+        throw new Error("이 학습의 초안을 보존했어요. 설정에서 Gemini 모드로 돌아가 이어가세요.");
+      }
       if (mode === "mock" && sources.some((source) => source === "live_user" || source === "local_ai_user")) {
         throw new Error("이 실평가 기록은 보존됩니다. 체험을 하려면 시연 메뉴에서 별도 세션을 시작해 주세요.");
       }
@@ -236,6 +243,16 @@ export function createLearningService(
                   "삭제된 학습자료의 서버 색인 동기화가 완료되지 않아 로컬 AI 평가를 실행할 수 없습니다. '내 강의실'에서 삭제 동기화를 완료해 주세요.",
                 );
               }
+              const markUnavailable = () => {
+                if (!geminiMaterial || step.phase !== "TRANSFER") return;
+                const latest = readState();
+                const pending = latest.sessions.find(item => item.id === session.id);
+                if (pending?.status === "WAITING_INPUT" && pending.stepIndex === session.stepIndex &&
+                  pending.attempts.length === session.attempts.length) {
+                  pending.transferPreparationFailed = true;
+                  writeState(latest);
+                }
+              };
               const prepRes = await prepareConceptContractWithAutoIndex({
                 modelName: model,
                 geminiConsent: consent,
@@ -253,10 +270,14 @@ export function createLearningService(
                 phase: step.phase === "REVISE" ? "EXPLAIN" : step.phase,
                 rubricScope: targetScope,
                 autoConfirm: true,
+              }).catch(error => {
+                markUnavailable();
+                throw error;
               });
               if (prepRes.autoConfirmed && prepRes.contract) {
                 matched = prepRes.contract;
               } else {
+                markUnavailable();
                 const reason =
                   prepRes.groundingReport.failureReasons[0] ??
                   "원문 근거 인용 또는 질문 일치를 자동으로 확인하지 못했습니다.";
@@ -285,6 +306,15 @@ export function createLearningService(
               "삭제된 학습자료의 서버 색인 동기화가 완료되지 않아 로컬 AI 평가를 실행할 수 없습니다. '내 학습자료'에서 삭제 동기화를 완료해 주세요.",
             );
           }
+          if (geminiMaterial && (
+            matched.conceptId !== session.conceptId || matched.rubricScope !== targetScope ||
+            matched.phase !== (step.phase === "REVISE" ? "EXPLAIN" : step.phase) ||
+            !matched.documentVersions.length || matched.documentVersions.some(ref => ref.documentId !== session.materialId) ||
+            (step.phase === "TRANSFER" && matched.questionText.trim() !== step.question.trim()) ||
+            (original && original.documentVersions && !original.documentVersions.every(ref =>
+              matched.documentVersions.some(other => other.documentId === ref.documentId &&
+                other.version === ref.version && other.contentHash === ref.contentHash)))
+          )) throw new LocalAIError("CONTRACT_MISMATCH", "자료·문항 또는 기준이 바뀌어 제출을 중단했어요. 내 학습자료에서 다시 시작해 주세요.");
           confirmedContract = matched;
         }
 
@@ -337,6 +367,9 @@ export function createLearningService(
 
         try {
           const localRes = await evaluateWithLocalAI({
+            materials: confirmedContract ? readWorkspaceState().materials : undefined,
+            materialSnapshot: session.materialId && session.materialTitleSnapshot
+              ? { id: session.materialId, title: session.materialTitleSnapshot } : undefined,
             conceptId: session.conceptId,
             phase: step.phase,
             answer,
@@ -376,17 +409,14 @@ export function createLearningService(
           }
 
           const activeSession = latest.sessions[index];
-          const proposedTransfer = geminiMaterial && step.phase === "EXPLAIN"
-            ? confirmedContract?.transferQuestion?.trim()
-            : undefined;
-          const conceptLabel = activeSession.conceptTitleSnapshot?.trim();
-          const verifiedTransfer = proposedTransfer && conceptLabel &&
-            !proposedTransfer.toLocaleLowerCase().includes(conceptLabel.toLocaleLowerCase())
-            ? "[" + conceptLabel + "] " + proposedTransfer : proposedTransfer;
+          const preparing = geminiMaterial && step.phase === "EXPLAIN";
+          const verifiedTransfer = preparing ? distinctTransfer(
+            confirmedContract?.transferQuestion?.trim() || activeSession.customTransferQuestionText,
+            confirmedContract?.questionText || step.question,
+            activeSession.conceptTitleSnapshot?.trim(),
+          ) : undefined;
           const next = submit(
-            verifiedTransfer && !activeSession.customTransferQuestionText
-              ? { ...activeSession, customTransferQuestionText: verifiedTransfer }
-              : activeSession,
+            preparing ? { ...activeSession, customTransferQuestionText: verifiedTransfer } : activeSession,
             answer,
             selfScore,
             localRes.evaluation,
@@ -408,6 +438,11 @@ export function createLearningService(
               evaluatedAt: new Date().toISOString(),
             },
           );
+          if (geminiMaterial && step.phase === "EXPLAIN") {
+            next.transferPreparationFailed = !next.customTransferQuestionText?.trim();
+          } else if (step.phase === "TRANSFER") {
+            next.transferPreparationFailed = false;
+          }
           latest.sessions[index] = next;
           latest.activeSessionId =
             next.status === "REVIEW_REQUIRED" ? null : next.id;

@@ -2,6 +2,22 @@
 
 > **읽었다고, 이해한 것은 아닙니다.** — *AI에게 배우는 것에서, AI에게 설명하는 것으로.*
 
+## v4.4 · 내 설명과 강의자료를 함께 확인하기
+
+루트에서 `npm run dev:all`로 웹과 FastAPI를 함께 실행하고 터미널에 나온 웹 주소를 엽니다. 홈 → 새 학습 시작 → 샘플 강의노트 → 개념 선택 순서로 진행합니다. 전송에 동의하면 실제 Gemini를 사용합니다. 외부 전송 없이 체험하려면 `/demo`에서 Mock을 선택합니다.
+
+상세 진단의 **참고한 원문과 근거 보기**에서 자료명·쪽수·문단을 확인할 수 있습니다. 학습 기록에서 성장 리포트를 다시 열고 **항목별 원문과 판단 이유**를 펼치면 당시 답변과 비교할 수 있습니다.
+
+[실행 설정과 3분 시연](docs/v44-ux-first/README.md) · [실제 Gemini 결과](docs/v44-ux-first/live/growth.png) · [판단 근거](docs/v44-ux-first/live/sources.png)
+
+아래 내용은 버전별 개발 이력입니다.
+
+## v4.3 Competition Edition
+
+[구현 요약](docs/v43-competition-edition/01_IMPLEMENTATION_SUMMARY.md) · [화면 검수](docs/v43-competition-edition/02_FIGMA_UI_UX_MAPPING.md) · [회귀 시험](docs/v43-competition-edition/06_REGRESSION_TEST_REPORT.md) · [3분 시연](docs/v43-competition-edition/07_FINAL_DEMO_GUIDE.md)
+
+대회 체험은 `npm run dev`로 웹을 실행한 뒤 `/demo`에서 **B. 비상용 Mock**을 선택합니다. 정해진 ACID 예시를 사용하며 자유 입력을 채점하지 않습니다. 이번 버전의 실제 Gemini 호출과 의미 판정은 미검증입니다.
+
 ## v4.2 Gemini Conversational Learning Edition
 
 - `v42_gemini_conversational_learning`의 기본 경로는 홈 → PDF 업로드 → 개념 선택 → 한 화면에서 첫 설명·힌트·재설명·응용 → 학습 결과입니다. 실제 평가는 FastAPI를 경유해 Gemini를 사용합니다.

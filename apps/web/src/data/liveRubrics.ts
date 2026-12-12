@@ -18,13 +18,17 @@ export interface LiveRubric {
   rubricId: string;
   scope: RubricScope;
   version: string;
-  approvedSources: { id: string; page: string; text: string }[];
+  approvedSources: {
+    id: string; page: string; text: string;
+    materialTitle?: string; documentId?: string; documentVersion?: number;
+  }[];
   rubricItems: {
     id: string;
     keyword: string;
     weight: number;
     required: boolean;
     evidenceIds: string[];
+    sourceQuote?: string | null;
     groundingKind?: EvidenceGroundingKind;
   }[];
 }

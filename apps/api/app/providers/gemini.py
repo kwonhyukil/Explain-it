@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from app.providers.base import (
     CANDIDATE_JSON_SCHEMA,
+    DIAGNOSTIC_INSTRUCTION,
     CandidateExtractionRequest,
     CandidatePayload,
     ProviderError,
@@ -53,12 +54,15 @@ class GeminiRequestBudget:
         self.day.append(now)
 
 
-def require_gemini_project_confirmation() -> None:
+def require_gemini_project_confirmation(*, structured: bool = False) -> None:
     # This is an operator attestation, not an automatic Google billing check.
     if os.environ.get("GEMINI_PROJECT_CONFIRMED", "").strip().lower() != "true":
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Live Gemini is disabled until project billing and quota are confirmed.",
+            detail={
+                "code": "GEMINI_PROJECT_UNCONFIRMED",
+                "message": "Gemini 사용 준비가 끝나지 않았어요. 운영자에게 결제와 사용 한도 확인을 요청해 주세요.",
+            } if structured else "Live Gemini is disabled until project billing and quota are confirmed.",
         )
 
 
@@ -242,7 +246,7 @@ class GeminiProvider:
     ) -> ProviderExtractionResult:
         parsed, metrics = await self.chat_json(
             model=request.model_name,
-            system_prompt=request.system_instruction,
+            system_prompt=request.system_instruction + DIAGNOSTIC_INSTRUCTION,
             user_payload={
                 "question": request.question,
                 "questionId": request.question_id,

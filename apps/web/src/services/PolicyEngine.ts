@@ -1,4 +1,6 @@
+import { verifiedQuote } from "./diagnostic43";
 import type {
+  Evidence,
   Judgment,
   LiveEvaluation,
   MetacognitiveRisk,
@@ -7,6 +9,35 @@ import type {
 import type { LiveRubric } from "../data/liveRubrics";
 
 export const PASS_SCORE_THRESHOLD = 80;
+
+function citedEvidence(
+  source: LiveRubric["approvedSources"][number],
+  item: LiveRubric["rubricItems"][number],
+  label: string,
+  kind: "fixture" | "verified",
+): Evidence {
+  const evidence: Evidence = {
+    id: source.id, source: source.materialTitle || label, locator: source.page,
+    quote: source.text, kind, groundingKind: item.groundingKind,
+  };
+  if (kind === "fixture") return evidence;
+  const snippet = typeof item.sourceQuote === "string" ? item.sourceQuote.trim() : "";
+  // Grounding is evaluated across all allowed chunks, but the model selects one.
+  // Preserve legacy metadata when sourceQuote was absent; the reader remains conservative.
+  if (item.groundingKind === "verbatim_quote" && snippet && source.text.includes(snippet)) {
+    evidence.quote = snippet;
+  } else if (item.groundingKind === "ai_summary" && snippet) {
+    evidence.quote = snippet;
+  } else if (item.sourceQuote !== undefined && item.groundingKind !== "unverified") {
+    evidence.groundingKind = "related_excerpt";
+  }
+  return {
+    ...evidence, chunkId: source.id, documentId: source.documentId,
+    documentVersion: source.documentVersion, criterionTitle: item.keyword,
+    sourcePassage: snippet && (evidence.groundingKind === "verbatim_quote" ||
+      evidence.groundingKind === "ai_summary") ? source.text : undefined,
+  };
+}
 
 export interface CandidateItem {
   rubricId: string;
@@ -27,6 +58,8 @@ export interface PolicyInput {
   candidate: Candidate;
   rubric: LiveRubric;
   answerLength: number;
+  answer?: string;
+  forcedHold?: boolean;
   selfScore: number | null;
   phase: Phase;
   attemptCount?: number;
@@ -44,6 +77,8 @@ export function evaluatePolicy({
   candidate,
   rubric,
   answerLength,
+  answer,
+  forcedHold,
   selfScore,
   phase,
   attemptCount = 1,
@@ -116,22 +151,11 @@ export function evaluatePolicy({
     const invalidEvidence = found.status === "MATCHED" && !source;
     if (invalidEvidence) invalidMatchedEvidence = true;
     const evidence = source
-      ? [
-          {
-            id: source.id,
-            source: evidenceSourceLabel,
-            locator: source.page,
-            quote: source.text,
-            kind: evidenceKind,
-            groundingKind: item.groundingKind,
-          },
-        ]
+      ? [citedEvidence(source, item, evidenceSourceLabel, evidenceKind)]
       : [];
     const itemMaxScore = Number((item.weight / 10).toFixed(1));
-    const trimmedStudentQuote =
-      typeof found.studentQuote === "string" && found.studentQuote.trim().length > 0
-        ? found.studentQuote.trim()
-        : undefined;
+    const trimmedStudentQuote = found.status === "MISSING" || invalidEvidence
+      ? undefined : verifiedQuote(answer ?? "", found.studentQuote);
     return {
       code: item.id,
       criterionId: item.id,
@@ -158,7 +182,9 @@ export function evaluatePolicy({
   const hasMisconception = candidate.rubricResults.some(
     (item) => item.status === "MISCONCEPTION",
   );
-  const primaryHoldReason = candidate.evidenceConflict
+  const primaryHoldReason = forcedHold
+    ? "평가 근거 또는 응답의 신뢰성을 확인하기 어려워 판정을 보류했어요."
+    : candidate.evidenceConflict
     ? "근거가 서로 충돌합니다."
     : insufficient
       ? "답변이 너무 짧아 판단할 수 없습니다."
@@ -198,7 +224,7 @@ export function evaluatePolicy({
     j.evidence.map((source) => ({
       sourceId: source.id,
       page: source.locator,
-      excerpt: source.quote,
+      excerpt: source.groundingKind === "ai_summary" ? source.sourcePassage ?? source.quote : source.quote,
     })),
   );
 

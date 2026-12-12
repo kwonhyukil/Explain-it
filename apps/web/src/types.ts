@@ -434,6 +434,10 @@ export interface Evidence {
   source: string;
   locator: string;
   quote: string;
+  /** Original passage delivered to the model. Never reconstructed from an AI summary. */
+  sourcePassage?: string;
+  documentVersion?: number;
+  criterionTitle?: string;
   sourceUrl?: string;
   kind?: "fixture" | "verified";
   evidenceType?: EvidenceSourceType;
@@ -691,6 +695,8 @@ export interface SessionStartContext {
 
 export interface LearningSession {
   id: string;
+  /** A failed transfer preparation is distinct from a skipped or ungraded attempt. */
+  transferPreparationFailed?: boolean;
   scenarioId: ScenarioId;
   conceptId: string;
   subjectId?: string;

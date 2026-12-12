@@ -1,0 +1,36 @@
+.ev44 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.ev44 .ev44-card {
+  padding: 14px 16px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 14px;
+}
+.ev44 .ev44-source, .ev44 .ev44-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.ev44 .ev44-source strong { font-size: .95rem; color: inherit; }
+.ev44 .ev44-meta { margin-block: 10px; }
+.ev44 .ev44-meta span {
+  background: #e5e4ff;
+  color: #3f3889;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-weight: 650;
+}
+.ev44 .ev44-passage { white-space: pre-wrap; line-height: 1.75; font-size: 1rem; }
+.ev44 .ev44-passage strong { color: inherit; background: #9185ee38; border-bottom: 2px solid #9486f8; }
+.ev44 .ev44-card details { margin-top: 8px; }
+.ev44 .ev44-card summary { padding-block: 8px; font-size: .9rem; cursor: pointer; color: inherit; }

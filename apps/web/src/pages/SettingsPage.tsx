@@ -57,10 +57,11 @@ export default function SettingsPage() {
           <Button onClick={() => setAiMode(aiMode === "mock" ? "live" : "mock")}>
             {aiMode === "mock" ? "Gemini 학습으로 전환" : "체험 모드로 전환"}
           </Button>
+          <Link className="btn btn-ghost" to="/demo">체험 시나리오 열기</Link>
         </section>
         <section className="surface v36-card">
           <h2>교수자 분석</h2>
-          <p>학습 결과와 보강할 개념을 살펴보세요.</p>
+          <p>이 브라우저의 평가 기록에서 수업에 보강할 부분을 확인합니다. 실제 학급 통계는 제공하지 않습니다.</p>
           <Link className="btn btn-secondary" to="/instructor">교수자 분석 열기</Link>
         </section>
       </div>

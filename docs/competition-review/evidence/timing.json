@@ -1,0 +1,79 @@
+{
+  "health": {
+    "live": 200,
+    "ready": 503
+  },
+  "layout": [],
+  "mock": [
+    {
+      "stage": "start",
+      "ms": 392,
+      "clicks": 1,
+      "nav": 1
+    },
+    {
+      "stage": "first",
+      "ms": 923,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "revise-open",
+      "ms": 79,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "hints",
+      "ms": 357,
+      "clicks": 3,
+      "nav": 0
+    },
+    {
+      "stage": "revision",
+      "ms": 935,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "transfer-open",
+      "ms": 43,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "transfer",
+      "ms": 916,
+      "clicks": 2,
+      "nav": 0
+    },
+    {
+      "stage": "result",
+      "ms": 59,
+      "clicks": 1,
+      "nav": 0
+    },
+    {
+      "stage": "history",
+      "ms": 257,
+      "clicks": 1,
+      "nav": 1
+    },
+    {
+      "stage": "settings",
+      "ms": 63,
+      "clicks": 1,
+      "nav": 1
+    },
+    {
+      "stage": "instructor",
+      "ms": 367,
+      "clicks": 1,
+      "nav": 1
+    }
+  ],
+  "fixture": [],
+  "errors": [],
+  "chromium": "159.0.8154.6",
+  "mockRequests": []
+}

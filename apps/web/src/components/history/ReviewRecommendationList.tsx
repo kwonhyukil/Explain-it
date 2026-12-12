@@ -68,7 +68,7 @@ export function ReviewRecommendationList({
                 <Badge tone="slate">{concept.course}</Badge>
                 <Badge tone={badge.tone}>{badge.label}</Badge>
                 <Badge tone={rec.isDue || rec.intervalDays === 0 ? "amber" : "slate"}>
-                  {intervalCopy(rec.intervalDays)}
+                  {rec.reasonKind === "HOLD_REVIEW" ? "판정 보류" : rec.intervalDays === 0 ? "미해결 · 다시 설명" : rec.isDue ? "오늘 복습" : "복습 예정 · " + intervalCopy(rec.intervalDays)}
                 </Badge>
                 {rec.weakItems[0] && (
                   <Badge tone="violet">보완: {rec.weakItems[0]}</Badge>

@@ -1,3 +1,4 @@
+import { FocusStudio } from "../components/learning/FocusStudio";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { useAppContext } from "../appContext";
@@ -16,7 +17,6 @@ import {
   Button,
   Empty,
   ErrorState,
-  phaseName,
 } from "../components/UiPrimitives";
 import { liveRubricFor } from "../data/liveRubrics";
 import { concepts } from "../data/catalog";
@@ -125,7 +125,6 @@ export default function SessionPage() {
   const [voiceError, setVoiceError] = useState("");
   const voiceRef = useRef<VoiceSession | null>(null);
   const submittingRef = useRef(false);
-  const timelineRef = useRef<HTMLElement>(null);
   const draftRef = useRef(draft);
   const scoreRef = useRef(score);
 
@@ -134,10 +133,7 @@ export default function SessionPage() {
     scoreRef.current = score;
   }, [draft, score]);
 
-  useEffect(() => {
-    const timeline = timelineRef.current;
-    if (timeline) timeline.scrollTop = timeline.scrollHeight;
-  }, [session?.id, session?.status, session?.stepIndex, session?.attempts.length, session?.hintLevel]);
+
 
   useEffect(() => {
     if (!session) return;
@@ -334,8 +330,8 @@ export default function SessionPage() {
   const backTarget = session.materialId
     ? `/materials/${encodeURIComponent(session.materialId)}`
     : "/materials";
-  const canSpeak = supportsSpeechSynthesis();
-  const canListen = supportsSpeechRecognition();
+  const canSpeak = import.meta.env.VITE_LEGACY_OLLAMA === "true" && supportsSpeechSynthesis();
+  const canListen = import.meta.env.VITE_LEGACY_OLLAMA === "true" && supportsSpeechRecognition();
   const learningMode: LearningMode = session.learningMode ?? "deep";
   const isQuickCheck = learningMode === "quick_check";
   const isTargetedReview =
@@ -645,150 +641,26 @@ export default function SessionPage() {
   const submitBlockedByLocalContract =
     aiMode === "local_ai" && (localAiMissingContract || Boolean(pendingDeleteDoc));
 
-  const conversationalMode =
-    import.meta.env.VITE_LEGACY_OLLAMA !== "true" &&
-    aiMode === "live" && !isSelfCheckSession(session) &&
-    (session.status === "WAITING_INPUT" || session.status === "SHOWING_RESULT");
-
+  const demo = aiMode === "mock" && session.scenarioId === "misconception" &&
+    session.conceptId === "acid" && session.mode === "guided" && learningMode === "deep";
+  const conversationalMode = import.meta.env.VITE_LEGACY_OLLAMA !== "true" &&
+    (aiMode === "live" || demo) && !selfCheckMode &&
+    ["WAITING_INPUT", "SHOWING_RESULT", "REVIEW_REQUIRED"].includes(session.status);
   if (conversationalMode && step) {
-    const latest = session.attempts.at(-1);
-    const evaluation = latest ? getEffectiveEvaluation(latest) : null;
-    const confirmed = evaluation?.passed === null ? null
-      : evaluation ? evaluation.judgments.filter((item) => item.verdict === "MATCH").length : null;
-    const total = evaluation?.judgments.length ?? 0;
-    const needs = evaluation?.judgments.filter((item) =>
-      item.verdict === "MISCONCEPTION" || item.verdict === "MISSING").slice(0, 2) ?? [];
-    const focus = needs[0]?.title;
-    const focusEvidence = needs[0]?.evidence?.find((item) => item.groundingKind === "verbatim_quote");
-    const optionalHints = [
-      "답변에서 원리와 결과를 나누어 보세요.",
-      focus ? `‘${focus}’이 답변의 어느 부분과 연결되는지 생각해 보세요.` : "자료에서 관련 원리를 찾아 보세요.",
-      focusEvidence?.locator
-        ? `${focusEvidence.locator}의 근거를 펼쳐 보고, 그 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.`
-        : "한 가지 예를 들고, 조건이 달라지면 결과가 어떻게 바뀌는지 설명해 보세요.",
-    ];
-    const material = workspace.materials.find((item) => item.id === session.materialId);
-    const materialSource = material?.sourceType;
-    const verbatimLabel = materialSource === "pdf_upload" ? "PDF 원문 인용"
-      : materialSource === "text_paste" || materialSource === "manual_note" ? "입력한 필기 인용"
-        : "자료 원문 인용";
-    const evidence = evaluation?.origin === "live"
-      ? evaluation.judgments.flatMap((judgment) => judgment.evidence || []) : [];
-    const distinctEvidence = evidence.filter((item, i) => evidence.findIndex((other) => other.id === item.id) === i);
-    const evidencePage = distinctEvidence.find((item) => item.groundingKind === "verbatim_quote")?.locator;
-    const showSupplement = material?.lowTextSlideWarning && materialSource === "pdf_upload" && evaluation &&
-      (step.phase === "REVISE" || (step.phase === "EXPLAIN" && session.status === "SHOWING_RESULT"));
-    const reference = showSupplement ? [...concepts, ...expandedConcepts].find((concept) =>
-      concept.title.toLowerCase() === sessionConcept.title.trim().toLowerCase(),
-    ) : undefined;
-    return (
-      <div className="v42-conversation">
-        <header className="v42-conversation-head surface">
-          <div>
-            <small>{session.materialTitleSnapshot}</small>
-            <h1>{sessionConcept.title}</h1>
-            {confirmed === null || total === 0 ? (
-              <small>{evaluation?.passed === null ? "판정 보류" : "첫 설명 준비 중"}</small>
-            ) : (
-              <div className="v42-criteria" aria-live="polite">
-                <span>핵심 요소 {confirmed}/{total} 반영됨</span>
-                <progress value={confirmed} max={total} aria-label="핵심 요소 반영" />
-              </div>
-            )}
-          </div>
-          <Button kind="ghost" onClick={() => void handleSaveAndExit()}>저장하고 나가기</Button>
-        </header>
-        <section ref={timelineRef} className="v42-timeline" aria-label="학습 대화" tabIndex={0}>
-          {session.attempts.map((attempt) => {
-            const result = getEffectiveEvaluation(attempt);
-            const matched = result?.judgments.find((item) => item.verdict === "MATCH");
-            return (
-              <div className="v42-turn" key={attempt.id}>
-                <article className="v42-chat-ai surface"><small>{phaseName[attempt.phase]}</small><p>{attempt.question}</p></article>
-                <article className="v42-chat-user"><small>내 설명</small><p>{attempt.answer}</p></article>
-                {result && (
-                  <article className="v42-chat-ai surface">
-                    <small>Gemini 피드백</small>
-                    <p>{result.passed === null
-                      ? "이번 설명을 충분히 확인하기 어려웠어요. 조금 더 구체적으로 설명하거나 다시 시도해 주세요."
-                      : result.summary}</p>
-                    {result.passed === false && matched && <p>‘{matched.title}’은 설명에 잘 반영됐어요.</p>}
-                    {attempt.id === latest?.id && result.passed === false && needs.length > 0 && (
-                      <p>{needs.map((item) => item.title).join(", ")}을 답변과 어떻게 연결할 수 있을까요?</p>
-                    )}
-                  </article>
-                )}
-              </div>
-            );
-          })}
-          {evaluation && (
-            <details className="v42-chat-ai surface">
-              <summary>{evidencePage ? `교재 근거 보기 · ${evidencePage}` : "교재 근거 보기"}</summary>
-              {!distinctEvidence.length && <p>이 답변에서 확인된 교재 인용이 아직 없어요.</p>}
-              {distinctEvidence.slice(0, 4).map((item) => (
-                <blockquote key={item.id}>
-                  <small>{item.groundingKind === "verbatim_quote" ? verbatimLabel : item.groundingKind === "ai_summary" ? "AI 요약" : "참고 근거"}</small>
-                  <p>{item.quote}</p><small>{item.locator}</small>
-                </blockquote>
-              ))}
-            </details>
-          )}
-          {reference?.definition && (
-            <details className="v42-chat-ai surface">
-              <summary>일반 전공 지식 보충</summary>
-              <small>Explain-It 개념 사전 · 복습 참고</small>
-              <p>{reference.definition}</p>
-              <p>평가에는 등록 자료의 근거를 사용해요.</p>
-            </details>
-          )}
-          {session.status === "WAITING_INPUT" && (
-            <article className="v42-chat-ai surface">
-              <small>{phaseName[step.phase]}</small>
-              <p>{displayedQuestion}</p>
-              {step.phase === "REVISE" && (
-                <div>
-                  <Button kind="ghost" disabled={busy || session.hintLevel >= 3} onClick={() => void action(session.id, "hint")}>힌트 보기 ({session.hintLevel}/3)</Button>
-                  {session.hintLevel > 0 && <ol>{optionalHints.slice(0, session.hintLevel).map((text) => <li key={text}>{text}</li>)}</ol>}
-                </div>
-              )}
-            </article>
-          )}
-        </section>
-        <section className="v42-composer surface" aria-label="설명 입력">
-          {(error || storageError) && <p role="alert">{error || storageError}</p>}
-          {session.status === "WAITING_INPUT" ? (
-            <>
-              <label htmlFor="v42-explanation">내 말로 설명하기</label>
-              <textarea id="v42-explanation" rows={3} value={draft} onChange={(event) => {
-                const value = event.currentTarget.value;
-                setDraft(value);
-                persistDraft(value, score, false);
-              }} disabled={busy} />
-              <div className="v36-inline-actions">
-                <Button onClick={handleSubmit} disabled={busy || !draft.trim()}>
-                  {busy ? "평가 중..." : error ? "다시 시도" : "설명 제출하기"}
-                </Button>
-                {busy && activeRunId && (
-                  <Button kind="ghost" onClick={() => void cancelActiveEvaluation()}>평가 취소</Button>
-                )}
-                {error && !busy && (
-                  <Button kind="ghost" onClick={async () => {
-                    await action(session.id, "pause", draft, score);
-                    navigate("/demo");
-                  }}>별도 체험 시작</Button>
-                )}
-              </div>
-            </>
-          ) : nextTransition && (
-            <Button onClick={() => void action(session.id, "continue")} disabled={busy}>
-              {nextTransition.nextPhase === "TRANSFER" ? "응용 확인하기"
-                : nextTransition.nextPhase === "REVISE" || nextTransition.kind === "RETRY_SAME_STEP" ? "다시 설명하기"
-                  : "결과 확인하기"}
-            </Button>
-          )}
-        </section>
-      </div>
-    );
+    const material = workspace.materials.find(m => m.id === session.materialId);
+    const supplement = material?.lowTextSlideWarning && material.sourceType === "pdf_upload" &&
+      (step.phase === "REVISE" || (step.phase === "EXPLAIN" && session.status === "SHOWING_RESULT"))
+      ? [...concepts, ...expandedConcepts].find(c => c.title.toLowerCase() === sessionConcept.title.trim().toLowerCase())?.definition
+      : undefined;
+    return <FocusStudio key={session.id} session={session} step={step} title={sessionConcept.title}
+      concepts={pdfMaterialConcepts} supplement={supplement} draft={draft} saved={autoSaved}
+      storageError={storageError} sampleUsed={draftUsedSample}
+      change={(value,sample) => {
+        setDraft(value);
+        if (sample !== undefined) setDraftUsedSample(sample);
+        persistDraft(value,score,false, sample === undefined ? undefined : { usedSampleAnswer:sample });
+      }}
+      submit={handleSubmit} exit={() => void handleSaveAndExit()} transition={nextTransition} />;
   }
 
   return (
@@ -889,8 +761,15 @@ export default function SessionPage() {
           growth={growth}
           selfCheckMode={selfCheckMode}
           workspace={workspace}
-          nextConcept={nextConcept}
-          nextReview={nextReview}
+          nextConcept={session.materialId ? nextPdfConcept : nextConcept}
+          onRepeatConcept={session.materialId && !selfCheckMode ? () => void start(
+            "misconception", session.conceptId, "free", "deep", session.id, undefined, {
+              subjectId: session.subjectId, subjectTitleSnapshot: session.subjectTitleSnapshot,
+              conceptTitleSnapshot: sessionConcept.title, materialId: session.materialId,
+              materialTitleSnapshot: session.materialTitleSnapshot, customQuestionText: session.customQuestionText,
+              sessionEvaluationMode: "live_ai",
+            }) : undefined}
+          nextReview={session.materialId ? undefined : nextReview}
           onSaveSelfCheck={(attemptId, items, note) =>
             saveSelfCheck(session.id, attemptId, items, note)
           }
@@ -920,7 +799,7 @@ export default function SessionPage() {
                   customQuestionText: nextPdfConcept.explainQuestion,
                   customTransferQuestionText: nextPdfConcept.transferQuestion,
                   sessionEvaluationMode:
-                    aiMode === "local_ai" ? "live_ai" : "self_check",
+                    aiMode === "mock" ? "self_check" : "live_ai",
                 },
               );
             } else {

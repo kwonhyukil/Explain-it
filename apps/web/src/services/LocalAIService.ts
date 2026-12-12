@@ -4,6 +4,7 @@ import { generateStableId } from "../infrastructure/id";
 import type {
   GroundingReport,
   LiveEvaluation,
+  LearningMaterial,
   LocalContractCriterion,
   LocalEvaluationContract,
   MaterialBlueprintResponse,
@@ -322,7 +323,11 @@ export class LocalAIError extends Error {
   }
 }
 
+const setupMessage = "Gemini 서버 설정을 운영자에게 확인해 주세요. 별도 체험을 이용할 수 있어요.";
 const geminiErrorMessages: Readonly<Record<string, string>> = {
+  GEMINI_PROJECT_UNCONFIRMED: setupMessage,
+  GEMINI_KEY_MISSING: setupMessage,
+  GEMINI_CONSENT_REQUIRED: "자료와 답변의 외부 처리 동의를 먼저 확인해 주세요.",
   GEMINI_AUTH: "Gemini 인증에 실패했어요. 관리자에게 연결 설정을 확인해 달라고 요청해 주세요.",
   GEMINI_FORBIDDEN: "이 Gemini 프로젝트에 요청 권한이 없어요. 관리자에게 설정을 확인해 달라고 요청해 주세요.",
   GEMINI_MODEL_NOT_FOUND: "설정된 Gemini 모델을 이 프로젝트에서 사용할 수 없어요.",
@@ -337,7 +342,9 @@ function extractApiError(body: unknown, fallback: string): { code: string; messa
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
     if (typeof detail === "string") {
-      return { code: "LOCAL_API_ERROR", message: detail };
+      const setup = /project not confirmed|billing and quota|GEMINI_API_KEY/i.test(detail);
+      return { code: setup ? "GEMINI_PROJECT_UNCONFIRMED" : "LOCAL_API_ERROR",
+        message: setup ? setupMessage : fallback };
     }
     if (detail && typeof detail === "object") {
       const obj = detail as { code?: string; message?: string };
@@ -345,7 +352,7 @@ function extractApiError(body: unknown, fallback: string): { code: string; messa
       return {
         code,
         message: Object.hasOwn(geminiErrorMessages, code) ? geminiErrorMessages[code]
-          : typeof obj.message === "string" ? obj.message : fallback,
+          : fallback,
       };
     }
   }
@@ -911,6 +918,8 @@ export interface LocalEvaluateResult {
  * NEVER falls back to Gemini or any external paid API on failure (AI-09).
  */
 export async function evaluateWithLocalAI(input: {
+  materials?: Pick<LearningMaterial, "id" | "title" | "fileName" | "version" | "contentHash">[];
+  materialSnapshot?: { id: string; title: string };
   conceptId: string;
   phase: Phase;
   answer: string;
@@ -1038,9 +1047,47 @@ export async function evaluateWithLocalAI(input: {
     throw new LocalAIError(err.code, err.message, res.status);
   }
 
+  if (!body?.candidate || !Array.isArray(body.rubricItems) || !Array.isArray(body.approvedSources)) {
+    throw new LocalAIError("INVALID_RESPONSE", "평가 응답 형식을 확인할 수 없어요. 초안을 확인하고 다시 시도해 주세요.");
+  }
+  const expected = input.confirmedContract;
+  if (expected && input.geminiConsent && (
+    body.contractId !== expected.contractId || body.contractVersion !== expected.version ||
+    body.rubricId !== expected.rubricId || body.rubricVersion !== expected.rubricVersion ||
+    body.rubricScope !== expected.rubricScope || body.questionText !== expected.questionText ||
+    (body.runId && body.runId !== runId)
+  )) {
+    throw new LocalAIError("CONTRACT_MISMATCH", "질문 또는 평가 기준 버전이 달라서 결과를 저장하지 않았어요. 자료에서 학습을 다시 시작해 주세요.");
+  }
   const candidate = body.candidate as Candidate;
-  const approvedSources = (body.approvedSources as { id: string; page: string; text: string }[]) ?? [];
-  const rubricItems = (body.rubricItems as LiveRubric["rubricItems"]) ?? [];
+  const delivered = body.approvedSources as { id: string; page: string; text: string }[];
+  if (delivered.some(s => !s || typeof s.id !== "string" || !s.id ||
+      typeof s.text !== "string" || !s.text.trim() || typeof s.page !== "string") ||
+      new Set(delivered.map(s => s.id)).size !== delivered.length) {
+    throw new LocalAIError("INVALID_RESPONSE", "참고한 원문을 구분할 수 없어요. 저장된 답변으로 다시 시도해 주세요.");
+  }
+  // Join display-only metadata locally. Never send material names or file paths to the model.
+  const approvedSources = delivered.map(({ id, page, text }) => {
+    const refs = expected?.documentVersions ?? [];
+    const ref = refs.length === 1 ? refs[0] : refs.find(r =>
+      id.startsWith(r.documentId + "-") && /^-p\d+-c\d+$/.test(id.slice(r.documentId.length)));
+    if (!ref) return { id, page, text };
+    const material = input.materials?.find(m => m.id === ref.documentId &&
+      m.version === ref.version && m.contentHash === ref.contentHash);
+    const title = material?.fileName || material?.title ||
+      (input.materialSnapshot?.id === ref.documentId ? input.materialSnapshot.title : undefined);
+    const fragment = id.startsWith(ref.documentId + "-")
+      ? /^-p\d+-c(\d+)$/.exec(id.slice(ref.documentId.length))?.[1] : undefined;
+    return {
+      id, text, page: fragment ? page + " · 자료 구간 " + fragment : page,
+      materialTitle: title, documentId: ref.documentId, documentVersion: ref.version,
+    };
+  });
+  const rubricItems = (body.rubricItems as LiveRubric["rubricItems"]).map(item => {
+    if (!expected) return item;
+    const criterion = expected.criteria.find(c => c.id === item.id);
+    return { ...item, sourceQuote: item.sourceQuote ?? criterion?.sourceQuote ?? null };
+  });
 
   const liveRubric: LiveRubric = {
     rubricId: String(body.rubricId ?? ""),
@@ -1062,19 +1109,18 @@ export async function evaluateWithLocalAI(input: {
   const evaluation = evaluatePolicy({
     candidate,
     rubric: liveRubric,
+    answer: input.answer,
+    forcedHold: Boolean(body.holdForcedReason),
     answerLength: input.answer.trim().length,
     selfScore: input.selfScore,
     phase: input.phase,
     attemptCount: input.attemptCount,
     evidenceSourceLabel: isPdfMaterialContract
-      ? "내 PDF 강의자료 원문"
+      ? "등록한 학습자료"
       : "시연용 개념 카드 fixture",
     evidenceKind: isPdfMaterialContract ? "verified" : "fixture",
   });
 
-  if (body.holdForcedReason && evaluation.passed === null) {
-    evaluation.holdReason = String(body.holdForcedReason);
-  }
 
   return {
     runId: String(body.runId ?? runId),

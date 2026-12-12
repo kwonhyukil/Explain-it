@@ -604,6 +604,7 @@ async def run_local_evaluation_workflow(
                 criteria=criteria_views,
                 approved_source_ids=approved_source_ids,
                 delivered_evidence_ids=built.delivered_evidence_ids,
+                answer=payload.answer,
             )
         except HTTPException as exc:
             msg = str(exc.detail)
@@ -617,7 +618,8 @@ async def run_local_evaluation_workflow(
             criteria=criteria_views,
         )
         if injection_check.escalate_to_hold:
-            hold_forced_reason = injection_check.hold_reason
+            # The client must receive an explicit HOLD even with a concurrent misconception.
+            hold_forced_reason = injection_check.hold_reason or "평가 지시 문구가 의심되어 판정을 보류합니다."
             run.emit(
                 "validate_candidate",
                 "completed",
