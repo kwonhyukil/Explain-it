@@ -2,6 +2,101 @@
 
 > **읽었다고, 이해한 것은 아닙니다.** — *AI에게 배우는 것에서, AI에게 설명하는 것으로.*
 
+🏆 **2026학년도 영진전문대학교 X+AI 융합 아이디어 창의경진대회 장려상**
+
+<p align="center">
+  <img alt="React 19" src="https://img.shields.io/badge/React_19-61DAFB?style=flat-square&logo=react&logoColor=0B0B0B">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white">
+  <img alt="Vite" src="https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white">
+  <img alt="Python 3.13" src="https://img.shields.io/badge/Python_3.13-3776AB?style=flat-square&logo=python&logoColor=white">
+  <img alt="Gemini API" src="https://img.shields.io/badge/Gemini_API-8E75B2?style=flat-square&logo=googlegemini&logoColor=white">
+  <img alt="Playwright" src="https://img.shields.io/badge/Playwright-2EAD33?style=flat-square&logo=playwright&logoColor=white">
+</p>
+
+## 왜 만들었나요? (Why Explain-It?)
+
+AI에게 물으면 30초 만에 매끄러운 답이 나옵니다. 문제는 그 답을 **읽고 이해했다고 착각**하는 것입니다 — 인지과학에서 말하는 **유창성의 착각(Illusion of Competence)**. 잘 정리된 설명을 다시 읽는 것만으로는 내가 어디서 어떻게 틀렸는지 알 수 없습니다.
+
+Explain-It은 순서를 뒤집습니다. 학생이 **AI에게 설명**하고, AI는 학생이 올린 **강의자료 원문**을 근거로 오개념과 누락을 짚습니다. AI는 점수를 주는 채점기가 아니라, 내 설명이 원문과 어긋난 지점을 가리키는 대화 상대입니다. 근거가 없으면 억지로 감점하지 않고 **판정을 보류**합니다.
+
+## 핵심 학습 흐름
+
+| 단계 | 하는 일 | 확인하는 것 |
+|:--:|---|---|
+| **1. PDF 업로드** | 강의자료 PDF(또는 붙여넣은 텍스트)에서 이 자료로 배울 개념 로드맵을 생성 | 이 자료에서 무엇을 설명할 수 있어야 하는가 |
+| **2. 내 말로 역설명** | 예시 답변을 고르는 대신, 개념을 내 언어로 직접 설명 | 내가 실제로 어디까지 이해했는가 |
+| **3. 원문 근거 기반 AI 진단** | 자료명·쪽수·문단을 근거로 오개념·누락을 지적하고, 근거가 없으면 `HOLD` | 왜 틀렸고 무엇이 빠졌는가 |
+| **4. 자기교정 · 응용** | 같은 평가 기준으로 **다시 설명**하고, 마지막에 **새 상황**에 적용 | 고쳐졌는가, 다른 문제로 옮겨 쓸 수 있는가 |
+
+## 실제 동작 화면
+
+실제 Gemini(`gemini-3.5-flash-lite`)로 합성 강의노트를 학습한 기록입니다. 화면의 `6.7/10 → 10/10`은 **같은 평가 기준의 충족 결과**이며, 이해도 전체를 단정하는 점수가 아닙니다.
+
+<p align="center">
+  <img src="docs/v44-ux-first/live/growth.png" alt="성장 리포트 — 첫 설명 6.7/10, 재설명 10/10, 새 상황 응용 통과" width="92%">
+</p>
+
+**성장 리포트** — 최초 설명과 재설명을 같은 기준 위에서 비교하고, 메워지지 않은 오개념·누락 항목을 따로 남깁니다. 응용은 별도 기준으로 평가합니다.
+
+<p align="center">
+  <img src="docs/v44-ux-first/live/sources.png" alt="항목별 원문과 판단 이유 — db-transaction-acid-lecture.pdf 1쪽 원문 직접 인용" width="92%">
+</p>
+
+**항목별 원문과 판단 이유** — 어떤 문장이 왜 오개념인지, `db-transaction-acid-lecture.pdf` 1쪽의 어느 문단이 근거인지 펼쳐서 확인합니다. 원문 인용과 AI 요약은 배지로 구분하고, 확인되지 않는 항목은 `근거 확인 불가`로 표시합니다.
+
+## 아키텍처 & 안전장치
+
+```text
+apps/web  (React 19 · TypeScript · Vite)
+  │   PDF 텍스트·쪽수·청크 추출 (pdfjs-dist, 브라우저)  ·  학습 기록 (IndexedDB / LocalStorage)
+  ▼   사용자가 전송에 동의한 경우에만
+apps/api  (FastAPI 프록시)
+  │   Gemini 호출 · 호출 상한 · 재시도 · API 키 보관
+  ▼
+Gemini API
+```
+
+| 계층 | 역할 |
+|---|---|
+| `apps/web` | React 19 · TypeScript · Vite. PDF 텍스트를 브라우저에서 직접 추출하고(pdfjs-dist + 오프라인 CMap), 학습 기록을 IndexedDB·LocalStorage에 보관합니다. |
+| `apps/api` | FastAPI 프록시. 프롬프트 구성과 Gemini 호출은 서버에서만 수행하며, API 키는 브라우저 번들에 남지 않습니다(`npm run check:secrets`로 빌드 결과물 검사). |
+
+**안전장치**
+
+- **API 키 서버 격리** — 브라우저는 자체 FastAPI만 호출합니다. 키와 Gemini 엔드포인트 문자열이 빌드 결과물에 들어가면 CI가 실패합니다.
+- **호출 상한** — 단일 FastAPI 프로세스 기준 **분당 15건 · 최근 24시간 500건**(재시도 포함, 환경변수로 조정). 프로젝트 전체 한도는 Google AI Studio에서 따로 확인합니다.
+- **재시도 상한** — 요청 1건당 **최대 3회 시도**(구조 보정 재요청 포함). 일일 쿼터가 소진된 `429`는 재시도하지 않고 그대로 알립니다.
+- **근거 부족 시 `HOLD`** — 원문에서 확인되지 않는 항목은 점수로 확정하지 않고 **판정 보류**로 남깁니다. 근거 없는 감점보다 정직한 보류를 택합니다.
+- **`/demo` Mock 체험 모드 분리** — 외부 전송 없이 화면을 체험하는 경로이며, 체험 기록은 실제 AI 평가 기록과 섞이지 않습니다.
+- **테스트** — 웹 195 · API 129 · E2E 18, **합계 342건**(Playwright 데스크톱·모바일 포함).
+
+## 빠르게 실행하기 (Quick Start)
+
+```bash
+# Node.js 22.12 이상이 필요합니다
+npm ci
+npm run dev:all      # 웹(Vite) + API(FastAPI) 동시 실행
+```
+
+터미널에 표시되는 웹 주소(기본 `http://127.0.0.1:5173`)를 엽니다. `npm run dev:all`은 비어 있는 포트를 찾아 웹과 API를 함께 띄웁니다.
+
+- **실제 Gemini로 학습하려면** — `apps/api`에서 `uv sync`로 파이썬 환경을 만들고, 저장소 루트 `.env`에 `GEMINI_API_KEY`와 `GEMINI_PROJECT_CONFIRMED=true`를 설정합니다(무료 프로젝트의 과금 등급·한도를 먼저 확인). PDF 텍스트와 답변은 **사용자가 전송에 동의한 뒤에만** 외부로 나갑니다.
+- **키 없이 화면만 보려면** — `/demo`에서 **B. 비상용 Mock 시연**을 선택합니다. 외부 전송이 없습니다.
+- **검증 명령** — `npm run typecheck` · `npm test` · `npm run check:contracts` · `npm run build` · `npm run test:e2e`
+
+## 더 읽기
+
+- [v4.4 실행 설정과 3분 시연 가이드](docs/v44-ux-first/README.md)
+- [실제 Gemini 성장 리포트](docs/v44-ux-first/live/growth.png) · [판단 근거 원문](docs/v44-ux-first/live/sources.png)
+- [구현 상태와 최신 테스트 기록](tasks/STATUS.md)
+- 아래 접기 블록 안의 **설계 자료** — 제품 요구사항·아키텍처·DB/API 계약·UI·테스트 계획 원문
+
+---
+
+<details>
+<summary>📜 버전별 상세 개발 이력 보기 (v2.0 ~ v4.4)</summary>
+
 ## v4.4 · 내 설명과 강의자료를 함께 확인하기
 
 루트에서 `npm run dev:all`로 웹과 FastAPI를 함께 실행하고 터미널에 나온 웹 주소를 엽니다. 홈 → 새 학습 시작 → 샘플 강의노트 → 개념 선택 순서로 진행합니다. 전송에 동의하면 실제 Gemini를 사용합니다. 외부 전송 없이 체험하려면 `/demo`에서 Mock을 선택합니다.
@@ -213,3 +308,5 @@ React, TypeScript, Vite, Tailwind CSS, TanStack Query, Recharts, Lucide React, L
 - [v4.1 Competition Final Edition 최종 개선·실측 보고서](docs/19_V4_1_COMPETITION_FINAL.md)
 
 STEP 01~06의 실제 서비스 설계는 삭제하지 않고 보존합니다. 현재 데모의 구현 결정은 기존 풀스택 일정에 대한 사용자 지시의 우선 변경이며, 실제 서비스 설계를 승인·완료한 것으로 간주하지 않습니다.
+
+</details>
